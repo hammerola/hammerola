@@ -172,7 +172,9 @@
   PUBLISHED revision (a draft's `dev` slot never gets one): `BrotliJob`, one
   background thread, queued by `Store._publish_revision` after publication
   (`Store.brotli_job`) and, at start, for every revision on the volume
-  (`schedule_existing`, newest first, from the catch-up thread). Per file,
+  (`schedule_existing`, newest first, from the catch-up thread); a revision
+  published while the hub runs goes ahead of that backlog, which steps aside
+  for it between files. Per file,
   smallest first, one `nice`d `node brotli.cjs` call (quality 11) writes a
   `.wip-br-*` temporary and the result is installed as `<name>.br` beside the
   file under the project lock if it is smaller; a file hard-linked to one that

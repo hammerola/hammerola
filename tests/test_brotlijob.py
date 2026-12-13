@@ -449,6 +449,48 @@ def test_the_start_sweeps_the_revisions_that_lack_copies_newest_first(tmp_path):
         stop_hub(third)
 
 
+def test_a_revision_published_meanwhile_goes_ahead_of_the_backlog(tmp_path):
+    def no_node(pairs):
+        raise RuntimeError("no node")
+
+    first = start_hub(tmp_path / "data", brotli_runner=no_node)
+    try:
+        for commit in ("c0", "c1"):
+            assert first.publish(PID, commit, good_build(commit)
+                                 ).status_code == 201
+        assert first.server.brotli.wait_idle(timeout=30)
+    finally:
+        stop_hub(first)
+
+    seen = []
+    started = threading.Event()
+
+    def publishing_midway(pairs):
+        if not seen:
+            # The worker starts inside `start_hub`, before `hub` is bound.
+            assert started.wait(30)
+            assert hub.publish(PID, "c2", good_build("c2")).status_code == 201
+        halving(seen)(pairs)
+
+    hub = start_hub(tmp_path / "data", brotli_runner=publishing_midway)
+    started.set()
+    try:
+        assert hub.server.brotli.wait_idle(timeout=30)
+        pdir = hub.project_dir(PID)
+        order = [Path(source).relative_to(pdir).parts[0] for source in seen]
+        fresh = order.count("c2")
+        rest = order[fresh + 1:]
+        # The backlog is c1, c0: c1's first file, then the whole fresh
+        # revision, then the rest of c1 back at the head, then c0.
+        assert fresh >= 1 and rest.count("c1") >= 1 and rest.count("c0") >= 1
+        assert order[:fresh + 1] == ["c1"] + ["c2"] * fresh
+        assert rest == ["c1"] * rest.count("c1") + ["c0"] * rest.count("c0")
+        for commit in ("c0", "c1", "c2"):
+            assert (pdir / commit / brotlijob.DONE_FILE).exists(), commit
+    finally:
+        stop_hub(hub)
+
+
 @pytest.mark.parametrize("header, accepted", [
     ("br", True), ("gzip, deflate, br", True), ("BR;q=0.5", True),
     ("br; q=1", True), ("br;q=0", False), ("br;q=0.0", False),
