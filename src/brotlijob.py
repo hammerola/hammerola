@@ -6,7 +6,9 @@ a third smaller than that and costs the browser nothing: the hub serves
 `<name>.br` beside `<name>` to a client that accepts it (`app._send_file`), and
 the proxy leaves an answer that already carries a Content-Encoding alone. Until
 the copy exists the plain file is served, so nothing waits for it: publication
-only queues the revision (`BrotliJob.schedule`) and one thread works the queue.
+only queues the revision (`BrotliJob.schedule`) and one thread works the queues:
+a revision published while the hub runs goes ahead of the ones a start finds
+on the volume, which step aside for it between files.
 
 Only published revisions get a copy. A draft is rewritten by every build, so
 its slot is never queued and no copy is ever written into it.
@@ -37,6 +39,7 @@ import signal
 import subprocess
 import threading
 import uuid
+from collections import OrderedDict
 from pathlib import Path
 
 from loguru import logger
@@ -76,7 +79,7 @@ def eligible(revision: Path) -> list[str]:
 
 
 class BrotliJob:
-    """The queue of revisions to compress and the thread that works it.
+    """The queues of revisions to compress and the thread that works them.
 
     All the memory is here, under one lock: nothing at module level.
     `compressor(pairs)` writes the brotli form of each `(source, destination)`
@@ -88,21 +91,25 @@ class BrotliJob:
         self._store = store
         self._compress = compressor or self._run_node
         self._cond = threading.Condition()
-        # `(pid, revision)` in the order they wait; a dict for its order.
-        self._queue: dict[tuple[str, str], None] = {}
+        # `(pid, revision)` in the order they wait. A revision published while
+        # the hub runs goes first: the backlog a start finds on the volume
+        # takes hours of one core. Changed in place only, under the lock.
+        self._fresh: OrderedDict[tuple[str, str], None] = OrderedDict()
+        self._backlog: OrderedDict[tuple[str, str], None] = OrderedDict()
         self._current: tuple[str, str] | None = None
         self._process: subprocess.Popen | None = None
         self._thread: threading.Thread | None = None
         self._closed = False
 
     def schedule(self, pid: str, revision: str) -> None:
-        """Queue one revision. Returns at once."""
-        self._enqueue([(pid, revision)])
+        """Queue one revision ahead of the backlog. Returns at once."""
+        self._enqueue(self._fresh, [(pid, revision)])
 
     def schedule_existing(self) -> None:
         """Queue every published revision on the volume, newest first, for the
         ones a hub without node, or stopped before the copy was made, left
-        without copies. The worker passes by a revision that has none missing."""
+        without copies, behind any revision published meanwhile. The worker
+        passes by a revision that has none missing."""
         found = []
         for entry in sorted(self._store.projects_dir.iterdir()):
             if entry.name.startswith(".") or not entry.is_dir():
@@ -111,14 +118,16 @@ class BrotliJob:
                 found.append((str(meta.get("published") or ""), entry.name,
                               meta["commit"]))
         found.sort(reverse=True)
-        self._enqueue([(pid, revision) for _, pid, revision in found])
+        self._enqueue(self._backlog,
+                      [(pid, revision) for _, pid, revision in found])
 
     def wait_idle(self, timeout: float = 60) -> bool:
         """Wait until nothing is queued and nothing is compressing. -> whether
         that came before `timeout`."""
         with self._cond:
             return self._cond.wait_for(
-                lambda: not self._queue and self._current is None, timeout)
+                lambda: (not self._fresh and not self._backlog
+                         and self._current is None), timeout)
 
     def close(self) -> None:
         """Kill the compression that is running, stop the thread, wait for it
@@ -135,12 +144,12 @@ class BrotliJob:
         if thread is not None:
             thread.join(timeout=5)
 
-    def _enqueue(self, items) -> None:
+    def _enqueue(self, queue, items) -> None:
         with self._cond:
             if self._closed or not items:
                 return
             for item in items:
-                self._queue.setdefault(item, None)
+                queue.setdefault(item, None)
             if self._thread is None:
                 self._thread = threading.Thread(
                     target=self._run, name=THREAD_NAME, daemon=True)
@@ -150,14 +159,16 @@ class BrotliJob:
     def _run(self) -> None:
         while True:
             with self._cond:
-                self._cond.wait_for(lambda: self._queue or self._closed)
+                self._cond.wait_for(
+                    lambda: self._fresh or self._backlog or self._closed)
                 if self._closed:
                     return
-                item = next(iter(self._queue))
-                del self._queue[item]
+                queue = self._fresh or self._backlog
+                item = next(iter(queue))
+                del queue[item]
                 self._current = item
             try:
-                self._work(*item)
+                self._work(*item, yields=queue is self._backlog)
             except Exception:
                 logger.exception(f"brotli {item[0]}/{item[1]}: stopped, the rest "
                                  f"is retried at the next start")
@@ -167,7 +178,10 @@ class BrotliJob:
                     self._cond.notify_all()
 
     # -- one revision --------------------------------------------------------
-    def _work(self, pid: str, name: str) -> None:
+    def _work(self, pid: str, name: str, yields: bool = False) -> None:
+        """`yields`: a backlog revision steps aside between files for a
+        revision published meanwhile, back at the head of the backlog. Its
+        copies so far stay, and it resumes without them (`eligible`)."""
         revision = self._store.build_dir(pid, name)
         if (name in RESERVED_BUILD_NAMES or not revision.is_dir()
                 or (revision / DONE_FILE).exists()):
@@ -197,10 +211,12 @@ class BrotliJob:
                     linked.add(key)
         # Smallest first, each installed as soon as it is written: the files
         # the browser downloads first are not behind the largest ones.
-        fresh = sorted((names for key, names in groups.items()
-                        if key not in linked),
-                       key=lambda names: os.stat(revision / names[0]).st_size)
-        for names in fresh:
+        to_compress = sorted((names for key, names in groups.items()
+                              if key not in linked),
+                             key=lambda names: os.stat(revision / names[0]).st_size)
+        for names in to_compress:
+            if yields and self._step_aside((pid, name)):
+                return
             tmp = self._store.project_dir(pid) / (
                 f"{JSON_TMP_PREFIX}br-{uuid.uuid4().hex}")
             try:
@@ -214,6 +230,16 @@ class BrotliJob:
             finally:
                 tmp.unlink(missing_ok=True)
         self._mark_done(pid, revision)
+
+    def _step_aside(self, item: tuple[str, str]) -> bool:
+        """Put `item` back at the head of the backlog when a freshly published
+        revision waits. -> whether it did."""
+        with self._cond:
+            if not self._fresh:
+                return False
+            self._backlog[item] = None
+            self._backlog.move_to_end(item, last=False)
+            return True
 
     def _mark_done(self, pid: str, revision: Path) -> None:
         with self._store._lock_for(pid):
