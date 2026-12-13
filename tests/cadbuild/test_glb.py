@@ -1,8 +1,9 @@
 """`Hub.glb`: a view of the catalogue as the GLB a page outside the hub loads.
 
 It runs the build's own reading and tessellation, so it needs the CAD kernel and
-skips where it does not import; CI's test image carries it. `Hub.compress` needs
-Node.js, which only the hub's image has: check (k) in ci/smoke.py runs it there.
+skips where it does not import; CI's test image carries it. `Hub.compress` is
+faked here; check (k) in ci/smoke.py runs it in the hub's image, under a
+build's ceilings.
 """
 
 import json

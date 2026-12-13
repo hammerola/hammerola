@@ -31,7 +31,8 @@ from .views import export_views, prepare_views
 
 # Node.js and gltf-transform's command line, where the Dockerfile's `gltf`
 # stage puts them. By absolute path: a build resolves no command by name (its
-# PATH is fixed, `runner.child_environment`), and nothing else runs node.
+# PATH is fixed, `runner.child_environment`). The build's own GLB of every view
+# runs the same node (`viewglb.py`).
 NODE = "/opt/gltf/node"
 GLTF_TRANSFORM = "/opt/gltf/node_modules/@gltf-transform/cli/bin/cli.js"
 
@@ -95,7 +96,7 @@ class Hub:
         catalogue = read_catalogue(SimpleNamespace(parts=lambda: parts))
         prepared = prepare_views([{**view, "id": ASSEMBLED_VIEW_ID}], catalogue)
         with tempfile.TemporaryDirectory() as scratch:
-            (entry,) = export_views(prepared, Path(scratch))
+            (entry,) = export_views(prepared, Path(scratch), glb=False)
             document = json.loads(
                 (Path(scratch) / entry["file"]).read_text(encoding="utf-8"))
         return document_glb(document)
@@ -222,19 +223,25 @@ def document_glb(document):
 
     top = group(document)
     nodes.append({"name": "root", "rotation": Z_UP_TO_Y_UP, "children": [top]})
-    blob.extend(bytes(-len(blob) % 4))
-    text = json.dumps({
+    return pack_glb({
         "asset": {"version": "2.0", "generator": "hammerola"},
         "scene": 0, "scenes": [{"nodes": [len(nodes) - 1]}],
         "nodes": nodes, "meshes": meshes, "materials": materials,
         "accessors": accessors, "bufferViews": buffer_views,
-        "buffers": [{"byteLength": len(blob)}],
-    }, separators=(",", ":")).encode("utf-8")
+    }, blob)
+
+
+def pack_glb(gltf, blob):
+    """A glTF document and the bytes of its one buffer, as a GLB. The buffer
+    is padded to four bytes and declared in `buffers` here."""
+    blob = bytes(blob) + bytes(-len(blob) % 4)
+    text = json.dumps({**gltf, "buffers": [{"byteLength": len(blob)}]},
+                      separators=(",", ":")).encode("utf-8")
     text += b" " * (-len(text) % 4)
     return b"".join([
         struct.pack("<III", GLB_MAGIC, GLB_VERSION, 28 + len(text) + len(blob)),
         struct.pack("<II", len(text), CHUNK_JSON), text,
-        struct.pack("<II", len(blob), CHUNK_BIN), bytes(blob)])
+        struct.pack("<II", len(blob), CHUNK_BIN), blob])
 
 
 def _linear(channel):

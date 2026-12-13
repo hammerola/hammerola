@@ -47,7 +47,7 @@ def files_named_in(meta):
     named = set()
     for view in meta["views"]:
         named.add(view["file"])
-        named.update(view[key] for key in ("overview", "preview", "card")
+        named.update(view[key] for key in ("glb", "overview", "preview", "card")
                      if key in view)
         named.update(view.get("plates", {}).values())
     for part in meta["parts"].values():
@@ -132,7 +132,8 @@ def driven(monkeypatch):
             {"1": f"{PRINT_VIEW_ID}.3mf"}, None)),
         ("export_views", lambda prepared, out_dir: [
             {"id": view["id"], "name": view["id"], "file": f"{view['id']}.json",
-             "parts": ["base"]} for view in prepared]),
+             "glb": f"{view['id']}.glb", "parts": ["base"]}
+            for view in prepared]),
         # The provenance rule reads model.py back OFF DISK to find the line of
         # every number in it, and the model here is a SimpleNamespace with no
         # file behind it. Faked as ONE OBJECT rather than as its individual

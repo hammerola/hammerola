@@ -5,6 +5,7 @@ The tree reaches the hub the way `Hub.publish` hands it over (tests/harness.py);
 `git push` itself is tests/test_git_publish.py's.
 """
 
+import gzip
 import inspect
 import json
 import os
@@ -70,6 +71,26 @@ def test_published_meta_is_normalized_for_the_viewer(hub):
     assert meta["parts"]["lid"] == {"kind": "printable",
                                     "files": {"stl": "model.stl"}}
     assert view["parts"] == ["lid"]
+    # No GLB declared, none offered: the page fetches this build's JSON.
+    assert "glb" not in view and "glb_bytes" not in view
+
+
+def test_a_view_s_glb_is_offered_with_its_measured_size(hub):
+    """The page loads `glb` in place of `file`: its raw size counts the load's
+    progress, its gzip is what the picker and the card say the view costs
+    (`render.view_bytes`)."""
+    glb = b"glTF" + bytes(300_000) + os.urandom(300_000)
+    hub.publish("proj1", "abc123", good_build(
+        views=[{"id": "assembled", "name": "assembled", "file": "assembled.json",
+                "glb": "assembled.glb", "glb_bytes": 1, "parts": ["lid", "pin"]}],
+        extra_files={"assembled.glb": glb}))
+    meta = json.loads((hub.project_dir("proj1") / "abc123" / "meta.json").read_text())
+    view = meta["views"][0]
+    assert (view["glb"], view["glb_bytes"]) == ("assembled.glb", len(glb))
+    # The zeros compress away and the random half does not: about 0.3 MB.
+    assert view["glb_gzip"] == len(gzip.compress(glb, 6))
+    assert json.loads((hub.data / "index.json").read_text())[0]["mb"] == "0.3"
+    assert render.view_bytes({"gzip": 7}) == 7
 
 
 def test_builds_json_and_root_index_are_written(hub):
@@ -269,18 +290,19 @@ def test_missing_meta_json_is_422(hub):
 
 
 # -- every place this document names a file ----------------------------------
-# There are ELEVEN and they are enumerated here once. A view names its own file,
-# its overview, the 3MF of each bed of a `print` view, its picture and the card
-# cut of that picture; a part names what it was exported to and its own picture;
+# There are TWELVE and they are enumerated here once. A view names its own file,
+# its GLB, its overview, the 3MF of each bed of a `print` view, its picture and
+# the card cut of that picture; a part names what it was exported to and its own picture;
 # a document of a documents build names its file, a KiCad schematic among them
 # its sheets and its project, and a DXF the picture drawn of it.
 #
 # ONE LIST FOR EVERY TEST BELOW, rather than a parametrize per test: a pointer
 # that quietly stops being checked is a 404 under an immutable URL, and per-test
 # lists go stale one entry at a time.
-FILE_POINTERS = ("view file", "view overview", "view plates", "view preview",
-                 "view card", "part files", "part preview", "document file",
-                 "kicad schematic", "kicad project", "document preview")
+FILE_POINTERS = ("view file", "view glb", "view overview", "view plates",
+                 "view preview", "view card", "part files", "part preview",
+                 "document file", "kicad schematic", "kicad project",
+                 "document preview")
 
 # The KiCad schematic the two KiCad pointers sit in, and the DXF the preview
 # pointer sits in, ride along in every archive, as `PART_EXPORT` does.
@@ -298,7 +320,7 @@ PART_EXPORT_BYTES = b"solid lid\nendsolid lid\n"
 
 
 def _pointing_at(where, name):
-    """meta.json fields naming `name` in one of the eleven places, and nowhere else.
+    """meta.json fields naming `name` in one of the twelve places, and nowhere else.
 
     Returns kwargs for `meta_bytes`, so the document around the pointer is the
     ordinary one — a catalogue of one printable and a view that selects it. A
@@ -309,6 +331,8 @@ def _pointing_at(where, name):
     part = {"kind": "printable", "files": {"stl": PART_EXPORT}}
     if where == "view file":
         view["file"] = name
+    elif where == "view glb":
+        view["glb"] = name
     elif where == "view overview":
         view["overview"] = name
     elif where == "view plates":
@@ -360,10 +384,10 @@ def _pointing_archive(fields, extra=None):
     return members
 
 
-def test_the_eleven_file_pointers_are_the_eleven_the_document_has():
+def test_the_twelve_file_pointers_are_the_twelve_the_document_has():
     """The list above, checked against the document rather than trusted.
 
-    `_pointing_at` refuses a name it does not know, so a twelfth pointer added
+    `_pointing_at` refuses a name it does not know, so a thirteenth pointer added
     to `build_meta` without a row here would be checked by nothing below and this
     would not notice — the list has to be compared against something. What it is
     compared against is the number of places `build_meta` calls the shared name

@@ -672,7 +672,8 @@ def test_the_committed_page_scripts_never_build_markup_from_a_string():
     # KiCad viewer, built from its source in ecad-viewer/. `GLTFLoader.js` and
     # the two helpers it imports are three's own add-ons, copied for the board's
     # 3D view, and `USDZExporter.js` with the `fflate.module.js` it imports are
-    # two more, copied for View in AR.
+    # two more, copied for View in AR, and `meshopt_decoder.module.js` a
+    # third, the decoder of a view's GLB.
     # `wasm_gerber_processor.js` is the Gerber renderer's glue, vendored built.
     # The build artefact is skipped for the reason the docstring gives. Each is
     # named, so a further library file here is a decision made in this line.
@@ -680,7 +681,7 @@ def test_the_committed_page_scripts_never_build_markup_from_a_string():
                "ecad-viewer.js", "parser.worker.js", "GLTFLoader.js",
                "BufferGeometryUtils.js", "SkeletonUtils.js",
                "USDZExporter.js", "fflate.module.js",
-               "wasm_gerber_processor.js"}
+               "meshopt_decoder.module.js", "wasm_gerber_processor.js"}
     ours = sorted(path.name for path in directory.glob("*.js")
                   if path.name not in skipped
                   and not path.name.startswith("hammerola"))

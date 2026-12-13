@@ -200,7 +200,7 @@ be shorter, and renaming it breaks links, so it is not covered by this rule.
 - CI installs no Python on the runner: both workflows run pytest inside a container built
   from `ci/Dockerfile.test` (python:3.11-slim, the same base the Dockerfile uses, plus the
   suite's dependencies), with the workspace streamed in as a tar over stdin. That image is
-  tagged by a hash of the three files it is built from, which is what lets a persistent
+  tagged by a hash of the five files it is built from, which is what lets a persistent
   daemon reuse it without any run ever meeting somebody else's dependencies.
   Do not "simplify" this to `actions/setup-python` or to a bind mount — setup actions are
   unverified on this runner and fail by silently doing nothing, and a bind mount would

@@ -38,7 +38,11 @@ carries the code, starts on its own and is packaged as this repo says.
       hook from the checkout, so it sees neither git nor the hook missing from the image.
 * (k) `Hub().compress` (src/cadbuild/publish.py) runs Node.js and gltf-transform from the image
       behind the build wrapper, under the image's own ceilings, and hands back a GLB declaring
-      Draco. The suite's image carries no node, so nothing else ever runs it.
+      Draco. The suite runs node from its own image, not this one.
+* (l) `write_view_glb` (src/cadbuild/viewglb.py), which every build runs for every view, encodes
+      a view's GLB the same way, under the same ceilings, declaring meshopt and quantization.
+* (m) `src/brotli.cjs`, which the hub runs on every published revision, writes a brotli copy
+      that node's own zlib decodes back to the file.
 
 Constraints of this runner
 --------------------------
@@ -77,8 +81,9 @@ IMAGE_ENV = "SMOKE_IMAGE"
 NAME_ENV = "SMOKE_NAME"
 
 # The three containers this gate starts, by suffix on $SMOKE_NAME:
-#   ""      the long-lived one checks (c), (d), (f), (g), (i) and (k) `docker exec` into, started
-#           with a sleeping command; its `sleep` has to outlast the last exec (see IDLE_COMMAND).
+#   ""      the long-lived one checks (c), (d), (f), (g), (i), (k), (l) and (m) `docker exec`
+#           into, started with a sleeping command; its `sleep` has to outlast the last exec (see
+#           IDLE_COMMAND).
 #   -guard  the short-lived one started with NO environment for check (b).
 #   -cmd    the one started with the image's REAL command for check (e), which checks (h) and
 #           (j) exec into afterwards. No `--rm`: check (e) reads its logs and state after it
@@ -169,6 +174,10 @@ REQUIRED_PATHS = [
     # it; the exporter imports fflate and three from beside itself.
     "/app/static/_v/USDZExporter.js",
     "/app/static/_v/fflate.module.js",
+    # The decoder of a view's GLB, which the viewport imports by URL
+    # (`MESHOPT_DECODER_URL` in ui/src/viewport/library.js) for every view a build since GLBs
+    # shows; missing, no such view loads.
+    "/app/static/_v/meshopt_decoder.module.js",
     # The palette, linked by every page. Missing, every page still answers 200 but every
     # `var(--…)` resolves to nothing.
     "/app/static/_v/tokens.css",
@@ -757,50 +766,44 @@ else:
     report("post-hook", None)
 """
 
-# --- check (k): the GLB compressor ---------------------------------------------------------
-# A project's `published(hub)` runs behind the build wrapper, and `hub.compress` starts node
-# there. V8 reserves address space by the gigabyte for WebAssembly, which gltf-transform's Draco
-# encoder is, so RLIMIT_AS is exactly the ceiling that could stop it. The probe compresses a
-# GLB the way that function does: through the wrapper with the image's own
-# `DEFAULT_LIMITS.rlimit_spec()`, as `app` from /app, into the probe container.
+# --- checks (k) and (l): node under a build's ceilings ---------------------------------------
+# Two things a build hands to node and gltf-transform: (k) a project's `published(hub)`, which
+# runs behind the build wrapper, calling `hub.compress` (Draco); (l) every build writing the GLB
+# of each view the page loads (`src/cadbuild/viewglb.py`, meshopt), which fails the build when
+# it cannot. V8 reserves address space by the gigabyte for WebAssembly, which both encoders are,
+# so RLIMIT_AS is exactly the ceiling that could stop them. Each probe makes a GLB the way its
+# function does: through the wrapper with the image's own `DEFAULT_LIMITS.rlimit_spec()`, as
+# `app` from /app, into the probe container, and reads the extensions the GLB declares.
 COMPRESS_MARK = "compress"
-COMPRESS_EXTENSION = "KHR_draco_mesh_compression"
+COMPRESS_EXTENSIONS = ("KHR_draco_mesh_compression",)
 COMPRESS_TARGETS = (
     ("draco",
      "`Hub().compress` runs under the image's build ceilings and hands back a GLB declaring "
-     "{}".format(COMPRESS_EXTENSION)),
+     "{}".format(" and ".join(COMPRESS_EXTENSIONS))),
 )
-# What the probe gives the fenced process before giving up, inside EXEC_TIMEOUT with room for
-# the probe's own start: two interpreter starts, numpy, and node compressing a cube.
-COMPRESS_RUN_SECONDS = 20
+VIEWGLB_MARK = "viewglb"
+VIEWGLB_EXTENSIONS = ("EXT_meshopt_compression", "KHR_mesh_quantization")
+VIEWGLB_TARGETS = (
+    ("meshopt",
+     "`write_view_glb` runs under the image's build ceilings and writes a GLB declaring "
+     "{}".format(" and ".join(VIEWGLB_EXTENSIONS))),
+)
+# What a probe gives the fenced process before giving up, inside EXEC_TIMEOUT with room for
+# the probe's own start: two interpreter starts, numpy, and node encoding a cube.
+FENCED_RUN_SECONDS = 20
 
-# Run by the image's own interpreter, as `app`, from /app, with the marked-line output of checks
-# (h) to (j).
-COMPRESS_PROBE_SOURCE = r"""
+# The two probes are this head, a FENCED program of their own, and the tail below. Run by the
+# image's own interpreter, as `app`, from /app, with the marked-line output of checks (h) to (j).
+FENCED_PROBE_HEAD = r"""
 import json
 import subprocess
 import sys
 import traceback
 
 request = json.loads(sys.argv[1])
+"""
 
-# The wrapper's target, where `published(hub)` would run: a cube as the one leaf of a view
-# document, through the module's own converter and `Hub().compress`, printing the extensions
-# the compressed GLB declares.
-FENCED = (
-    "import json, struct\n"
-    "from src.cadbuild.publish import Hub, document_glb\n"
-    "corners = [v for x in (0, 10) for y in (0, 10) for z in (0, 10) for v in (x, y, z)]\n"
-    "sides = [0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1,\n"
-    "         2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3]\n"
-    "here = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]]\n"
-    "cube = {'name': 'cube', 'loc': here, 'color': '#4682b4', 'alpha': 1.0,\n"
-    "        'shape': {'vertices': corners, 'triangles': sides}}\n"
-    "glb = Hub().compress(document_glb({'name': 'smoke', 'loc': here, 'parts': [cube]}))\n"
-    "size, = struct.unpack_from('<I', glb, 12)\n"
-    "print(json.dumps(json.loads(glb[20:20 + size]).get('extensionsUsed', [])))\n"
-)
-
+FENCED_PROBE_TAIL = r"""
 
 def one_line(text):
     return " | ".join(part.strip() for part in str(text).splitlines() if part.strip())
@@ -832,9 +835,120 @@ try:
 except ValueError:
     declared = None
 if not isinstance(declared, list):
-    report("the fenced process did not report the compressed GLB -- {}".format(detail))
-elif request["extension"] not in declared:
-    report("the compressed GLB declares {} -- {}".format(declared or "no extension", detail))
+    report("the fenced process did not report the GLB -- {}".format(detail))
+elif any(name not in declared for name in request["extensions"]):
+    report("the GLB declares {} -- {}".format(declared or "no extension", detail))
+else:
+    report(None)
+"""
+
+# (k): the wrapper's target is where `published(hub)` would run: a cube as the one leaf of a view
+# document, through the module's own converter and `Hub().compress`, printing the extensions
+# the compressed GLB declares.
+COMPRESS_PROBE_SOURCE = FENCED_PROBE_HEAD + r"""
+FENCED = (
+    "import json, struct\n"
+    "from src.cadbuild.publish import Hub, document_glb\n"
+    "corners = [v for x in (0, 10) for y in (0, 10) for z in (0, 10) for v in (x, y, z)]\n"
+    "sides = [0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1,\n"
+    "         2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3]\n"
+    "here = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]]\n"
+    "cube = {'name': 'cube', 'loc': here, 'color': '#4682b4', 'alpha': 1.0,\n"
+    "        'shape': {'vertices': corners, 'triangles': sides}}\n"
+    "glb = Hub().compress(document_glb({'name': 'smoke', 'loc': here, 'parts': [cube]}))\n"
+    "size, = struct.unpack_from('<I', glb, 12)\n"
+    "print(json.dumps(json.loads(glb[20:20 + size]).get('extensionsUsed', [])))\n"
+)
+""" + FENCED_PROBE_TAIL
+
+# (l): the wrapper's target is where a build writes its views: the same cube, with normals and
+# an edge, through `write_view_glb` into a scratch directory, printing what the GLB declares.
+VIEWGLB_PROBE_SOURCE = FENCED_PROBE_HEAD + r"""
+FENCED = (
+    "import json, struct, tempfile\n"
+    "from pathlib import Path\n"
+    "from src.cadbuild.viewglb import write_view_glb\n"
+    "corners = [v for x in (0, 10) for y in (0, 10) for z in (0, 10) for v in (x, y, z)]\n"
+    "sides = [0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1,\n"
+    "         2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3]\n"
+    "here = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]]\n"
+    "cube = {'name': 'cube', 'id': '/smoke/cube', 'loc': here,\n"
+    "        'shape': {'vertices': corners, 'normals': [0.0, 0.0, 1.0] * 8,\n"
+    "                  'triangles': sides, 'edges': [[0, 0, 0], [10, 0, 0]]}}\n"
+    "target = Path(tempfile.mkdtemp()) / 'smoke.glb'\n"
+    "write_view_glb({'name': 'smoke', 'id': '/smoke', 'loc': here, 'parts': [cube]}, target)\n"
+    "glb = target.read_bytes()\n"
+    "size, = struct.unpack_from('<I', glb, 12)\n"
+    "print(json.dumps(json.loads(glb[20:20 + size]).get('extensionsUsed', [])))\n"
+)
+""" + FENCED_PROBE_TAIL
+
+# --- check (m): the brotli compressor ------------------------------------------------------
+# The hub compresses every file of a published revision in the background, one node process
+# running `src/brotli.cjs` (`src/brotlijob.py`), and serves the copy to a browser that accepts
+# it. Without node the revisions just stay uncompressed, which nothing else reports; a copy
+# that does not decode back to its file is a page fed garbage. The probe compresses a file the
+# way the job does, as `app` from /app, and decodes the copy with node's own zlib.
+BROTLI_MARK = "brotli"
+BROTLI_NODE = "/opt/gltf/node"
+BROTLI_SCRIPT = "/app/src/brotli.cjs"
+BROTLI_TARGETS = (
+    ("roundtrip",
+     "`{} {} SRC DST` writes a copy that decodes back to SRC".format(BROTLI_NODE, BROTLI_SCRIPT)),
+)
+BROTLI_RUN_SECONDS = 20
+
+BROTLI_PROBE_SOURCE = r"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import traceback
+
+request = json.loads(sys.argv[1])
+# node -e: the file to decode and where to write it are argv[1] and argv[2].
+DECODE = ("const fs = require('fs');"
+          "fs.writeFileSync(process.argv[2],"
+          " require('zlib').brotliDecompressSync(fs.readFileSync(process.argv[1])));")
+
+
+def one_line(text):
+    return " | ".join(part.strip() for part in str(text).splitlines() if part.strip())
+
+
+def report(reason):
+    if reason is None:
+        print("{} ok {}".format(request["mark"], request["key"]))
+    else:
+        print("{} bad {} {}".format(request["mark"], request["key"],
+                                    one_line(reason) or "(no detail)"))
+
+
+def node(*args):
+    run = subprocess.run([request["node"]] + list(args), stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, timeout=request["timeout"])
+    if run.returncode != 0:
+        raise RuntimeError("node {} exited {}: {}".format(
+            " ".join(args[:1]), run.returncode, run.stdout))
+
+
+try:
+    scratch = tempfile.mkdtemp()
+    source = os.path.join(scratch, "view.json")
+    data = json.dumps({"vertices": [i / 1000 for i in range(50000)]}).encode("utf-8")
+    with open(source, "wb") as handle:
+        handle.write(data)
+    node(request["script"], source, source + ".br")
+    node("-e", DECODE, source + ".br", source + ".back")
+    with open(source + ".back", "rb") as handle:
+        back = handle.read()
+except Exception:
+    report(traceback.format_exc())
+    raise SystemExit(0)
+if back != data:
+    report("the copy decodes to {} bytes that are not the {} of the file".format(
+        len(back), len(data)))
 else:
     report(None)
 """
@@ -862,6 +976,8 @@ EXPECTED_TARGETS = (
     ("(i) build ceilings", len(BUILD_TARGETS)),
     ("(j) git server", len(GIT_TARGETS)),
     ("(k) GLB compressor", len(COMPRESS_TARGETS)),
+    ("(l) view GLB encoder", len(VIEWGLB_TARGETS)),
+    ("(m) brotli compressor", len(BROTLI_TARGETS)),
 )
 
 # The environment the probe and real-command containers run with. The login is invented and
@@ -881,7 +997,7 @@ SMOKE_PASSWORD = "smoke-password"
 # The command the probe container runs instead of the image's own. It still goes through
 # ENTRYPOINT (docker only replaces CMD), so PID 1 is `gosu app sleep 900`, which is what check
 # (c) inspects. The 900 s count from this container's start and must outlast the last exec into
-# it, check (k): in the worst case it starts at 240 s and that exec ends at 810 s, using 570 s.
+# it, check (m): in the worst case it starts at 240 s and that exec ends at 870 s, using 630 s.
 # Checks (h) and (j) exec into the `-cmd` container and cost this nothing.
 IDLE_COMMAND = ["sleep", "900"]
 
@@ -914,8 +1030,10 @@ STARTUP_MARKERS = (STARTUP_MARKER, OTP_MARKER)
 #  + 30 (exec: build wrapper and its ceilings)
 #  + 30 (exec: the git route and the push hook, into the -cmd container)
 #  + 30 (exec: a GLB compressed under the build ceilings)
+#  + 30 (exec: a view's GLB encoded under the build ceilings)
+#  + 30 (exec: a file through brotli and back)
 #  + 30 (rm probe, finally) + 30 (rm cmd, finally)
-#  = 870 s, 14.5 minutes. Both workflows allow 15 (900 s); one further exec means raising
+#  = 930 s, 15.5 minutes. Both workflows allow 16 (960 s); one further exec means raising
 # `timeout-minutes` in both workflows.
 # tests/test_workflow_steps.py reads this line.
 # Three of the `rm`s are pre-run cleanups: a re-run from the Gitea UI keeps the same run id,
@@ -1881,50 +1999,72 @@ def check_git_server(name, startup_logs):
     return rows
 
 
-def check_compressor(name, blocked=None):
-    """(k) `Hub().compress` runs in the image under a build's ceilings and Draco comes out.
+def check_one_probe(name, blocked, targets, mark, source, request, what, consequence):
+    """One verdict from a probe that answers its one question with a marked line.
 
     As `app` from /app, like check (i), and into the probe container, whose memory ceiling
-    has room for node beside an interpreter: the `-cmd` container's has not.
+    has room for node beside an interpreter: the `-cmd` container's has not. `what` names the
+    probe in a failure, `consequence` says what a red row means for the hub.
     """
-    targets = [target for _key, target in COMPRESS_TARGETS]
-
+    (key, target), = targets
     if blocked is not None:
-        return [(target, blocked) for target in targets]
-
-    (key, target), = COMPRESS_TARGETS
-    request = json.dumps({
-        "mark": COMPRESS_MARK,
-        "key": key,
-        "extension": COMPRESS_EXTENSION,
-        "timeout": COMPRESS_RUN_SECONDS,
-    })
+        return [(target, blocked)]
 
     status, output = docker(
-        ["exec", "-u", APP_USER, "-w", APP_DIR, name, "python", "-c", COMPRESS_PROBE_SOURCE,
-         request],
+        ["exec", "-u", APP_USER, "-w", APP_DIR, name, "python", "-c", source,
+         json.dumps({"mark": mark, "key": key, **request})],
         EXEC_TIMEOUT)
     if status is None:
         return [(target, "not attempted: " + output)]
     if status != 0:
         return [(target, (
-            "the compression probe could not be run (docker exec exited {}). It answers its "
-            "own question and exits 0 whatever the answer, so this is the probe dying:\n"
-            "{}".format(status, excerpt(output))))]
+            "the {} probe could not be run (docker exec exited {}). It answers its own "
+            "question and exits 0 whatever the answer, so this is the probe dying:\n"
+            "{}".format(what, status, excerpt(output))))]
 
-    seen = parse_marked_verdicts(output, COMPRESS_MARK)
+    seen = parse_marked_verdicts(output, mark)
     if key not in seen:
         return [(target, (
             "the probe returned no verdict. Full container output:\n{}".format(
                 excerpt(output))))]
     if seen[key] is None:
         return [(target, None)]
-    return [(target, (
-        "{}.\n"
-        "  Every project's `published(hub)` that calls `hub.compress` fails the same way, after "
+    return [(target, "{}.\n  {}".format(seen[key], consequence))]
+
+
+def check_compressor(name, blocked=None):
+    """(k) `Hub().compress` runs in the image under a build's ceilings and Draco comes out."""
+    return check_one_probe(
+        name, blocked, COMPRESS_TARGETS, COMPRESS_MARK, COMPRESS_PROBE_SOURCE,
+        {"extensions": list(COMPRESS_EXTENSIONS), "timeout": FENCED_RUN_SECONDS},
+        "compression",
+        "Every project's `published(hub)` that calls `hub.compress` fails the same way, after "
         "its revision is already published: node or gltf-transform is missing from /opt/gltf, "
         "or RLIMIT_AS stops V8's WebAssembly memories (`NODE_FLAGS` in "
-        "src/cadbuild/publish.py are what keep them inside it)".format(seen[key])))]
+        "src/cadbuild/publish.py are what keep them inside it)")
+
+
+def check_view_glb(name, blocked=None):
+    """(l) A view's GLB is encoded in the image under a build's ceilings, meshopt coming out."""
+    return check_one_probe(
+        name, blocked, VIEWGLB_TARGETS, VIEWGLB_MARK, VIEWGLB_PROBE_SOURCE,
+        {"extensions": list(VIEWGLB_EXTENSIONS), "timeout": FENCED_RUN_SECONDS},
+        "view GLB",
+        "Every build fails the same way, after its model has been computed: it writes the GLB "
+        "of each view and stops when it cannot. Node or the encoder's modules are missing from "
+        "/opt/gltf, src/cadbuild/viewglb.cjs is missing from the image, or RLIMIT_AS stops "
+        "V8's WebAssembly memories (`NODE_FLAGS` in src/cadbuild/publish.py)")
+
+
+def check_brotli(name, blocked=None):
+    """(m) The hub's brotli script writes a copy that decodes back to its file."""
+    return check_one_probe(
+        name, blocked, BROTLI_TARGETS, BROTLI_MARK, BROTLI_PROBE_SOURCE,
+        {"node": BROTLI_NODE, "script": BROTLI_SCRIPT, "timeout": BROTLI_RUN_SECONDS},
+        "brotli",
+        "The hub then makes no brotli copy of any revision, and the proxy's gzip is all a "
+        "reader gets, or it makes copies that do not decode to the file they stand for "
+        "(src/brotlijob.py)")
 
 
 def main():
@@ -1950,7 +2090,7 @@ def main():
     guard_rows = check_required_variable_guard(image, guard_name)
 
     try:
-        # One long-lived container serves (c), (d), (f), (g), (i) and (k).
+        # One long-lived container serves (c), (d), (f), (g), (i), (k), (l) and (m).
         remove_container(probe_name)
         start_status, start_output = docker(
             ["run", "-d", "--name", probe_name] + memory_flags(PROBE_MEMORY)
@@ -1985,9 +2125,13 @@ def main():
         # Into the `-cmd` container, like (h).
         git_rows = check_git_server(cmd_name, startup_logs)
 
+        compress_rows = check_compressor(probe_name, blocked=blocked)
+
+        viewglb_rows = check_view_glb(probe_name, blocked=blocked)
+
         # The last exec into the probe container, so its `sleep` must outlast this call (see
         # IDLE_COMMAND).
-        compress_rows = check_compressor(probe_name, blocked=blocked)
+        brotli_rows = check_brotli(probe_name, blocked=blocked)
     finally:
         # The workflow removes these again under `if: always()` in case this process is killed.
         remove_container(probe_name)
@@ -1996,7 +2140,8 @@ def main():
     # SAME ORDER AS EXPECTED_TARGETS: the pairing is positional, and groups with equal arity
     # could be swapped without any check below noticing.
     produced = (contract_rows, guard_rows, privileges_rows, excluded_rows, startup_rows,
-                cad_rows, required_rows, start_rows, build_rows, git_rows, compress_rows)
+                cad_rows, required_rows, start_rows, build_rows, git_rows, compress_rows,
+                viewglb_rows, brotli_rows)
 
     # Three self-checks, each catching a break the others cannot. `wiring` holds free-text
     # findings about this file's own consistency; `miscounted` holds one entry per probe
