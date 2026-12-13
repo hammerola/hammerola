@@ -258,6 +258,7 @@ it must never be able to fall through to the immutable branch.
 """
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -295,6 +296,7 @@ from src.jobs import (QUEUE_FULL_ERROR, QUEUE_FULL_RETRY_AFTER_SECONDS,
                       SNAPSHOT_NAME, STATE_FAILED, STOPPED_ERROR,
                       SUBMIT_ACCEPTED, SUBMIT_QUEUE_FULL, BuildQueue,
                       CompareTask, InspectTask, JobStore)
+from src.brotlijob import SUFFIX as BROTLI_SUFFIX, BrotliJob
 from src.mirror import Mirror, parse_credentials
 from src.multipart import MultipartError, parse_multipart
 from src.settings import build_environment
@@ -592,6 +594,24 @@ ATTACHMENT_CONTENT_TYPES = {
     ".png": "image/png",
     ".webp": "image/webp",
 }
+
+
+def accepts_brotli(header: str) -> bool:
+    """Does an Accept-Encoding header name `br` with a quality above zero?"""
+    for item in header.split(","):
+        coding, _, params = item.partition(";")
+        if coding.strip().lower() != "br":
+            continue
+        quality = 1.0
+        for param in params.split(";"):
+            key, _, value = param.partition("=")
+            if key.strip().lower() == "q":
+                try:
+                    quality = float(value)
+                except ValueError:
+                    quality = 0.0
+        return quality > 0
+    return False
 
 
 def content_type_for(name: str) -> str:
@@ -1144,7 +1164,8 @@ class HubHandler(BaseHTTPRequestHandler):
 
     # -- static files ----------------------------------------------
     def _send_file(self, path: Path, cache: str, with_body: bool,
-                   uploaded: bool = False, content: tuple | None = None):
+                   uploaded: bool = False, content: tuple | None = None,
+                   precompressed: bool = False):
         """Stream a file, refusing anything that resolves outside the store.
 
         Defence in depth over whitelisted segments, done on the RESOLVED path
@@ -1156,6 +1177,11 @@ class HubHandler(BaseHTTPRequestHandler):
         both the type and the extra headers outright, for the one file whose
         type is not a property of its NAME: a revision's source archive is
         served as an opaque attachment whatever it is called.
+
+        `precompressed` is for a revision's files: a client that accepts
+        brotli gets `<file>.br` when it is there (`src/brotlijob.py`), typed
+        by the name asked for, and every answer says it varies with the
+        request's Accept-Encoding.
         """
         try:
             resolved = self.server.store.resolve_inside(path)
@@ -1168,14 +1194,24 @@ class HubHandler(BaseHTTPRequestHandler):
             handle = open(resolved, "rb")
         except OSError:
             return self._error(404, "not found", with_body=with_body)
-        with handle:
+        with handle, contextlib.ExitStack() as stack:
             info = os.fstat(handle.fileno())
+            body = handle
             if content is not None:
                 ctype, extra = content
             elif uploaded:
                 ctype, extra = build_content_type(resolved.name)
             else:
                 ctype, extra = content_type_for(resolved.name), {}
+            if precompressed:
+                extra = {**extra, "Vary": "Accept-Encoding"}
+                if accepts_brotli(self.headers.get("Accept-Encoding", "")):
+                    try:
+                        body = stack.enter_context(
+                            open(f"{resolved}{BROTLI_SUFFIX}", "rb"))
+                        extra["Content-Encoding"] = "br"
+                    except OSError:
+                        pass
             # A pointer (`latest`, `dev`) is `no-cache`, and with no validator
             # that is the whole file again on every visit: 40 MB for the 3D
             # model of a board. The weak tag comes from the open file's size,
@@ -1191,13 +1227,13 @@ class HubHandler(BaseHTTPRequestHandler):
                                   own=not uploaded)
                     return None
             # Size from the open handle: the bytes about to be sent.
-            self._headers(200, ctype, info.st_size, cache, extra,
-                          own=not uploaded)
+            self._headers(200, ctype, os.fstat(body.fileno()).st_size, cache,
+                          extra, own=not uploaded)
             if not with_body:
                 return None
             # In chunks: views and STEP files are megabytes.
             while True:
-                chunk = handle.read(64 * 1024)
+                chunk = body.read(64 * 1024)
                 if not chunk:
                     break
                 self.wfile.write(chunk)
@@ -1644,7 +1680,7 @@ class HubHandler(BaseHTTPRequestHandler):
         # narrow uploaded-file content-type whitelist.
         uploaded = name not in render.GENERATED_FILES
         return self._send_file(build_dir / name, cache, with_body,
-                               uploaded=uploaded)
+                               uploaded=uploaded, precompressed=True)
 
     # -- one comparison of two revisions ----------------------------
     def _serve_compare(self, pid: str, old: str, new: str,
@@ -3227,17 +3263,18 @@ class HubHandler(BaseHTTPRequestHandler):
 
 def create_server(settings, *, build_runner=None, compare_runner=None,
                   inspect_runner=None, published_runner=None,
-                  build_workers=None, build_queue_size=None
-                  ) -> ThreadingHTTPServer:
+                  build_workers=None, build_queue_size=None,
+                  brotli_runner=None) -> ThreadingHTTPServer:
     """Bind the listening socket and return the server, not yet serving.
 
     Binding here lets a test ask for port 0 and read back the real port.
 
     `build_runner`, `compare_runner`, `inspect_runner`, `published_runner`,
-    `build_workers` and `build_queue_size` are test seams, not configuration:
-    they replace `src.buildproc.run_build` / `run_compare` / `run_inspect` /
-    `run_published` and the `src.jobs` defaults so a test can drive the
-    pipeline without CadQuery or observe a full queue.
+    `brotli_runner`, `build_workers` and `build_queue_size` are test seams,
+    not configuration: they replace `src.buildproc.run_build` / `run_compare` /
+    `run_inspect` / `run_published`, the node call of `src.brotlijob` and the
+    `src.jobs` defaults so a test can drive the pipeline without CadQuery or
+    observe a full queue.
     """
     # Before anything is started, so a file that cannot be read leaves no
     # threads and no socket behind: the hub does not start (AccountsUnreadable).
@@ -3275,6 +3312,9 @@ def create_server(settings, *, build_runner=None, compare_runner=None,
 
     # Its thread starts with the first copy, so a bind that fails leaves none.
     mirror = Mirror(parse_credentials(settings.mirror_credentials or ""), store)
+    # Likewise: a thread starts with the first revision to compress.
+    brotli = BrotliJob(store, brotli_runner)
+    store.brotli_job = brotli
 
     class Server(ThreadingHTTPServer):
         # Threads die with the process: a hung 2 MB download must never keep the
@@ -3293,6 +3333,7 @@ def create_server(settings, *, build_runner=None, compare_runner=None,
             super().server_close()
             builds.shutdown()
             mirror.close()
+            brotli.close()
 
     server = Server((settings.host, settings.port), HubHandler)
     server.settings = settings
@@ -3302,6 +3343,7 @@ def create_server(settings, *, build_runner=None, compare_runner=None,
     server.jobs = job_store
     server.builds = builds
     server.mirror = mirror
+    server.brotli = brotli
     server.accounts = account_store
     server.files_secret = files_secret
     # What the pre-receive hook presents (`_handle_pre_receive`): 128 bits, made
@@ -3309,9 +3351,15 @@ def create_server(settings, *, build_runner=None, compare_runner=None,
     server.hook_secret = secrets.token_hex(16)
     # Last, so a bind that fails leaves no threads behind to be joined by nobody.
     builds.start()
+
+    def catch_up():
+        store.catch_up()
+        brotli.schedule_existing()
+
     # The derived state of every project, off the start path
-    # (`Store.catch_up`); a test that needs it done joins this.
-    server.catching_up = threading.Thread(target=store.catch_up,
+    # (`Store.catch_up`), then the brotli copies the revisions on the volume
+    # lack; a test that needs it done joins this.
+    server.catching_up = threading.Thread(target=catch_up,
                                           name="hammerola-catch-up",
                                           daemon=True)
     server.catching_up.start()

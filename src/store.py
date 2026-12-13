@@ -192,6 +192,11 @@ PAYLOAD_DIGEST_FILE = ".payload.sha256"
 # Dot-prefixed for the reason the digest file above is.
 FILE_DIGESTS_FILE = ".files.sha256"
 
+# What the background brotli job (src/brotlijob.py) writes beside a file of a
+# published revision. Not a file the build shipped, so `_file_digests` leaves
+# it out of what a later revision may link.
+BROTLI_SUFFIX = ".br"
+
 # What the build of a revision printed, in the revision's own directory: one
 # commit can be a revision of several projects, so a log kept by commit would be
 # overwritten. Written into staging before the rename; dot-prefixed, so the file
@@ -481,6 +486,9 @@ class Store:
         # The projects whose branches an accepted push has moved, queued the
         # same way and taken at the end of the same push (`queue_mirror`).
         self._mirrors: set[str] = set()
+        # Told of every published revision, to make the brotli copies of its
+        # files (`src.brotlijob.BrotliJob`); set by the server.
+        self.brotli_job = None
         # The root index spans every project, so it gets its own global lock.
         self._index_lock = threading.Lock()
         self.projects_dir.mkdir(parents=True, exist_ok=True)
@@ -1244,6 +1252,8 @@ class Store:
             logger.exception(
                 f"publish {pid}/{commit}: the build is published, but the site "
                 f"index was not refreshed")
+        if self.brotli_job is not None:
+            self.brotli_job.schedule(pid, commit)
         logger.info(f"publish {pid}/{commit}: {note}, {_contents(meta)}")
         return 201, _build_url(pid, commit)
 
@@ -1576,7 +1586,8 @@ class Store:
         for path in sorted(build.rglob("*")):
             relative = path.relative_to(build)
             if (path.is_file() and not path.is_symlink()
-                    and not any(part.startswith(".") for part in relative.parts)):
+                    and not any(part.startswith(".") for part in relative.parts)
+                    and not path.name.endswith(BROTLI_SUFFIX)):
                 names.append(str(relative))
         digests = _linkable(_hash_output(build, names))
         # The temporary in the project directory: the sweep never walks a build
