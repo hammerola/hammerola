@@ -536,9 +536,9 @@ def _check_declared_file(name, files: dict, where: str, *,
                          path: bool = False) -> None:
     """Every file this document points at, wherever it is pointed at from.
 
-    Callers: a view's `file`, `overview`, `plates`, `preview` and `card`, a
-    catalogue record's exported `files` and `preview`, and a document's `file`
-    and a DXF's `preview`. They all claim "this build wrote a file called that,
+    Callers: a view's `file`, `glb`, `overview`, `plates`, `preview` and
+    `card`, a catalogue record's exported `files` and `preview`, and a
+    document's `file` and a DXF's `preview`. They all claim "this build wrote a file called that,
     and the hub will hand it back". Each check below is a way a push could be
     accepted and then serve something other than what was measured here, so
     they apply to every pointer together.
@@ -1323,7 +1323,8 @@ def _model_body(raw: dict, staging: Path, files: dict) -> dict:
     them can be checked against it.
 
     `bytes` and `gzip` are measured server-side rather than trusted from the
-    upload: they are shown in the view picker as what clicking costs.
+    upload, and `glb_bytes` and `glb_gzip` beside a view's `glb`: the view
+    picker shows what clicking costs.
     """
     catalogue = _catalogue(raw, files)
 
@@ -1376,6 +1377,17 @@ def _model_body(raw: dict, staging: Path, files: dict) -> dict:
             "bytes": size,
             "gzip": compressed,
         }
+        # The same view as the GLB the page loads in place of `file`
+        # (`cadbuild.viewglb`), and its size, which is what that load costs.
+        # Optional: builds made before the build side wrote one have none, and
+        # the page fetches their JSON.
+        glb = view.get("glb")
+        if glb is not None:
+            _check_declared_file(glb, files, f"the GLB of view {view_id!r}")
+            entry["glb"] = glb
+            # Raw for the load's progress, which counts decoded bytes; gzip,
+            # measured as the JSON's is, for the picker and the card.
+            entry["glb_bytes"], entry["glb_gzip"] = measure_view(staging / glb)
         # The whole-view mesh and the whole-view pictures: `assembled.stl`,
         # `assembled_preview.png` and `assembled_card.png`, and the same three
         # for `print` where the project has that view. OPTIONAL because most
@@ -1540,13 +1552,15 @@ def index_card(meta: dict, *, dev: bool, first_built: str,
     A build with no model has no views and no catalogue: its card counts as
     views the documents its page lists, and the bytes of every document,
     hidden ones included; its `printables` is None. A model's card is the
-    model's whether or not it lists documents.
+    model's whether or not it lists documents, and its size what the page
+    downloads for every view, as gzip: the GLB, and the JSON for a view
+    without one (`view_bytes`).
     """
     documents = (meta["documents"] if meta.get("kind") == DOCUMENTS_KIND
                  else None)
     views = meta["views"] if documents is None else []
     records = meta["parts"] if documents is None else {}
-    size = (sum(v["gzip"] for v in views) if documents is None
+    size = (sum(view_bytes(v) for v in views) if documents is None
             else sum(d["bytes"] for d in documents))
     preview, card = _card_pictures(views)
     return {
@@ -1578,6 +1592,13 @@ def index_card(meta: dict, *, dev: bool, first_built: str,
         "preview": preview,
         "card": card,
     }
+
+
+def view_bytes(view: dict) -> int:
+    """What the page downloads for one view, as gzip: its GLB, or for a build
+    made before views had one, the JSON. `viewBytes` in ui/src/hub.js is the
+    page's copy."""
+    return view["glb_gzip"] if "glb" in view else view["gzip"]
 
 
 def _card_pictures(views: list) -> tuple[str | None, str | None]:

@@ -15,9 +15,9 @@
 # base. Reuse and staleness come from the one property, and `--pull` together with the hashed
 # tag is how both halves are handled.
 #
-# THE TAG IS A HASH OF THIS FILE AND THE TWO REQUIREMENTS FILES, computed in the step that
-# builds it. That is what makes the reuse SAFE rather than merely cheap: any edit here, or to
-# either of those files, changes the tag, so a stale image cannot be picked up under a name that
+# THE TAG IS A HASH OF THIS FILE, THE TWO REQUIREMENTS FILES AND gltf/'s TWO npm FILES, computed
+# in the step that builds it. That is what makes the reuse SAFE rather than merely cheap: any edit
+# here, or to any of those files, changes the tag, so a stale image cannot be picked up under a name that
 # says it is current. Do not replace it with a floating `:ci` — that name would go on meaning
 # "whatever was built last", which on a persistent daemon is a suite running against somebody
 # else's branch's dependencies.
@@ -36,6 +36,15 @@
 # THE SAME BASE AS THAT IMAGE, python:3.11-slim. Testing under a different interpreter than the
 # one that ships is the gap the whole arrangement exists to close — a suite green on one python
 # and an image running another — so change one, change both.
+#
+# NODE AND gltf/'s MODULES, as in the shipped image and by the same stage (read the Dockerfile's
+# `gltf` stage): every build writes the GLB of each view through them (src/cadbuild/viewglb.py)
+# and fails without them, so the suite's real builds need them at the same paths.
+FROM node:22-bookworm-slim AS gltf
+WORKDIR /gltf
+COPY gltf/package.json gltf/package-lock.json ./
+RUN npm ci
+
 FROM python:3.11-slim
 
 # GIT, as in the shipped image: the hub serves each project's repository with it, and
@@ -86,8 +95,11 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1
 # image reads it, which is also why it stays out of the tag's hash — a re-locked dependency tree
 # that nobody has asked this container to install must not invalidate it.
 #
-# They arrive through a tar built in the step from exactly these two files plus this one, not
-# through the repository's build context: .dockerignore does not apply to a tar on stdin, and a
-# context of three files is also a statement about what CAN affect this image.
+# They arrive through a tar built in the step from exactly these two files, gltf/'s two and this
+# one, not through the repository's build context: .dockerignore does not apply to a tar on
+# stdin, and a context of five files is also a statement about what CAN affect this image.
 COPY requirements.txt requirements-dev.txt /reqs/
 RUN pip install --no-cache-dir -r /reqs/requirements-dev.txt
+
+COPY --from=gltf /usr/local/bin/node /opt/gltf/node
+COPY --from=gltf /gltf/node_modules /opt/gltf/node_modules

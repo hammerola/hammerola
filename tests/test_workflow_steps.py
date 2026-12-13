@@ -221,12 +221,14 @@ def test_buildproc_runs_in_a_pytest_of_its_own(pr_bodies, publish_bodies):
 
 # The test image's tag is a hash of its inputs, and "its inputs" must be the same
 # set in three places: the `cat` that hashes them, the `tar` that makes the build
-# context, and the `COPY` in ci/Dockerfile.test. A file in the image but not in
-# the hash is a stale image answering to a current tag.
+# context, and the `COPY` lines of ci/Dockerfile.test that take from that context.
+# A file in the image but not in the hash is a stale image answering to a current
+# tag.
 TEST_DOCKERFILE = WORKFLOWS.parents[1] / "ci" / "Dockerfile.test"
 HASHED = re.compile(r'TEST_IMAGE="hammerola-test:\$\(cat ([^|]+)\| sha256sum')
 CONTEXT = re.compile(r"tar -cf - (ci/Dockerfile\.test[^\\\n]*)")
-COPIED = re.compile(r"^COPY (.+) /reqs/$", re.M)
+# A `COPY` from the context, not `--from=` a stage: its sources, then where to.
+COPIED = re.compile(r"^COPY (?!--)(.+) \S+$", re.M)
 
 
 def test_the_test_images_tag_hashes_every_file_that_can_change_it(pr_bodies,
@@ -238,13 +240,13 @@ def test_the_test_images_tag_hashes_every_file_that_can_change_it(pr_bodies,
     older set. A file hashed but missing from the context fails the build
     loudly, but means the hash measures something the image cannot contain.
     """
-    copied = COPIED.search(TEST_DOCKERFILE.read_text(encoding="utf-8"))
+    copied = COPIED.findall(TEST_DOCKERFILE.read_text(encoding="utf-8"))
     assert copied, (
-        "ci/Dockerfile.test no longer has a `COPY <files> /reqs/` line this test "
+        "ci/Dockerfile.test no longer has a `COPY <files> <where>` line this test "
         "can read — it is the only place the image's inputs are listed, so point "
         "this expression at the new shape rather than dropping the check")
     inputs = {TEST_DOCKERFILE.relative_to(WORKFLOWS.parents[1]).as_posix(),
-              *copied.group(1).split()}
+              *(name for line in copied for name in line.split())}
 
     for name, body in (("tests.yml", pr_bodies[SUITE_STEP]),
                        ("image-check-publish.yml", publish_bodies[SUITE_STEP])):

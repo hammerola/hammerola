@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the view payload the JS tests read — with the REAL exporter.
 
-    make ui-fixture                     # rewrite ui/tests/fixtures/assembled.json
+    make ui-fixture                     # rewrite ui/tests/fixtures/assembled.json and .glb
     make ui-fixture-data                # ...and publish a build into data/ for `make run`
 
 WHY A GENERATOR AND NOT A HAND-WRITTEN JSON. The file this writes is the
@@ -90,6 +90,9 @@ HERE = Path(__file__).resolve().parent
 # would double the bytes in the repository to say nothing new about it.
 FIXTURE_VIEW = "assembled"
 FIXTURE_PATH = HERE / f"{FIXTURE_VIEW}.json"
+# The same view as the GLB the page loads in its place (`cadbuild.viewglb`),
+# which ui/tests/glbview.test.js reads back against the JSON.
+FIXTURE_GLB = HERE / f"{FIXTURE_VIEW}.glb"
 
 # What `make ui-fixture-data` publishes under. `dev` is the hub's local slot,
 # which is the right one for something a person is about to look at: it is
@@ -256,15 +259,16 @@ def export(out_dir):
 
 
 def write_fixture(out_dir):
-    """Copy one exported view out of `out_dir` and over the committed fixture."""
-    source = out_dir / f"{FIXTURE_VIEW}.json"
+    """Copy one exported view, its JSON and its GLB, out of `out_dir` and over
+    the committed fixture."""
     # Byte-for-byte what the exporter wrote. Not re-serialised through
     # json.dumps() with indentation: a fixture that had been through somebody's
     # pretty-printer is no longer evidence of what the exporter emits, which is
     # the only reason this file exists.
-    FIXTURE_PATH.write_bytes(source.read_bytes())
-    print(f"{FIXTURE_PATH.relative_to(ROOT)}: "
-          f"{FIXTURE_PATH.stat().st_size / 1024:.1f} KB")
+    for target in (FIXTURE_PATH, FIXTURE_GLB):
+        target.write_bytes((out_dir / target.name).read_bytes())
+        print(f"{target.relative_to(ROOT)}: "
+              f"{target.stat().st_size / 1024:.1f} KB")
 
 
 def meta_json(entries, parts):
@@ -359,7 +363,7 @@ def publish_to_data(out_dir, entries, parts, data_dir):
     # answers "did this build ship a file called that" by looking the name up in
     # the map hashed from exactly this list, so a record naming `plate.stl` that
     # is not declared here is a 422 rather than a missing button.
-    views = [entry["file"] for entry in entries]
+    views = [name for entry in entries for name in (entry["file"], entry["glb"])]
     exported = sorted({name for record in parts.values()
                        for name in record.get("files", {}).values()})
     names = ["meta.json"] + views + exported

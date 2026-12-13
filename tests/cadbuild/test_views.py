@@ -1340,6 +1340,10 @@ def test_a_real_export_is_a_document_the_hub_would_accept(out_dir):
     entries = export_views(prepared, out_dir)
 
     assert entries[0]["parts"] == ["lid", "pin", "board"]
+    # The page's copy of the view beside it (tests/cadbuild/test_viewglb.py
+    # reads one back).
+    assert entries[0]["glb"] == f"{entries[0]['id']}.glb"
+    assert (out_dir / entries[0]["glb"]).read_bytes()[:4] == b"glTF"
     # The hub reads the file off disk, so this is fed the path rather than a
     # document -- it is the real check, not a transcription of it. The
     # catalogue goes with it because the hub holds every `key` in the file

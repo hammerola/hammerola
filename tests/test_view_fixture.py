@@ -19,10 +19,12 @@ from pathlib import Path
 
 import pytest
 
+from src.cadbuild import viewglb
 from src.render import check_view_file
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "ui" / "tests" / "fixtures" / "assembled.json"
+FIXTURE_GLB = FIXTURE.with_suffix(".glb")
 GENERATOR = ROOT / "ui" / "tests" / "fixtures" / "make_fixture.py"
 
 # A ceiling on what the repository carries, not a measurement of today's file:
@@ -175,8 +177,9 @@ def exported_tree(directory: Path) -> tuple[list[dict], dict]:
     """
     directory.mkdir(parents=True)
     payload = FIXTURE.read_bytes()
-    for name in ("assembled.json", "print.json"):
-        (directory / name).write_bytes(payload)
+    for name in ("assembled", "print"):
+        (directory / f"{name}.json").write_bytes(payload)
+        (directory / f"{name}.glb").write_bytes(FIXTURE_GLB.read_bytes())
     keys = list(_keys_in(json.loads(payload)))
     parts = {}
     for key in keys:
@@ -186,9 +189,9 @@ def exported_tree(directory: Path) -> tuple[list[dict], dict]:
     # `_match_selection` compares against.
     return [
         {"id": "assembled", "name": "assembled", "file": "assembled.json",
-         "parts": keys},
+         "glb": "assembled.glb", "parts": keys},
         {"id": "print", "name": "as printed", "file": "print.json",
-         "parts": keys},
+         "glb": "print.glb", "parts": keys},
     ], parts
 
 
@@ -210,6 +213,7 @@ def test_publish_to_data_lands_a_build_and_a_rerun_keeps_the_slot(tmp_path):
 
     slot = data_dir / "project" / module.FIXTURE_PID / "dev"
     assert (slot / "assembled.json").read_bytes() == FIXTURE.read_bytes()
+    assert (slot / "assembled.glb").read_bytes() == FIXTURE_GLB.read_bytes()
     meta = json.loads((slot / "meta.json").read_text(encoding="utf-8"))
     assert [view["id"] for view in meta["views"]] == ["assembled", "print"]
     # The catalogue survived the round trip: `build_meta` refuses a view naming
@@ -265,3 +269,16 @@ def test_the_exporter_still_produces_the_committed_structure(committed, tmp_path
         "the exporter no longer produces the committed fixture's shape. If that "
         "is the intended change, run `make ui-fixture`, read the diff and commit "
         "it — and check ui/tests/*.test.js for assertions about the old shape")
+
+
+@pytest.mark.skipif(not Path(viewglb.NODE).exists(), reason="the image carries no node")
+def test_the_committed_glb_is_the_committed_json_through_the_encoder(tmp_path):
+    """The two fixture files are one view: ui/tests/glbview.test.js reads the GLB
+    back against the JSON, so a GLB left behind by a change to the JSON or to
+    the encoder would test the reader against a file no build writes. The
+    encoding is deterministic, so the check is on bytes."""
+    fresh = tmp_path / "assembled.glb"
+    viewglb.write_view_glb(json.loads(FIXTURE.read_text(encoding="utf-8")), fresh)
+    assert fresh.read_bytes() == FIXTURE_GLB.read_bytes(), (
+        "ui/tests/fixtures/assembled.glb is not what the encoder makes of "
+        "assembled.json beside it; run `make ui-fixture` and commit both")

@@ -324,6 +324,7 @@ def build(out_dir, preview_mode="iso", force=False, baseline=None):
     # never loads it; the hub hands it to the next build as its baseline.
     shipped = ["meta.json", METRICS_NAME]
     shipped += [v["file"] for v in views]
+    shipped += [v["glb"] for v in views]
     shipped += sorted({name for files in part_files.values()
                        for name in files.values()})
     # Overlaps meta.json on purpose. What exists depends on the build (no plate

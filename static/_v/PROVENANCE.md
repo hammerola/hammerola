@@ -29,7 +29,16 @@ page (`ui/src/ar.js`): the exporter writes the view on screen as a USDZ file
 and zips it with fflate. The exporter's `from 'three'` is rewritten the same
 way and its `../libs/fflate.module.js` import is `./fflate.module.js`; fflate
 (0.8.2, MIT, its licence in its own header) imports nothing and is npm's file
-byte for byte. sha256 of npm's file, then of ours:
+byte for byte.
+
+`meshopt_decoder.module.js` is the same package's copy of meshoptimizer's
+decoder (`examples/jsm/libs/`, built from meshoptimizer 1.1, MIT, its licence
+in its own header), npm's file byte for byte: it imports nothing. The page
+reads a view's GLB with it (`ui/src/viewport/glbview.js`, loaded by URL in
+`ui/src/viewport/library.js`) and never calls its `useWorkers`, whose workers
+start from blob URLs the hub's CSP refuses.
+
+sha256 of npm's file, then of ours:
 
 | File | npm | here |
 | --- | --- | --- |
@@ -38,6 +47,7 @@ byte for byte. sha256 of npm's file, then of ours:
 | `SkeletonUtils.js` | `b1632a703206c3d830de9fcbe515696770d04b71a15ee6b50afa6d2c3298c86f` | `eedd768765d6553f8082953ab3882e2c86dacc2eb7d180a312d1d52e86bb35c5` |
 | `USDZExporter.js` | `ba4b5cdd504c9f299181203fc135db5fc95639a1bd92e687186db50cd37cf180` | `c4a740cbfeb3d03f98eeb77977a0834425616bc7092751d1181d764cb1ffdfaa` |
 | `fflate.module.js` | `209a4412eb48ce609edb4391992a792ffcc3983d30ee7e2b0b89a8c470f3cd8a` | `209a4412eb48ce609edb4391992a792ffcc3983d30ee7e2b0b89a8c470f3cd8a` |
+| `meshopt_decoder.module.js` | `d428e73a000057c6c94bfcedc3412d0c2dc14ca8800e88553aab05113ad2bf19` | `d428e73a000057c6c94bfcedc3412d0c2dc14ca8800e88553aab05113ad2bf19` |
 
 To move them: copy them from the same three version as the two above and
 repeat the rewrites.
