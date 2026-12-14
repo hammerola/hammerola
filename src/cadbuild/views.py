@@ -1004,8 +1004,11 @@ def _check_pair_keys(pair, keys, vid, argument):
         )
 
 
-def export_views(prepared, out_dir):
-    """Tessellate every prepared view into its own bare-JSON file.
+def export_views(prepared, out_dir, *, glb=True):
+    """Tessellate every prepared view into its own bare-JSON file, and with
+    `glb` the same document as `<view>.glb`, which the page loads instead
+    (`viewglb.py`); the entry names it under `glb`. `publish.Hub.glb` needs
+    only the JSON.
 
     Exported FLAT -- one call, every leaf, `names=` the catalogue keys -- and
     then rewritten, because the tessellator's own nesting cannot carry what
@@ -1046,6 +1049,10 @@ def export_views(prepared, out_dir):
     """
     from ocp_tessellate.convert import export_three_cad_viewer_js
 
+    # Here and not at the top: viewglb imports publish, which imports this
+    # module.
+    from .viewglb import write_view_glb
+
     entries = []
     for view in prepared:
         vid = view["id"]
@@ -1075,21 +1082,24 @@ def export_views(prepared, out_dir):
                 "export_three_cad_viewer_js must be None"
             ) from exc
 
-        target.write_text(
-            json.dumps(at_viewer_precision(shaped_document(doc, view))),
-            encoding="utf-8")
-
-        size = target.stat().st_size
-        print(f"  {vid}: {len(nodes)} parts, {size / 1e6:.2f} MB, "
-              f"{time.monotonic() - started:.1f}s")
-        entries.append({
+        document = at_viewer_precision(shaped_document(doc, view))
+        target.write_text(json.dumps(document), encoding="utf-8")
+        entry = {
             "id": vid,
             "name": view["label"],
             "file": filename,
             # Which parts, not how many: keys, deduplicated, in the author's
             # order, so a reader of meta.json need not fetch the view file.
             "parts": list(dict.fromkeys(node["key"] for node in nodes)),
-        })
+        }
+        sizes = f"{target.stat().st_size / 1e6:.2f} MB"
+        if glb:
+            entry["glb"] = f"{vid}.glb"
+            write_view_glb(document, out_dir / entry["glb"])
+            sizes += f", {(out_dir / entry['glb']).stat().st_size / 1e6:.2f} MB glb"
+        print(f"  {vid}: {len(nodes)} parts, {sizes}, "
+              f"{time.monotonic() - started:.1f}s")
+        entries.append(entry)
     return entries
 
 

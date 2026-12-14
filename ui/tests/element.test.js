@@ -28,6 +28,9 @@
 // through a scene. Each of those functions has its own tests in parts.test.js
 // and section.test.js, against the real thing.
 
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 vi.mock('../src/viewport/parts.js', () => ({
@@ -90,11 +93,12 @@ vi.mock('../src/viewport/coplanar.js', async (importOriginal) => ({
 }))
 
 // The library's own loader, replaced so `show()` can be driven as far as its
-// FAILURE path — which is the only part of it that runs without a GPU. Nothing
-// else here reaches it: every other test either stops before `show` or never
-// gets past the fetch.
+// FAILURE path — which is the only part of it that runs without a GPU. `load()`
+// asks for it too, as its fetch starts, and lets a failure go: `show` asks again
+// and reports it. The decoder of a view's GLB is the real file the page imports.
 vi.mock('../src/viewport/library.js', () => ({
   loadViewerLibrary: vi.fn(async () => { throw new Error('no library here') }),
+  loadMeshoptDecoder: vi.fn(() => import('../../static/_v/meshopt_decoder.module.js')),
 }))
 
 // The registration of `<hmr-viewport>`, for the one describe block below that
@@ -105,7 +109,7 @@ import { HmrViewport } from '../src/viewport/element.js'
 import { EVENT_ERROR, EVENT_MODEL, EVENT_PROGRESS, TAG } from '../src/viewport/events.js'
 import { settleCoplanar } from '../src/viewport/coplanar.js'
 import { safeHatch, setCutHatch } from '../src/viewport/hatch.js'
-import { loadViewerLibrary } from '../src/viewport/library.js'
+import { loadMeshoptDecoder, loadViewerLibrary } from '../src/viewport/library.js'
 import {
   applyGhost, applyHidden, applySelected, reconcileMoves, restageMoves,
 } from '../src/viewport/parts.js'
@@ -117,6 +121,7 @@ import {
   boxScene, fakeViewer, orthoCamera, perspectiveCamera, realCamera,
 } from './fakes.js'
 import { drained, runFrames, stubFrames } from './component.js'
+import assembled from './fixtures/assembled.json'
 
 /**
  * The element as `reconcile` and `setState` see it: the real prototype, and the
@@ -970,6 +975,65 @@ describe('load', () => {
       await loaded
       expect(vp.dispatchEvent).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('which file a view is loaded from', () => {
+  // A build since GLBs names one beside each view's JSON (src/cadbuild/viewglb.py):
+  // that is what is fetched, counted against its own size and decoded. A view
+  // without one, an older build's or a comparison's scene, is its JSON.
+  beforeEach(() => stubFrames())
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  const GLB = readFileSync(resolve(process.cwd(), 'tests/fixtures/assembled.glb'))
+  const progress = (vp) => vp.dispatchEvent.mock.calls.map(([event]) => event)
+    .filter((event) => event.type === EVENT_PROGRESS).map((event) => event.detail)
+  /** `load()` run to its `show`, the frames it waits for driven by hand. */
+  async function shown(vp) {
+    vp.show = vi.fn(async () => {})
+    const loaded = vp.load()
+    for (let i = 0; i < 50 && !vp.show.mock.calls.length; i++) {
+      await drained()
+      runFrames()
+    }
+    await loaded
+    return vp.show.mock.calls[0][0]
+  }
+
+  it('is the GLB the view names, counted against its size and decoded', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(GLB)))
+    const vp = element({ views: [{ id: 'a', file: 'a.json', bytes: 9, glb: 'a.glb', glb_bytes: GLB.length }],
+                         view: 'a', base: '/p/' }, null)
+    const doc = await shown(vp)
+    expect(fetch).toHaveBeenCalledWith('/p/a.glb', undefined)
+    expect(progress(vp).at(-1)).toEqual({ view: 'a', received: GLB.length, total: GLB.length, done: true })
+    expect(doc.parts.map((leaf) => leaf.name)).toEqual(assembled.parts.map((leaf) => leaf.name))
+    expect(doc.parts[0].shape.vertices).toBeInstanceOf(Float32Array)
+    expect(doc.parts[0].shape.vertices).toHaveLength(assembled.parts[0].shape.vertices.length)
+  })
+
+  it('is the JSON of a view that names no GLB, with no decoder asked for', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"parts":[]}')))
+    const vp = element({ views: [{ id: 'a', file: 'a.json', bytes: 12 }], view: 'a', base: '/p/' }, null)
+    expect(await shown(vp)).toEqual({ parts: [] })
+    expect(fetch).toHaveBeenCalledWith('/p/a.json', undefined)
+    expect(loadMeshoptDecoder).not.toHaveBeenCalled()
+  })
+
+  it('asks for the library as its fetch starts, not once the view is in', async () => {
+    // The library is three files and as many megabytes; asked for after the
+    // view, it is downloaded after the view. Its failure is `show`'s to report.
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+    const vp = element({ views: [{ id: 'a', file: 'a.json', glb: 'a.glb' }], view: 'a', base: '/p/' }, null)
+    vp.show = vi.fn()
+    vp.load()
+    await drained()
+    expect(loadViewerLibrary).toHaveBeenCalledTimes(1)
+    expect(loadMeshoptDecoder).toHaveBeenCalledTimes(1)
+    expect(vp.show).not.toHaveBeenCalled()
   })
 })
 

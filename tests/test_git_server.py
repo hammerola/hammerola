@@ -15,6 +15,7 @@ import subprocess
 import threading
 
 import httpx
+import pytest
 from harness import TOKEN, good_build
 from loguru import logger
 
@@ -191,6 +192,27 @@ def test_the_server_configuration_reaches_receive_pack(hub, monkeypatch):
 def pkt_line(text):
     data = text.encode("ascii")
     return f"{len(data) + 4:04x}".encode("ascii") + data
+
+
+def test_nothing_is_answered_before_the_whole_body_has_arrived(hub):
+    """`http-backend` writes its header before it reads its stdin, and nginx
+    stops passing the request body on once it has passed the answer's header to
+    the client; so the backend starts only on the whole body."""
+    hub.store.ensure_repo("whole1")
+    body = b"0000"
+    head = (
+        f"POST /git/whole1.git/git-upload-pack HTTP/1.1\r\nHost: hub\r\n"
+        f"X-Hammerola-Token: {TOKEN}\r\n"
+        f"Content-Type: application/x-git-upload-pack-request\r\n"
+        f"Content-Length: {len(body)}\r\n\r\n").encode("ascii")
+    with socket.create_connection(hub.server.server_address[:2]) as client:
+        client.sendall(head + body[:2])
+        client.settimeout(1)
+        with pytest.raises(TimeoutError):
+            client.recv(4096)
+        client.sendall(body[2:])
+        client.settimeout(30)
+        assert client.recv(4096).startswith(b"HTTP/1.1 200")
 
 
 def test_a_client_gone_mid_answer_does_not_stop_the_backend(

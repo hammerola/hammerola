@@ -29,7 +29,16 @@ page (`ui/src/ar.js`): the exporter writes the view on screen as a USDZ file
 and zips it with fflate. The exporter's `from 'three'` is rewritten the same
 way and its `../libs/fflate.module.js` import is `./fflate.module.js`; fflate
 (0.8.2, MIT, its licence in its own header) imports nothing and is npm's file
-byte for byte. sha256 of npm's file, then of ours:
+byte for byte.
+
+`meshopt_decoder.module.js` is the same package's copy of meshoptimizer's
+decoder (`examples/jsm/libs/`, built from meshoptimizer 1.1, MIT, its licence
+in its own header), npm's file byte for byte: it imports nothing. The page
+reads a view's GLB with it (`ui/src/viewport/glbview.js`, loaded by URL in
+`ui/src/viewport/library.js`) and never calls its `useWorkers`, whose workers
+start from blob URLs the hub's CSP refuses.
+
+sha256 of npm's file, then of ours:
 
 | File | npm | here |
 | --- | --- | --- |
@@ -38,6 +47,7 @@ byte for byte. sha256 of npm's file, then of ours:
 | `SkeletonUtils.js` | `b1632a703206c3d830de9fcbe515696770d04b71a15ee6b50afa6d2c3298c86f` | `eedd768765d6553f8082953ab3882e2c86dacc2eb7d180a312d1d52e86bb35c5` |
 | `USDZExporter.js` | `ba4b5cdd504c9f299181203fc135db5fc95639a1bd92e687186db50cd37cf180` | `c4a740cbfeb3d03f98eeb77977a0834425616bc7092751d1181d764cb1ffdfaa` |
 | `fflate.module.js` | `209a4412eb48ce609edb4391992a792ffcc3983d30ee7e2b0b89a8c470f3cd8a` | `209a4412eb48ce609edb4391992a792ffcc3983d30ee7e2b0b89a8c470f3cd8a` |
+| `meshopt_decoder.module.js` | `d428e73a000057c6c94bfcedc3412d0c2dc14ca8800e88553aab05113ad2bf19` | `d428e73a000057c6c94bfcedc3412d0c2dc14ca8800e88553aab05113ad2bf19` |
 
 To move them: copy them from the same three version as the two above and
 repeat the rewrites.
@@ -211,7 +221,7 @@ the edits the only difference between Prism's viewer and ours:
 | File | sha256 |
 | --- | --- |
 | `ecad-viewer.js` built without our edits, and Prism's | `679cf37da9a742ea36449f53c644a4e9e1aa0dd50a90f94ac00dfd3e1e8b44da` |
-| `ecad-viewer.js` as committed | `8a9ec5c4bce6289f72bab22c74d9745ee7a1d168485f4227f57a3d80b4360d0d` |
+| `ecad-viewer.js` as committed | `34c63488d53bfc65ecf37e06a9180b2a7a85c1ca0a98a65d3ac1407726ed0583` |
 | `parser.worker.js` built without our edits, and Prism's | `4db7d8e5ef8d705bc9d2fe19fd6619d8e0fc27a833027dd08b1bdc76e22a7f1f` |
 | `parser.worker.js` as committed (edit 16 reaches it) | `594b1b7afb55d7ec1a173ef0168e846c6c22d337a68a1a970380e1360d3bd8c3` |
 | `ecad-viewer-LICENSE.md` | `8a8fc30b7593ddc63132baa9e58c1d09464aa434f3c5ed5166a52800de6208b3` |
@@ -237,7 +247,7 @@ builds into a `blob:` URL.
 
 ### Our edits
 
-Eighteen, numbered 1 to 21 without 9, 11 and 13, in the TypeScript of
+Twenty-one, numbered 1 to 24 without 9, 11 and 13, in the TypeScript of
 `packages/ecad-viewer-app/src/` and, for edit 16, of
 `packages/kicad-parser/src/`, each with its reason in a comment at the spot.
 Edit 6 is checked by `ui/tests/schematicpins.test.js`, which reads sheets
@@ -251,14 +261,17 @@ edit 20 by `ui/tests/worldview.test.js`, the layout, the zoom floor and the
 comments' places and the title block's path of edit 21 by
 `ui/tests/plane.test.js`, where its camera goes on a cross-probe and on a
 double-click by `ui/tests/planeviewer.test.js`, its frame counter's arithmetic
-by `ui/tests/framemeter.test.js`, the text of edit 10 by
+by `ui/tests/framemeter.test.js`, the glide of edit 22 by
+`ui/tests/cameraglide.test.js` and, on the plane, `ui/tests/planeviewer.test.js`,
+the frames of edit 23 and what they pick by `ui/tests/schematicpick.test.js`,
+the text of edit 10 by
 `ui/tests/intersheetrefs.test.js`, the arithmetic of edit 2 by
 `ui/tests/wheelgesture.test.js` and its touch pinch by
 `ui/tests/kicadpinch.test.js`. The others are the viewer's drawing and input
 code and what its element hands the page, checked in a browser; what keeps them
 is that they live in the source the files are built from. Built without
 minifying, the bundles of this tree and the fork's at `acce697` differ in these
-eighteen places and the comments beside them.
+twenty-one places and the comments beside them.
 
 **1. A selected footprint is outlined, not filled over.** `paint_footprint` in
 `viewers/board/painter.ts` painted the whole footprint into the selection mask
@@ -601,6 +614,61 @@ first load that throws rejects `replaceSources` with the error
 (`#setup_project` returns it), where the fork sent `ecad-viewer:zip:error` to
 the window alone and the empty tab looked ready.
 
+**22. A cross-probe can glide instead of refit.** `requestCrossProbe` fitted the
+camera to the item it was asked for, on the board and on the plane, so a host
+showing a pick from its other half lost the zoom the reader had chosen and the
+eye lost where the new place stands against the old. `EcadCrossProbeRequest`
+(`ecad-viewer/host-adapter.ts`) takes `glide`: the camera then keeps its zoom
+and its centre moves, over 400 ms with a cubic ease-in-out, to put the item's
+box in the middle of the unobscured viewport. A net's highlighted copper is
+aimed at by `glide_target` (`base/camera-glide.ts`): the centre of the whole
+when it fits the viewport at the zoom the camera has, otherwise the centre of
+the piece of copper (`highlight_boxes` of `viewers/board/painter.ts`) nearest
+the middle of the view, as the middle of a net spanning the board may hold none
+of it. The motion is `glide_camera` (same file), which both viewers call; a
+glide begun on a camera that is still gliding replaces the running one, unless
+it goes to the same place to within half a screen pixel, when the running one
+carries on, so a pick sent twice does not stall. `Camera2.center_for`
+(`base/math/camera2.ts`) is the one place that puts a world point in the middle
+of the unobscured viewport; `set bbox`, `show_point`, `zoomToLocation` and
+`glide_camera` call it. It is passed through the board's
+designator and net branches (`focus_net` and `focus_highlighted_nets` of
+`viewers/board/viewer.ts` take it) and, on the plane, `show_item` and
+`#frame_item` (`viewers/schematic/plane-viewer.ts`): the item is selected at
+once, `notify_viewport_change` told when the glide ends, and a sheet still being
+built keeps the flag for when it is. Without `glide` nothing changes. Checked by
+`ui/tests/cameraglide.test.js` and `ui/tests/planeviewer.test.js`; they check
+the glide and the plane's use of it, not that the board's designator and net
+branches still pass `glide`.
+
+**23. A schematic part is outlined and picked by its own frames.** A click or
+hover on a part outlined the box `find_item` took from the first layer that
+caught the pointer: the field layer's box of a part is only its fields, so a
+click inside the rectangle its reference and value span outlined the text and
+left the body out, and the interactive layer's box (body and every field) took
+in whatever lay between the body and a field placed far from it. A part now has
+a main frame, its body with its pin names and numbers and the fields lying
+within 2.54 mm of them, and a frame of its own for every other visible field,
+each 0.5 mm larger than what it holds (`symbol_frames` in
+`viewers/schematic/symbol-frames.ts`). `find_item`
+(`viewers/schematic/viewer.ts`) picks a part within those frames alone, where
+the field layer stands in the order: a linked field first (its link opens), a
+separate field next (it picks its own part over a neighbour's body), a main
+frame last; it returns the frames, and hover, selection, `zoom_fit_item`, the
+plane (`plane-viewer.ts`) and the insets' page views draw every one of them. For
+the field boxes every visible field of a part is also painted on its own on the
+interactive layer, with its part's placement and instance set
+(`PropertyPainter`, `SchematicPainter.items_for` in `viewers/schematic/painter.ts`).
+The boxes `get_item_bbox` returns for zooming, overlays and net highlighting are
+unchanged. Checked by `ui/tests/schematicpick.test.js`.
+
+**24. An overlay's opacity scales its colour's own alpha.** `#paint` in
+`viewers/base/overlay-scene.ts` set a primitive's stroke and fill alpha to its
+`opacity` (`Color.with_alpha`), so a translucent colour drew solid: the area a
+comment is being dragged over (`#facc1533`) hid the parts under it, and the
+measuring tool's rings around a via (`99`, `55`) hid the via. It now multiplies,
+as `#paint_comment_glyph` in the same file does.
+
 ### Upgrading it
 
 Take the new commit of the fork into `ecad-viewer/` by the list above, build it
@@ -610,9 +678,9 @@ from that commit, if it does; then re-apply the edits (a `git diff` of
 the three build files), run `make ecad` and the JS suite — `schematicpins.test.js`,
 `areaitems.test.js`, `intersheetrefs.test.js`, `boardoutline.test.js`,
 `kicad5board.test.js`, `boardcopper.test.js`, `boardpicture.test.js`,
-`worldview.test.js`, `plane.test.js`, `planeviewer.test.js` and
-`framemeter.test.js` fail if edit 6,
-7, 10, 14 and 15, 16, 18, 19, 20 or 21 was lost (`wheelgesture.test.js` checks the
+`worldview.test.js`, `plane.test.js`, `planeviewer.test.js`,
+`framemeter.test.js`, `cameraglide.test.js` and `schematicpick.test.js` fail if
+edit 6, 7, 10, 14 and 15, 16, 18, 19, 20, 21, 22 or 23 was lost (`wheelgesture.test.js` checks the
 arithmetic of edit 2, not that `MoveAndZoom` and the inset panel still call it;
 `kicadpinch.test.js` checks its touch pinch) —
 update this section and the hashes, and commit the

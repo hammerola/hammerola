@@ -56,12 +56,23 @@
   mesh's extent, the view's groups kept as named nodes with `flatten=False`
   (SPEC §4, the row on the model for an outside website). Nothing is kept on
   the hub: both work in a temporary directory and hand back bytes
-- `gltf/` — the pinned `@gltf-transform/cli` that `compress` runs, and the one
+- `src/cadbuild/viewglb.py`, `src/cadbuild/viewglb.cjs` — the GLB of every view
+  that `export_views` writes beside its JSON, for the page alone (the hub's own
+  readers stay on the JSON): one glTF node per leaf with its triangles and its
+  edges as lines, the rest of the document in the root's `extras.view`; numpy
+  writes it, positions placed by each leaf's `loc` chain so flush faces of
+  differently placed parts stay flush (the reader takes them back), the node
+  script quantizes positions and normals to 16 bits on one grid for the whole
+  view as drawn and compresses it with meshopt, never reordering a triangle. meta.json names it as the view's `glb`, with `glb_bytes`; the page
+  reads it with `ui/src/viewport/glbview.js`
+- `gltf/` — the pinned `@gltf-transform/cli` that `compress` runs and the
+  gltf-transform and meshoptimizer modules `viewglb.cjs` requires, and the one
   place node reaches the runtime image: the Dockerfile's `gltf` stage installs it,
   and the runtime image gets the node binary and its `node_modules` under
-  `/opt/gltf`, off PATH. Node's flags in `publish.NODE_FLAGS` are what keep its
-  WebAssembly inside a build's RLIMIT_AS; check (k) of `ci/smoke.py` compresses
-  through them under the image's own ceilings
+  `/opt/gltf`, off PATH (`ci/Dockerfile.test` takes the same, for the suite's
+  builds). Node's flags in `publish.NODE_FLAGS` are what keep its
+  WebAssembly inside a build's RLIMIT_AS; checks (k) and (l) of `ci/smoke.py`
+  encode through them under the image's own ceilings
 - `src/jobs.py` — the asynchronous half of a push (SPEC 8A.2 step 5): `JobStore`
   is the registry (a directory per job under `data/jobs/`, `job.json` and
   `log.txt` beside it, and `snapshot.png` for a snapshot), `BuildTask` is what
@@ -157,6 +168,24 @@
   host; the process runs in a group of its own so a deadline kills git's https
   helper with it. A failure is kept in memory and printed first by the project's
   next push (`prereceive.run`)
+- `src/brotlijob.py`, `src/brotli.cjs` — the brotli copy of every file of a
+  PUBLISHED revision (a draft's `dev` slot never gets one): `BrotliJob`, one
+  background thread, queued by `Store._publish_revision` after publication
+  (`Store.brotli_job`) and, at start, for every revision on the volume
+  (`schedule_existing`, newest first, from the catch-up thread); a revision
+  published while the hub runs goes ahead of that backlog, which steps aside
+  for it between files. Per file,
+  smallest first, one `nice`d `node brotli.cjs` call (quality 11) writes a
+  `.wip-br-*` temporary and the result is installed as `<name>.br` beside the
+  file under the project lock if it is smaller; a file hard-linked to one that
+  already has a copy gets a link to that copy. When every file is done the
+  revision gets the dot marker `.brotli-done`, so the next start passes it by;
+  a failure (no node, a missing output, the job closed) leaves no marker and
+  the next start retries. `app._send_file` serves `<name>.br` with
+  `Content-Encoding: br` to a client that accepts it, under the requested
+  name's type and the original's ETag, and says `Vary: Accept-Encoding` on
+  every build-file answer. `_file_digests` leaves `.br` files out of what a
+  later revision may link
 - `src/prereceive.py` — what the hub answers its own pre-receive hook (and,
   in `run_after`, its post-receive hook: the call of `published()` for each
   branch whose `latest` the push moves) (issue
@@ -345,7 +374,8 @@
 - `src/cadbuild/kicadsolder.py` — the solder `kicadboard.load(…, solder=True)` draws on a board
   (`Board.solder`, the `<prefix>_solder` record): a fillet on each pasted SMD pad
   of a fitted part, up to where the part's metal stands on the pad, and a ring
-  round each through-hole pin. Evgeny Boger's `pcbviz/solder.py`
+  round each through-hole pin, the solder covering the exposed copper of each
+  soldered pad and stopping at the mask. Evgeny Boger's `pcbviz/solder.py`
   (github.com/wirenboard/pcb-visualizer) in the board frame, on whole arrays of
   shapely geometry: his per-point loops took nine minutes on Wiren Board 8's main
   board, which a hub build cannot spend
@@ -416,7 +446,8 @@
   and the KiCad viewer: `ecad-viewer.js` with the `parser.worker.js` it starts
   from beside itself, built by `make ecad` out of `ecad-viewer/` (where from, the
   commits, the hashes, the edits and what the hub's CSP cuts out of it —
-  `PROVENANCE.md`; its licence — `ecad-viewer-LICENSE.md`).
+  `PROVENANCE.md`; its licence — `ecad-viewer-LICENSE.md`), and three's copy of
+  meshopt's decoder, `meshopt_decoder.module.js`, which reads a view's GLB.
   A separate tree with its own `COPY` line in the Dockerfile and its own smoke
   check (g), which names `tokens.css` because its absence looks like nothing —
   every page still answers 200 and every `var(--…)` in it resolves to nothing.
@@ -583,7 +614,9 @@
   its own bar, whose address the outer page keeps in `split=` and whose open or
   shut state follows Back and Forward; the frame follows a build swapped in
   place (`location.replace`, no history entry), hears the theme and the token,
-  and its own Split asks the outer page to shut it (`hmrUnsplit`)
+  and its own Split asks the outer page to shut it (`hmrUnsplit`); the bar
+  between the halves is dragged to share the width (`onDividerDown`), never to
+  within 420px of either edge
 - `ui/src/Header.jsx` — the header over both pages: the mark, the title, the
   variants, the revision picker, the build's status, Files (opens the Files
   window, `onFiles`), the token's Save and Remove, Comments and the
@@ -733,8 +766,10 @@
   the other half follows the reader too (`say`, `fromPeer`, over `splitlink.js`):
   a part picked in any view, a net — the board's name of it, from a schematic
   net, copper or the 3D view — and everything put out; the other half lights it
-  in every view it draws, the one on screen included, so its camera goes to the
-  part, and sends nothing of what it applied back. The
+  in every view it draws, the one on screen included, its camera gliding to the
+  part or the net at the zoom it has (`glide` on `requestCrossProbe`, the fork's
+  `base/camera-glide.ts`; in 3D `glidePart`), and sends nothing of what it
+  applied back. The
   viewer is `static/_v/ecad-viewer.js`, built from `ecad-viewer/` and imported
   by URL on first use (`loadEcadViewer`); the insets are its own code, and so
   are the wheel over it and over an inset, the look of a selected footprint, the
@@ -756,7 +791,8 @@
   stackup separation. `board3d.js` and `board3dcopper.js` are the parts that need
   no WebGL: which nodes are parts (a child of the scene root named by its
   designator), merging a part's meshes, lighting one part on copies of its
-  materials, framing it; which of the `.glb`'s board layers are copper, mask and
+  materials, framing it, gliding the camera to it at its distance (`glidePose`,
+  `glideFrame`); which of the `.glb`'s board layers are copper, mask and
   silkscreen, our copper's meshes and shader, the drills cut out of it, the
   separation's offsets and fades, the camera of a 3D inset
 - `ui/src/ar.js` — View in AR: the model view on screen as a USDZ file that
@@ -853,6 +889,12 @@
   hears only it
 - `ui/src/sexpr.js` — the reader of KiCad's s-expressions that `kicadnets.js`
   and `kicadsheets.js` read a design's texts with
+- `ui/src/viewport/glbview.js` — a view's GLB (`src/cadbuild/viewglb.py`) turned
+  back into the document its JSON parses into, the mesh buffers as typed arrays;
+  pure, handed the decoder `library.js` imports by URL. `element.js` loads a
+  view's `glb` where meta.json names one and its JSON otherwise (older builds, a
+  comparison's scene), and asks for the viewer library as the fetch starts;
+  `library.js` preloads the library's three files together
 - `ui/src/viewport/joints.js` — the joints and poses a view document declares
   (issue #143), as pure arithmetic with no three.js: which nodes each joint
   moves (`jointNodes`) and where a node stands at a value (`jointPose`,
@@ -919,11 +961,13 @@
   requirements.lock with `--require-hashes` and no test dependency at all. This one
   is python:3.11-slim plus git, the CAD kernel's system libraries and
   requirements-dev.txt, all of which the test step would otherwise install on every
-  single run. Its tag is a hash of this file and the two requirements files — the
-  same three that make up its build context — which is what makes reuse on the
-  runner's persistent daemon safe: a stale image cannot answer to a current name.
+  single run, and node with `gltf/`'s modules at `/opt/gltf`, as the shipped
+  image has them, for the views' GLBs a build writes. Its tag is a hash of this
+  file, the two requirements files and `gltf/`'s two npm files — the same five
+  that make up its build context — which is what makes reuse on the runner's
+  persistent daemon safe: a stale image cannot answer to a current name.
   `tests/test_ci_kernel_libs.py` holds its library list to the Dockerfile's
-- `ci/smoke.py` — the gate between build and publish: ten checks (a)–(j) the
+- `ci/smoke.py` — the gate between build and publish: thirteen checks (a)–(m) the
   test suite structurally cannot make, because it runs against a checkout and
   never looks at the artefact. (b) proves the startup guard fires and NAMES the
   missing variable. It used to prove more — that the guard names EVERY missing

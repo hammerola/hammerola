@@ -36,7 +36,8 @@ import { createPins } from "./pins.js";
 import { createRings } from "./rings.js";
 import { createViewCube } from "./viewcube.js";
 import { internals } from "./internals.js";
-import { loadViewerLibrary } from "./library.js";
+import { loadMeshoptDecoder, loadViewerLibrary } from "./library.js";
+import { viewFromGlb } from "./glbview.js";
 import { fitPanSpeed, follow, measureChrome, refit, sized, throttled, treeWidth } from "./sizing.js";
 import { coalesceRenders, synchronously } from "./frames.js";
 import { muteStatusLine } from "./statusline.js";
@@ -257,6 +258,17 @@ const painted = () => new Promise((resolve) => {
   if (document.visibilityState === "hidden") resolve();
   else requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 0)));
 });
+
+/** The chunks of a body, `length` bytes in all, as one array. */
+function joined(chunks, length) {
+  const all = new Uint8Array(length);
+  let at = 0;
+  for (const chunk of chunks) {
+    all.set(chunk, at);
+    at += chunk.length;
+  }
+  return all;
+}
 
 export class HmrViewport extends HTMLElement {
   connectedCallback() {
@@ -607,6 +619,12 @@ export class HmrViewport extends HTMLElement {
     // first load while one is on its way. Only the load that set it last
     // clears it.
     this.fetching = token;
+    // The library is needed the moment the view is in, so it downloads beside
+    // the view rather than after it; `show` awaits the same promise and reports
+    // its failure. The decoder of a GLB likewise.
+    loadViewerLibrary().catch(() => {});
+    const meshopt = chosen.glb ? loadMeshoptDecoder() : null;
+    if (meshopt) meshopt.catch(() => {});
     try {
       // `fetch`, not a `<script type="module">`: data loaded as a module stays
       // in module scope and the scene renders empty with nothing in the console.
@@ -618,23 +636,29 @@ export class HmrViewport extends HTMLElement {
       // cookie that same-origin fetches carry).
       //
       // `secret`, not `token`, which is the load-ordering number above.
+      //
+      // The view's GLB where the build wrote one (src/cadbuild/viewglb.py), its
+      // JSON otherwise: a build made before GLBs, a comparison's scene.
+      const file = chosen.glb || chosen.file;
       const secret = this.state.token;
-      const response = await fetch(base + chosen.file,
+      const response = await fetch(base + file,
                                    secret
                                      ? { headers: { "X-Hammerola-Token": secret } }
                                      : undefined);
-      if (!response.ok) throw new Error(`${chosen.file} -> HTTP ${response.status}`);
+      if (!response.ok) throw new Error(`${file} -> HTTP ${response.status}`);
       // Read chunk by chunk so the interface can draw how much is in. The count
-      // is of decoded chunks against the view's `bytes` in meta.json: the proxy
-      // compresses the answer, so its `Content-Length` is the wrong size. Told
-      // at most once per animation frame, and only while this load is the
-      // newest: one overtaken by another says nothing.
+      // is of decoded chunks against the file's size in meta.json (`glb_bytes`,
+      // `bytes`): the proxy compresses the answer, so its `Content-Length` is
+      // the wrong size. Told at most once per animation frame, and only while
+      // this load is the newest: one overtaken by another says nothing.
+      const total = chosen.glb ? chosen.glb_bytes : chosen.bytes;
       const report = (received, done) => {
         if (token !== this.loadToken) return;
-        emit(this, EVENT_PROGRESS, { view: chosen.id, received, total: chosen.bytes, done });
+        emit(this, EVENT_PROGRESS, { view: chosen.id, received, total, done });
       };
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
+      const chunks = [];
       let text = "";
       let received = 0;
       let frame = 0;
@@ -646,7 +670,8 @@ export class HmrViewport extends HTMLElement {
           const { done, value } = await reader.read();
           if (done) break;
           received += value.length;
-          text += decoder.decode(value, { stream: true });
+          if (meshopt) chunks.push(value);
+          else text += decoder.decode(value, { stream: true });
           if (!frame) {
             frame = requestAnimationFrame(() => {
               frame = 0;
@@ -660,7 +685,9 @@ export class HmrViewport extends HTMLElement {
       text += decoder.decode();
       report(received, true);
       await painted();
-      const shapes = JSON.parse(text);
+      const shapes = meshopt
+        ? await viewFromGlb(joined(chunks, received), (await meshopt).MeshoptDecoder)
+        : JSON.parse(text);
       await this.show(shapes, { live, view: chosen.id, token });
     } catch (error) {
       if (token !== this.loadToken) return;

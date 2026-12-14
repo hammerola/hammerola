@@ -20,7 +20,7 @@
 import { format, fresh, viewParam } from './address.js';
 import { railView } from './comments.jsx';
 import { COMMENTABLE, docUrl } from './DocumentView.jsx';
-import { PAGE, buildPath, mb, shortId } from './hub.js';
+import { PAGE, buildPath, mb, shortId, viewBytes } from './hub.js';
 import { primitivesOn } from './features.js';
 import { GUEST_OFF_HINT, READ_ONLY } from './access.js';
 import { BOM_TYPE } from './kicadbom.js';
@@ -237,7 +237,7 @@ export function chromeView(s, props, deps) {
     viewTabs: views.map((v) => ({
       key: v.id,
       label: v.name,
-      hint: `${viewPartCount(v)} parts · ${mb(v.gzip)}`,
+      hint: `${viewPartCount(v)} parts · ${mb(viewBytes(v))}`,
       // Cut by an ellipsis rather than widened by its name: when the bar is
       // short of room the strip shrinks (`TAB_STRIP` in viewlist.jsx).
       style: `${tab(s.view === v.id)};min-width:0;${ELLIPSIS}`,

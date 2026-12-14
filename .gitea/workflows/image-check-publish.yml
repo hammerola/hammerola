@@ -50,17 +50,17 @@ jobs:
         # killed attempt's container, and `docker run --name` fails on a conflict.
         docker rm -f -v "$TEST_NAME" || true
         # The suite's environment is a prebuilt image, ci/Dockerfile.test. Its tag is a hash of
-        # its inputs (that file and the two requirements files, which are also the whole build
-        # context), so on this daemon shared by every branch a stale image can never answer to
-        # a current name; an unchanged input set reuses the cached layers.
-        TEST_IMAGE="hammerola-test:$(cat ci/Dockerfile.test requirements.txt requirements-dev.txt | sha256sum | cut -c1-12)"
+        # its inputs (that file, the two requirements files and gltf/'s two npm files, which are
+        # also the whole build context), so on this daemon shared by every branch a stale image
+        # can never answer to a current name; an unchanged input set reuses the cached layers.
+        TEST_IMAGE="hammerola-test:$(cat ci/Dockerfile.test requirements.txt requirements-dev.txt gltf/package.json gltf/package-lock.json | sha256sum | cut -c1-12)"
         # `--pull`: the daemon is persistent, so a cached python:3.11-slim would otherwise go
         # stale for months. The context is a tar of exactly the hashed files.
         # Memory ceiling measured pass/fail with --no-cache (a warm build runs no RUN): the
         # `pip install` is killed at 512m and builds at 768m, so 2g is 2.7-4x the floor. The
         # two flags must stay equal: `--memory-swap` is the memory+swap total, and unset it
         # adds swap equal to the limit instead of killing the build there.
-        tar -cf - ci/Dockerfile.test requirements.txt requirements-dev.txt \
+        tar -cf - ci/Dockerfile.test requirements.txt requirements-dev.txt gltf/package.json gltf/package-lock.json \
           | docker build --pull --memory=2g --memory-swap=2g \
           -f ci/Dockerfile.test -t "$TEST_IMAGE" -
         # The workspace is streamed in as a tar over stdin, not bind-mounted: this job runs
@@ -137,7 +137,7 @@ jobs:
         # BufferGeometryUtils.js, GLTFLoader.js and SkeletonUtils.js (which GLTFLoader imports)
         # are three's addons, read by ui/tests/board3d.test.js and ui/tests/board3dview.test.js;
         # USDZExporter.js and fflate.module.js (which the exporter imports) are two more, read by
-        # ui/tests/ar.test.js.
+        # ui/tests/ar.test.js; meshopt_decoder.module.js is another, read by ui/tests/glbview.test.js.
         # Not all of static/_v: it also holds this project's own built bundle.
         # ecad-viewer/packages is the KiCad viewer's source, which ui/tests/schematicpins.test.js
         # reads through the viewer's own parser (aliased in ui/vitest.config.mjs); its build
@@ -163,6 +163,7 @@ jobs:
           ./static/_v/three.module.js ./static/_v/three.core.js \
           ./static/_v/BufferGeometryUtils.js ./static/_v/GLTFLoader.js ./static/_v/SkeletonUtils.js \
           ./static/_v/USDZExporter.js ./static/_v/fflate.module.js \
+          ./static/_v/meshopt_decoder.module.js \
           | docker run --rm -i --pull always --name "$JS_NAME" \
           --memory=3g --memory-swap=3g \
           -e CI=true \
@@ -190,7 +191,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     needs: test                          # no green tests → no image is built
-    # The three step bounds below sum to 50 minutes (20 build + 15 smoke + 15 push); the job
+    # The three step bounds below sum to 51 minutes (20 build + 16 smoke + 15 push); the job
     # bound must exceed the sum, because act_runner kills the whole job when it fires and the
     # `if: always()` cleanup steps are then not guaranteed to run.
     timeout-minutes: 55
@@ -289,11 +290,11 @@ jobs:
       # The gate holds no credential and reaches no external service, which is what lets
       # the identical step run on pull requests in tests.yml.
       # The timeout is set against ci/smoke.py's own worst case, which the script documents and
-      # sums from its individual per-call bounds: 870 s, if every docker call runs out its
+      # sums from its individual per-call bounds: 930 s, if every docker call runs out its
       # budget (in practice a few seconds). If the timeout kills the script, its own cleanup
       # does not run and the `if: always()` step below catches that. Raise this number
       # whenever that sum grows past it, in BOTH workflows.
-      timeout-minutes: 15
+      timeout-minutes: 16
       env:
         # SMOKE_NAME comes from the job-level env.
         SMOKE_IMAGE: ${{ steps.tags.outputs.smoke }}

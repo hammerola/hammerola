@@ -60,8 +60,9 @@ const scene = (key) => ({
   bounds: new BBox(0, 0, 297, 210),
   item_at: (point) => {
     const [bbox, item] = ITEMS[key].find(([box]) => box.contains_point(point)) ?? [null, null]
-    return { item, bbox }
+    return { item, bbox, frames: bbox ? [bbox] : [] }
   },
+  item_frames: () => undefined,
   item_bbox: (uuid) => ITEMS[key].find(([, item]) => item.uuid === uuid)?.[0],
   item_box: () => undefined,
   render_into() {},
@@ -129,6 +130,36 @@ describe('the schematic plane\'s camera', () => {
     // R2's box on guard, grown by 20 mm, in the middle: 600 px over its 44 mm
     const { x, y } = plane.sheet('guard').offset
     expect(camera()).toEqual([x + 105, y + 82, Math.round(600 / 44 * 1000) / 1000])
+  })
+
+  it('with glide keeps the zoom and glides until the item is in the middle', async () => {
+    await open()
+    await build('top')
+    await build('guard')
+    const [x0, y0, zoom] = camera()
+    const frames = []
+    vi.stubGlobal('requestAnimationFrame', (fn) => frames.push(fn))
+    const notify = vi.spyOn(plane, 'notify_viewport_change')
+    expect(plane.show_item('guard', ['r2'], true)).toBe(true)
+    expect(camera()).toEqual([x0, y0, zoom])
+    expect(notify).not.toHaveBeenCalled()
+    while (frames.length) frames.shift()(performance.now() + 1000)
+    const { x, y } = plane.sheet('guard').offset
+    expect(camera()).toEqual([x + 105, y + 82, zoom])
+    expect(notify).toHaveBeenCalledTimes(1)
+  })
+
+  it('with glide on a sheet still being built waits for the scene and then glides', async () => {
+    await open()
+    const frames = []
+    vi.stubGlobal('requestAnimationFrame', (fn) => frames.push(fn))
+    const zoom = camera()[2]
+    expect(plane.show_item('guard', ['r2'], true)).toBe(true)
+    await build('top')
+    await build('guard')
+    while (frames.length) frames.shift()(performance.now() + 1000)
+    const { x, y } = plane.sheet('guard').offset
+    expect(camera()).toEqual([x + 105, y + 82, zoom])
   })
 
   const DROPS = {

@@ -30,15 +30,17 @@ import io
 import json
 from urllib.parse import urlsplit
 
-from ci.smoke import (BUILD_MARK, BUILD_PROBE_SOURCE, BUILD_TARGETS, CAD_SENTINEL,
+from ci.smoke import (BROTLI_MARK, BROTLI_NODE, BROTLI_PROBE_SOURCE, BROTLI_SCRIPT,
+                      BUILD_MARK, BUILD_PROBE_SOURCE, BUILD_TARGETS, CAD_SENTINEL,
                       COMPRESS_MARK, COMPRESS_PROBE_SOURCE, EXPECTED_TARGETS, GIT_HOOK,
                       GIT_MARK, GIT_POST_HOOK, GIT_PROBE_SOURCE, GIT_TARGETS, GIT_URL,
                       OTP_PATTERN, SMOKE_ADMIN, SMOKE_PASSWORD,
                       SKILL_ARCHIVE_KEY, SKILL_ENTRY, SKILL_URL,
                       START_MARK, START_ORIGIN, START_PROBE_SOURCE,
-                      START_ROUTES, TOKEN_HEADER, parse_cad_verdicts,
-                      parse_marked_verdicts, parse_start_routes)
-from src import accounts, app, githttp, onboarding
+                      START_ROUTES, TOKEN_HEADER, VIEWGLB_MARK, VIEWGLB_PROBE_SOURCE,
+                      parse_cad_verdicts, parse_marked_verdicts, parse_start_routes)
+from src import accounts, app, brotlijob, githttp, onboarding
+from src.cadbuild import viewglb
 from src.settings import Settings
 
 # What a real probe run answers with: the same shape CAD_PROBE_SOURCE builds — one key per
@@ -383,19 +385,28 @@ def test_the_git_probe_has_a_mark_of_its_own():
     assert GIT_MARK not in (START_MARK, BUILD_MARK)
 
 
-# -- check (k): the GLB compressor -------------------------------------------------------------
-def test_the_compression_probe_the_image_runs_is_valid_python():
-    """Same reason as check (h)'s: a syntax error here is a red gate about a healthy image."""
-    ast.parse(COMPRESS_PROBE_SOURCE)
+# -- checks (k) to (m): node in the image --------------------------------------------------------
+def test_the_node_probes_the_image_runs_are_valid_python():
+    """Same reason as check (h)'s: a syntax error here is a red gate about a healthy image.
+    And as check (i)'s for the programs (k) and (l) fence: one there is reported as a finding
+    about the image."""
+    for source in (COMPRESS_PROBE_SOURCE, VIEWGLB_PROBE_SOURCE, BROTLI_PROBE_SOURCE):
+        ast.parse(source)
+    for source in (COMPRESS_PROBE_SOURCE, VIEWGLB_PROBE_SOURCE):
+        ast.parse(probe_constant(source, "FENCED"))
 
 
-def test_the_program_the_compression_probe_fences_is_valid_python():
-    """As check (i)'s: a syntax error there is reported as a finding about the image."""
-    ast.parse(probe_constant(COMPRESS_PROBE_SOURCE, "FENCED"))
+def test_the_node_probes_have_marks_of_their_own():
+    marks = (START_MARK, BUILD_MARK, GIT_MARK, COMPRESS_MARK, VIEWGLB_MARK, BROTLI_MARK)
+    assert len(set(marks)) == len(marks)
 
 
-def test_the_compression_probe_has_a_mark_of_its_own():
-    assert COMPRESS_MARK not in (START_MARK, BUILD_MARK, GIT_MARK)
+def test_the_brotli_probe_runs_the_hubs_own_node_and_script():
+    """Its two paths are the gate's own literals, as the image's: a drift is a red
+    gate over an image that is fine, or a green one over a script nobody runs."""
+    assert BROTLI_NODE == brotlijob.NODE == viewglb.NODE
+    assert BROTLI_SCRIPT == "/app/" + brotlijob.SCRIPT.relative_to(
+        brotlijob.SCRIPT.parents[1]).as_posix()
 
 
 def test_the_gate_signs_in_the_way_the_hub_announces_and_takes():

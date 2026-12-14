@@ -90,7 +90,7 @@ import {
   encodeCamera, isDefaultPointerPage, isPointerPage, buildKey,
   countedName, compareView, hubBody, hubTrouble, indexTree, loadCompareReport,
   loadJob, loadMeta, pageFrom, pageVariant,
-  rereadPage, rowsByKey, shortId, startCompare, mb,
+  rereadPage, rowsByKey, shortId, startCompare, mb, viewBytes,
 } from './hub.js';
 // The reader's notes, the pointer they were last on and the Settings card's
 // answer: per-reader state, which store.js is the one module to keep.
@@ -3415,8 +3415,9 @@ export default class HammerolaViewer extends React.Component {
       token: s.token,
     } : {
       // Where the geometry is and which of it to show. `views` is meta.json's
-      // own list, passed through rather than reshaped: the viewport reads `id`
-      // and `file` off it, which is exactly what src/render.py writes.
+      // own list, passed through rather than reshaped: the viewport reads `id`,
+      // `file`, `glb` and their sizes off it, which is exactly what
+      // src/render.py writes.
       base: PAGE.base,
       views: (meta && meta.views) || [],
       view: held ? null : s.view,
@@ -4719,7 +4720,7 @@ export default class HammerolaViewer extends React.Component {
   subtitle() {
     const meta = this.state.meta;
     const current = meta.views.find((v) => v.id === this.state.view) || meta.views[0];
-    const total = meta.views.reduce((sum, v) => sum + Number(v.gzip || 0), 0);
+    const total = meta.views.reduce((sum, v) => sum + viewBytes(v), 0);
     const tabs = meta.views.length === 1 ? '1 view' : `${meta.views.length} views`;
     return `${viewPartCount(current)} parts · ${tabs} · ${mb(total)}`;
   }

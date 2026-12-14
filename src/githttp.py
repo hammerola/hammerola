@@ -13,9 +13,13 @@ Only the three requests of git's smart protocol reach the backend
 * gives it the server's git configuration through `GIT_CONFIG_COUNT`
   (`SERVER_CONFIG`), so the configuration lives in this file and changes with
   the image, with no repository on the volume to migrate;
-* copies the request body, by Content-Length or chunked, to its stdin within
-  the caller's deadline, and closes stdin after the last byte: no
-  CONTENT_LENGTH is passed, so the end of stdin is the end of the body;
+* reads the whole request body, by Content-Length or chunked, into a
+  temporary file within the caller's deadline, and only then starts the
+  backend with that file as its stdin: no CONTENT_LENGTH is passed, so the end
+  of stdin is the end of the body. `http-backend` writes its answer's header
+  before it reads stdin, and nginx stops passing the request body on once it
+  has passed that header to the client, so a backend started on a body still
+  arriving behind nginx would never get the rest of it;
 * streams its output back as it comes, without Content-Length, and the
   connection closes after it;
 * reads its output to the end even when the client has gone away and drops
@@ -28,6 +32,7 @@ Only the three requests of git's smart protocol reach the backend
 
 import re
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -232,28 +237,27 @@ def read_cgi_head(stream):
             headers.append((name, value))
 
 
-def _feed(rfile, stdin, length, deadline: float, pid: str) -> None:
-    """Copy the request body to the backend's stdin, then close it.
+def _receive(rfile, length, deadline: float, pid: str, where: Path):
+    """The request body in a temporary file under `where`, rewound -> the file.
 
-    Runs on a thread of its own, so the backend can write while it still
-    reads. A body that does not arrive whole is logged; the backend sees its
-    stdin end early and fails on its own.
+    `where` is the repositories' directory, so a push of any size takes room on
+    the data volume, as the push itself does, and not in the container. A body
+    that does not arrive whole is logged and kept as far as it came; the
+    backend sees its stdin end early and fails on its own.
     """
+    body = tempfile.TemporaryFile(dir=where)
     try:
         if length is None:
-            copy_chunked(rfile, stdin, deadline)
+            copy_chunked(rfile, body, deadline)
         else:
-            copy_exact(rfile, stdin, length, deadline)
+            copy_exact(rfile, body, length, deadline)
     except BodyError as error:
         logger.warning(f"git {pid}: {error}")
     except OSError as error:
-        logger.warning(f"git {pid}: the request body could not be passed "
-                       f"on: {error}")
-    finally:
-        try:
-            stdin.close()
-        except OSError:
-            pass
+        logger.warning(f"git {pid}: the request body could not be read: "
+                       f"{error}")
+    body.seek(0)
+    return body
 
 
 def _log_stderr(stream, pid: str) -> None:
@@ -274,19 +278,17 @@ def serve(handler, request: GitRequest, repos: Path, length,
 
     Returns only once the backend has exited and its output has been read to
     the end, whether the client is still there or not. Raises OSError only when
-    the backend cannot be started, before anything has been written.
+    the body cannot be stored or the backend cannot be started, before anything
+    has been written.
     """
-    process = subprocess.Popen(
-        ["git", "http-backend"],
-        env=environment(request, repos, handler.headers, hook),
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    feeder = threading.Thread(
-        target=_feed, daemon=True,
-        args=(handler.rfile, process.stdin, length,
-              time.monotonic() + deadline_seconds, request.pid))
+    with _receive(handler.rfile, length, time.monotonic() + deadline_seconds,
+                  request.pid, repos) as body:
+        process = subprocess.Popen(
+            ["git", "http-backend"],
+            env=environment(request, repos, handler.headers, hook),
+            stdin=body, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     errors = threading.Thread(target=_log_stderr, daemon=True,
                               args=(process.stderr, request.pid))
-    feeder.start()
     errors.start()
 
     head = read_cgi_head(process.stdout)
@@ -321,7 +323,6 @@ def serve(handler, request: GitRequest, repos: Path, length,
                     f"the answer was read and dropped")
     process.stdout.close()
     code = process.wait()
-    feeder.join()
     errors.join()
     return code
 

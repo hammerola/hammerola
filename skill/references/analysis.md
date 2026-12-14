@@ -52,6 +52,13 @@ worth running only when the cheaper one cannot answer.
 - Check the solve before quoting it: reactions balance the applied load,
   heat in equals heat out, mass in equals mass out. Halve the mesh size and
   compare before trusting a peak.
+- Estimate a stress by hand before solving for it: a beam's σ = M·c/I, a
+  cantilever's deflection F·L³/(3·E·I), a plate or a thick-cylinder formula.
+  Away from holes and corners the solve agrees with it within about 15 %, or
+  the difference has a reason you can name.
+- The peak in a sharp inside corner never settles: the linear-elastic stress
+  there is infinite, so every halving of the mesh raises it. Quote the stress
+  a little away from the corner, or model the fillet the part really has.
 - A printed part is weaker across its layers than along them; an isotropic
   material hides that. Say which strength you used and in which direction
   (numbers under "Printed parts").

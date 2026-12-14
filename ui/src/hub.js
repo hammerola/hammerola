@@ -1270,3 +1270,7 @@ export const stamp = (value) => {
 };
 
 export const mb = (bytes) => `${(Number(bytes || 0) / 1e6).toFixed(1)} MB`;
+
+/** What the page downloads for one view of meta.json, as gzip: its GLB, or for
+ *  a build made before views had one, the JSON (`view_bytes` in src/render.py). */
+export const viewBytes = (view) => Number((view.glb ? view.glb_gzip : view.gzip) || 0);

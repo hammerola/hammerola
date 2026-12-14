@@ -2,7 +2,7 @@
 
 Read when putting dimensions on the part: what the process takes off a
 dimension, the minimums a wall and a hole have to clear, the orientation the
-part is printed in, and fasteners, countersinks and threads.
+part is printed in, horizontal holes, and fasteners, countersinks and threads.
 
 This was measured on ONE machine (calipers on PETG, 0.4 nozzle), not on your
 part, so a constant carrying one of these corrections is
@@ -50,6 +50,16 @@ upside down publishes green, and only the render shows it. Design around
 overhangs rather than supports, keep a flat face down, chamfer the bottom edges
 rather than filleting them (a bed-edge fillet needs support), and write the
 orientation next to the geometry.
+
+**A horizontal hole from Ø5 up is a teardrop**: its top becomes a point whose
+two sides run at 45°, tangent to the circle and meeting r·√2 above the centre,
+so the crown is no longer a flat arch laid on air. Below Ø5 the printer bridges
+the crown well enough. The Ø5 threshold comes from the AgentsCAD rule set
+(arXiv:2607.02448), not from this machine. `unsupported_area` never sees
+this crown: the bottom of the hole lies under it, so the ray it drops lands.
+The teardrop takes the top off the circle, so a hole that locates a shaft or a
+pin on its whole circle stays round, and the operation that clears its crown
+after printing (a drill, a reamer) is named next to it.
 
 **Fasteners: M3, unless the part is tiny or bought hardware dictates
 otherwise.** M2 threads in printed PETG strip almost at once.

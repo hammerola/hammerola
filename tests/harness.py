@@ -659,10 +659,21 @@ def seed_admin(data_dir):
         connection.close()
 
 
+def no_brotli(pairs):
+    """A compressor that refuses. The job then writes neither a copy nor its
+    marker (`src/brotlijob.py`), so a test's revisions hold exactly what was
+    published."""
+    raise RuntimeError("brotli is off in this test hub")
+
+
 def start_hub(data_dir, build_runner=None, compare_runner=None,
               inspect_runner=None, published_runner=None, build_workers=None,
-              build_queue_size=None, **kw):
-    """Bind, serve on a daemon thread, and hand back a Hub. Caller stops it."""
+              build_queue_size=None, brotli_runner=None, **kw):
+    """Bind, serve on a daemon thread, and hand back a Hub. Caller stops it.
+
+    No brotli copies unless `brotli_runner` is given: a hub that ran node over
+    every published file would write `.br` files into the volume of every test.
+    """
     settings = settings_for(data_dir, **kw)
     seed_admin(data_dir)
     server = create_server(
@@ -674,7 +685,8 @@ def start_hub(data_dir, build_runner=None, compare_runner=None,
                         else inspect_runner),
         published_runner=(recording_publisher() if published_runner is None
                           else published_runner),
-        build_workers=build_workers, build_queue_size=build_queue_size)
+        build_workers=build_workers, build_queue_size=build_queue_size,
+        brotli_runner=(no_brotli if brotli_runner is None else brotli_runner))
     # `shutdown()` blocks until serve_forever notices, which it only does once per
     # poll interval — the 0.5 s default would add half a second to every test that
     # uses a hub, which is most of them.

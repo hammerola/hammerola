@@ -79,6 +79,17 @@ def library_url(modules):
     return match.group(1)
 
 
+@pytest.fixture(scope="module")
+def library_urls(modules, library_url):
+    """Every `/_v/` URL library.js names: the library, three's two files it
+    preloads, and the decoder of a view's GLB. Comment lines are left out: the
+    header quotes `import("/_v/...")` as the spelling it forbids."""
+    code = re.sub(r"(?m)^\s*(//|/?\*).*$", "", modules["library.js"])
+    urls = re.findall(r"\"(/_v/[^\"]*)\"", code)
+    assert library_url in urls and len(urls) == 4, urls
+    return urls
+
+
 # -- the library stays out of the bundle -------------------------------------
 def test_the_library_is_never_a_static_import(modules):
     """A static import would inline 3.5 MB into a bundle copied by name.
@@ -135,9 +146,9 @@ def test_the_dynamic_import_is_the_only_one_in_the_tree(modules):
 
     assert len(dynamic) == 1, (
         f"the adapter contains {len(dynamic)} dynamic imports: {dynamic!r}. There "
-        "must be exactly one -- the vendored library in library.js, which vite "
-        "leaves alone. Any other one is split into a chunk that the Makefile, the "
-        "Dockerfile and ci/smoke.py know nothing about."
+        "must be exactly one -- library.js's, of a vendored file by URL, which "
+        "vite leaves alone. Any other one is split into a chunk that the "
+        "Makefile, the Dockerfile and ci/smoke.py know nothing about."
     )
     name, line = dynamic[0]
     assert name == "library.js", (
@@ -152,31 +163,26 @@ def test_the_dynamic_import_is_the_only_one_in_the_tree(modules):
         "that way, and the failure mode is a build that inlines or rewrites the "
         "URL."
     )
-    assert "import(/* @vite-ignore */ VIEWER_MODULE_URL)" in line, (
-        f"the dynamic import {line!r} does not take the VIEWER_MODULE_URL "
-        "constant. A string LITERAL there is a specifier vite resolves against "
-        "the project root, where nothing of the sort exists."
+    assert re.search(r"import\(/\* @vite-ignore \*/ [A-Za-z_]\w*\)", line), (
+        f"the dynamic import {line!r} does not take a URL held in a variable. A "
+        "string LITERAL there is a specifier vite resolves against the project "
+        "root, where nothing of the sort exists."
     )
 
 
-def test_the_url_names_a_file_the_hub_really_serves(library_url):
-    """Three separate ways this URL can be wrong, all of them 404 at runtime."""
-    assert library_url.startswith("/_v/"), (
-        f"VIEWER_MODULE_URL is {library_url!r}, which is not under /_v/. That is "
-        "the only URL prefix the hub serves static assets from."
-    )
-    name = library_url[len("/_v/"):]
-    assert "/" not in name, (
-        f"VIEWER_MODULE_URL is {library_url!r}, which has more than one path "
-        "component under /_v/. `_safe_name()` in src/app.py rejects a name "
-        "containing a slash -- a path-traversal defence, not an oversight -- so "
-        "this would 404 however correctly the file is deployed."
-    )
-    assert (ASSETS / name).is_file(), (
-        f"VIEWER_MODULE_URL is {library_url!r} and static/_v/{name} does not "
-        "exist. Nothing else in the bundle references the library, so this "
-        "string IS the dependency."
-    )
+def test_every_url_names_a_file_the_hub_really_serves(library_urls):
+    """Four ways a URL library.js names can be wrong, all of them a 404 at
+    runtime: off /_v/, a slash `_safe_name()` in src/app.py refuses, a file
+    static/_v/ does not have, and one the image does not ship."""
+    for url in library_urls:
+        assert url.startswith("/_v/"), url
+        name = url[len("/_v/"):]
+        assert "/" not in name, url
+        assert (ASSETS / name).is_file(), (
+            f"library.js names {url!r} and static/_v/{name} does not exist. "
+            "Nothing else in the bundle references it, so this string IS the "
+            "dependency.")
+        assert f"/app/static/_v/{name}" in REQUIRED_PATHS, url
 
 
 def test_view_in_ar_loads_the_exporter_from_files_the_image_ships():

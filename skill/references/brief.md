@@ -32,16 +32,10 @@ Rewrite `checks()` to what is known (envelope ≤ space available) or delete it;
 gutting it fails. ("Semicircular bracket" went into geometry 36 seconds after
 it was read, and 3 h 48 min of work was thrown away.)
 
-**Fastening is what he named, driven by what he drives it with.** Hardware the
-owner fits himself on site and did not ask you to model — a magnet, a latch, a
-screw through a hole he drills by hand — is not added, pocketed or studied for
-access: it is one line in `ref/`. (Six magnet pockets and a frame went onto a
-booth door whose owner was fitting latches himself.) Where a fastener IS in the
-model, ask once which tool he actually turns it with, and end the turn on that
-question: no access or clearance study and no tool assumed meanwhile — a
-screwdriver has no elbow, a hex key does — and never derive the tool from a
-standard table. (Four review rounds computed the sweep of a hex key, down to the
-long series of ISO 2936, for a screw its owner drives with a screwdriver.)
+**What fitting the part takes is stated, not asked.** Where the design limits
+the tool, the reach or the order of assembly, say it in one line in the brief or
+`ref/` («narrow channel: a thin screwdriver only, no drill driver»). Do not ask
+what he works with, and build no check around a tool he never named.
 
 **A constraint that is not a body does not exist.** Bought hardware, the wall,
 the hand, the hose, the panel behind — all are modelled, though none is
@@ -51,18 +45,25 @@ asked whether it shares space with anything, a mock is not, and neither may
 stand on the plate. (Trigger ergonomics took five hours while no hand existed
 as a body, and one iteration once it did.)
 
-**An operation nobody named does not exist.** The part is what comes off the
-printer. Tapping, reaming, drilling out, gluing, a heat-set insert, bending,
-sanding to fit — each exists only once a person has named and agreed to it, and
-a model that works only after an unnamed one does not work. An agreed step is
-written down like hardware, with the tool's designation, in `ref/`; the geometry
-stays what comes off the bed. Printed threads are printed.
+**The part is what comes off the printer.** An operation after printing that he
+agreed to is written down like hardware, with the tool's designation, in `ref/`;
+the geometry stays what comes off the bed. Printed threads are printed.
 
-**Ask whether the assembly is already sold before designing it.** A make-or-buy
-line with a price and a link comes before the first geometry. (Four hours went
-into a siphon of four elbows; the ready-made one costs 309 ₽.) Search your own
-past projects first: grep the transcripts under `~/.claude/projects/`, and the
-`cwd` in a matching file names the directory.
+**Look for the assembly ready-made in the background, while you do what he
+asked.** The search never delays the work: start a background subagent on it
+with your first step — the say-back, the block preview, whatever he asked for —
+and carry on without waiting for it. Its brief: the object in the person's
+words, with its shape and size; your own past projects first — grep the
+transcripts under `~/.claude/projects/`, and the `cwd` in a matching file names
+the directory — then the shops; back comes the price and link of each ready-made
+item that is the same object, the shape and size he described, or nothing. The
+make-or-buy line goes into your first message after the subagent reports. With
+none found, nothing about buying is said: no "not found", no "the closest is",
+no price of something else. It is an offer, made once. (Four hours went into a
+siphon of four elbows; the ready-made one costs 309 ₽. Another person waited
+five minutes for an answer about his project while the agent browsed Ozon and
+Wildberries. A pill box the size of a credit card and 15 mm thick got the price
+of an ordinary three-cell one and "not found in this format, so we make it".)
 
 **Hardware is named, not described.** Every fastener and bought item carries a
 designation naming exactly one product — `M6×30 DIN 912 A2`, `Ø8×60 nylon
@@ -122,11 +123,11 @@ defect sits in the edit written FOR the previous round — a smooth general phra
 where the real measurement was in the file. A figure off one build is a property
 of that run: write the number and where it came from, or that you do not know.
 
-**A number the person hands you is their claim, not your measurement.** A
-caliper, a datasheet or a guess make it `measured`, `derived` or `estimated`;
-which, ask them in the same turn, before it reaches geometry. Answered, a
-measurement goes into `ref/measurements.md` with the person and the date as its
-source. Unanswered, it is an estimate — never a `measured` assumed for them.
+**A number the person names is his decision: take it without asking how he got
+it.** It goes in as `checklib.estimated(v, "<his words>")` —
+`estimated(16, "he said: 16 mm")`. Only when he says he measured it does it go
+into `ref/measurements.md`, with the person and the date as its source, and
+become `measured`.
 
 **`ref/` is published with every build** — commit what is in it; a
 designation goes inside the file, never into its name
