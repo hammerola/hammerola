@@ -3189,7 +3189,8 @@ class HubHandler(BaseHTTPRequestHandler):
         `limit` and the 413 text `too_large` (formatted with `length` and
         `limit`) are the caller's; the 413 is answered without reading. A
         `limit` of None means the route has no ceiling: a push, whose body goes
-        to `git http-backend` as it arrives.
+        to a temporary file and then, whole, to `git http-backend`
+        (`githttp.serve`).
 
         A chunked body is refused like a missing length: the length is what
         these routes read the body by. The git route alone takes a chunked
