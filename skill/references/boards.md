@@ -152,6 +152,10 @@ def parts():
   axis board B lands turned 180° with only pin 1 in place. Check it in `checks()`, not on
   the picture: for every pad number of J1, its pad and P1's, both moved into the model's
   frame, share x and y.
+- **`kicadboard.load(path, apart={"U1", "Y1"})`** puts those parts in records of their
+  own, `<prefix>_parts_apart_<rrggbb>`, merged by colour like the rest, so that the
+  model can give them a colour of its own (a part whose 3D model is a guess, shown red)
+  and still knows each one's colour from its key.
 - **`kicadboard.load(path, solder=True)`** draws the solder; without it `AMP.solder` is
   empty and there is no `<prefix>_solder`, and the build spends nothing on it.
   **`AMP.solder`** is that solder by reference, `{"U1": (vertices, faces, normals)}` in
