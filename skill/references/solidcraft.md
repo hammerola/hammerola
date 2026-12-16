@@ -1,7 +1,8 @@
 # Modelling in SolidCraft
 
 Read when the owner asks for the part to be modelled in SolidCraft, or the
-project already holds a `.solidcraft` design. The part is built in SolidCraft
+project already holds a SolidCraft design: a `.sc` file, or a `.solidcraft`
+one saved by an older SolidCraft. The part is built in SolidCraft
 through its MCP server; the hub builds from the STEP files exported from it,
 with the same gates, viewer and downloads as a model written in CadQuery.
 
@@ -31,15 +32,19 @@ directory (`outside the folders this agent may use`).
 ## The files
 
 ```text
-plate.solidcraft   # the design: parameters and feature history, opened in SolidCraft
-plate.step         # one STEP per catalogue record, exported from it: what the hub reads
-model.py           # loads the STEP files
+plate.sc       # the design: parameters and feature history, opened in SolidCraft
+plate.step     # one STEP per catalogue record, exported from it: what the hub reads
+model.py       # loads the STEP files
 project.json
 ```
 
+A new design is saved as `.sc`. A project that already holds a `.solidcraft`
+design keeps that file and its name: SolidCraft opens it and saves it back
+under the same name.
+
 **Export after every change, and commit both files.** The hub reads the STEP
 and nothing else: a design saved without a fresh export publishes the previous
-part, green. `save {"path": "<abs>/plate.solidcraft"}`, then
+part, green. `save {"path": "<abs>/plate.sc"}`, then
 `export {"path": "<abs>/plate.step", "bodies": ["Body1"]}`; `measure` names the
 bodies, and paths are absolute.
 
@@ -51,7 +56,7 @@ and gets its own record; so do `hardware` and `mock` bodies.
 is the part's identity:
 
 ```python
-"""Plate modelled in SolidCraft (plate.solidcraft); the hub builds from its STEP export."""
+"""Plate modelled in SolidCraft (plate.sc); the hub builds from its STEP export."""
 import cadquery as cq
 
 
