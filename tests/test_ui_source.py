@@ -536,7 +536,8 @@ def test_the_overlap_analysis_names_a_board_s_records_as_the_build_writes_them()
     """The analysis finds a board by the names of its records.
 
     `Board.records` (`src/cadbuild/kicadboard.py`) writes `<prefix>_pcb`, one
-    record per layer (`_mask`, `_silk`, `_copper`) and `<prefix>_parts_<rrggbb>`;
+    record per layer (`_mask`, `_silk`, `_copper`), `<prefix>_parts_<rrggbb>` and
+    `<prefix>_parts_apart_<rrggbb>`;
     `ui/src/overlaps/boards.js` spells the suffixes once. A rename on either side
     leaves the build green and every board a view has unrecognised, so the
     analysis finds no overlaps and says nothing.
@@ -560,12 +561,14 @@ def test_the_overlap_analysis_names_a_board_s_records_as_the_build_writes_them()
                                      if name}), (
         f"the board layers are {layers} in boards.js and "
         f"{sorted(set(kicadboard.LAYER_RECORDS.values()) - {None})} in kicadboard.py")
-    assert 'record = f"parts_{color[1:]}"' in writer, (
-        "kicadboard.py no longer names the fitted parts `parts_<colour>`")
-    name = "_parts_" + kicadboard._quantised("#123456")[1:]
-    assert re.fullmatch(parts.group(1), name), (
-        f"a record named {name!r}, the shape the build writes, is not a board's "
-        f"fitted parts to boards.js ({parts.group(1)!r})")
+    assert '''record = f"{'parts_apart' if top in apart else 'parts'}_{color[1:]}"''' in writer, (
+        "kicadboard.py no longer names the fitted parts `parts_<colour>` and "
+        "`parts_apart_<colour>`")
+    for group in ("_parts_", "_parts_apart_"):
+        name = group + kicadboard._quantised("#123456")[1:]
+        assert re.fullmatch(parts.group(1), name), (
+            f"a record named {name!r}, the shape the build writes, is not a board's "
+            f"fitted parts to boards.js ({parts.group(1)!r})")
 
 
 def test_the_overlap_analysis_keeps_the_gate_s_volume_threshold():
