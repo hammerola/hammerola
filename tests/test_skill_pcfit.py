@@ -16,7 +16,8 @@ Pinned here, on synthetic points of known shape with 0.01 mm of noise:
     on a face that makes 40 % of the points gives its radius to 0.01 from the random start;
   * a band 1 degree wide of a sphere gives a radius standard error over 10 times a cap's; the
     standard errors of a cylinder's radius and a cone's half-angle are within 1.5 times their spread
-    over 20 draws of the noise;
+    over 20 draws of the noise, and so are those of a cylinder's centre and a cone's radius on bands
+    crowded at their foot;
   * with the diameter given, the free fit of a cylinder is reported like the fixed one: its centre
     on its axis at the middle of its points along it;
   * the same input gives the same answer to the bit, with the random start too;
@@ -226,6 +227,25 @@ def test_standard_errors_match_the_spread_over_noise_draws():
     for fits, value, sd in ((cyl, "r", "r_sd"), (con, "half_angle_deg", "half_angle_sd_deg")):
         ratio = np.mean([f[sd] for f in fits]) / np.std([f[value] for f in fits], ddof=1)
         assert 1 / 1.5 < ratio < 1.5, (sd, ratio)
+    # bands crowded at their foot: the centre and `at`, at the middle of the extent, sit some 4 mm up
+    # the axis from where the fit holds its axis point, so their errors carry the axis's tilt and the
+    # cone's angle (without that the ratios fall to about 0.25)
+    off, sd, err, r_sd = [], [], [], []
+    for i in range(20):
+        rng = np.random.default_rng(300 + i)
+        parts = [surface_points(rng, AXIS, CENTRE, 5.0, 0.0, 360.0, ln, n) for ln, n in ((10.0, 100), (0.5, 1900))]
+        f = pcfit.cylinder(*(np.concatenate(z) for z in zip(*parts)))
+        w = np.array(f["centre"]) - CENTRE
+        off.append(w - (w @ AXIS) * AXIS)
+        sd.append(f["centre_sd"])
+        parts = [surface_points(rng, AXIS, CENTRE, 5.0, 10.0, 120.0, ln, n) for ln, n in ((10.0, 100), (0.5, 1900))]
+        f = pcfit.cone(*(np.concatenate(z) for z in zip(*parts)))
+        err.append(f["r_at"] - (5.0 + (f["at"] - CENTRE @ np.array(f["axis"])) * np.tan(np.radians(10.0))))
+        r_sd.append(f["r_sd"])
+    ratio = np.linalg.norm(np.mean(sd, axis=0)) / np.linalg.norm(np.std(off, axis=0, ddof=1))
+    assert 1 / 1.5 < ratio < 1.5, ("cylinder centre_sd", ratio)
+    ratio = np.mean(r_sd) / np.sqrt(np.mean(np.square(err)))
+    assert 1 / 1.5 < ratio < 1.5, ("cone r_sd", ratio)
 
 
 def test_a_diameter_far_from_the_fit_is_refused():

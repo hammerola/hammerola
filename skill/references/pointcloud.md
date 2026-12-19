@@ -345,9 +345,9 @@ python <skill>/scripts/crealityscan.py export "My scan" OUT # OUT/<project>_s<i>
      0.023, against 0.001 for the cap above it). They are first-order estimates: a large
      one says the number is poorly determined, but on such a selection the real error can
      be many times larger (a 0.1 mm layer at z 6 of that sphere: R 8.619 at `r_sd`
-     0.046). Under 60° of arc or 30° of cap the
-     radius is poorly determined, and a warning says so; there give the
-     diameter you know, `d=` (circle, sphere, cylinder): the free fit comes first, is
+     0.046). Under 60° of arc or 30° of cap the radius is poorly determined, and a
+     warning says so; there give the diameter you know, `d=` (circle, sphere,
+     cylinder): the free fit comes first, is
      refused when it is more than max(1 mm, 0.1·d) off (another element, or a typo), and
      then only the centre or the axis is fitted; `unfixed` and `shift` show what that
      changed. A sphere, cylinder or cone that a plane fits about as well is refused ("no
