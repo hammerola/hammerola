@@ -583,6 +583,44 @@ def test_a_wide_shallow_rise_is_texture_however_large():
     assert (spot["nature"], report.feature_share) == ("texture", 0.0)
 
 
+def test_groups_under_five_vertices_are_dropped_and_their_volume_still_counts():
+    """A feature pad and four lone groups of 1, 2, 3 and 4 points 0.6 mm proud.
+
+    The groups lie a millimetre from each other and two from the pad, past
+    the 0.3 mm bridge: each is a group of its own, too small to be a spot.
+    Their volume off tolerance is still part of the whole the pad's
+    `feature_share` is a fraction of, so the pad is under 1 of it by theirs.
+    """
+    numpy = _numpy()
+    groups = [[(-20, -20)], [(-20, -10), (-19, -10)], [(-20, 0), (-19, 0), (-18, 0)],
+              [(-20, 10), (-19, 10), (-20, 11), (-19, 11)]]
+    lone = {point for group in groups for point in group}
+
+    def rise(x, y):
+        on_grid = zip(numpy.round(x * 10).astype(int).tolist(),
+                      numpy.round(y * 10).astype(int).tolist())
+        bumps = numpy.array([0.6 if point in lone else 0.0 for point in on_grid])
+        pad = (x >= 0.25) & (x <= 2.75) & (numpy.abs(y) <= 1.25)
+        return numpy.where(pad, 0.25, bumps)
+
+    sheet = _sheet(0.1, 3.0, rise)
+
+    _, report = checklib.deviation(sheet, _cq().Workplane("XY").box(20, 20, 5), 0.1)
+
+    assert (report.found, report.dropped) == (1, len(groups))
+    pad = report.clusters[0]
+    assert pad["nature"] == "feature"
+    weight = numpy.bincount(sheet.faces.reshape(-1),
+                            weights=numpy.repeat(sheet.area_faces, 3) / 3.0,
+                            minlength=len(sheet.vertices))
+    raised = numpy.isclose(sheet.vertices[:, 2], 3.1)
+    assert raised.sum() == len(lone)
+    small = float(((0.6 - 0.1) * weight[raised]).sum())
+    assert report.feature_share == pytest.approx(pad["volume"] / (pad["volume"] + small),
+                                                 rel=1e-9)
+    assert report.feature_share < 0.8
+
+
 def test_bumps_under_a_fifth_of_a_millimetre_are_texture():
     """Bumps +-0.15 mm high and 0.3 mm across, a hundred of them: no feature.
 

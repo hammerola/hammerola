@@ -253,11 +253,12 @@ not a report written at the end. After every group of features:
 
    The print lands in the build log. Read `report.within[T]` there against
    the target, and look at the deviation view. A feature the model does
-   not have at all: add `search_mm`, above the largest deviation the loop
-   must still see — the height of that feature, about 10 T — and the scan
-   further than that is listed apart in `report.beyond` — `in_model`, a
-   recess or hole the model lacks, `out_of_model`, material it lacks — out
-   of `within` and the medians. Read `within[T]` against the target from a
+   not have at all: add `search_mm` between the largest deviation the loop
+   must still see and the height or depth of that feature (about 10 T),
+   and the scan further than that is listed apart in `report.beyond` —
+   `in_model`, a recess or hole the model lacks, `out_of_model`, material
+   it lacks — out of `within` and the medians; at the feature's full height
+   or more it stays among the spots. Read `within[T]` against the target from a
    build without `search_mm`: with it, `within` covers only the surface
    left, and a small `search_mm` meets the target by dropping the very
    errors the loop is for. Thin walls: add `normal_limit_deg=80` with it,
