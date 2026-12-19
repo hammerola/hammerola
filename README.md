@@ -418,11 +418,13 @@ def checks():
 Beside `project.json`, which `hammerola create` writes, that file is the whole
 project. Four things about it are worth knowing before writing the second one:
 
-* **A catalogue entry needs `shape` and `kind`; `color` and `note` are
-  optional.** `kind` is `printable`, `hardware` or `mock` — what you print, what
-  you buy, what is only there so the picture makes sense — and it has no
+* **A catalogue entry needs `shape` and `kind`; `color`, `note` and `export`
+  are optional.** `kind` is `printable`, `hardware` or `mock` — what you print,
+  what you buy, what is only there so the picture makes sense — and it has no
   default, deliberately: defaulting to `printable` would export a mock of a
-  bought bearing and put download buttons under it. An entry that names no
+  bought bearing and put download buttons under it. A bought part whose model
+  is wanted elsewhere (a module's 3D model in KiCad) takes `"export": True` and
+  is published as `<key>.step` with a download button. An entry that names no
   colour is painted by its kind, so the picture says by itself what goes on the
   bed and what was bought. A VIEW HOLDS NO GEOMETRY, AND HAS ONE DOOR:
   `"plate"` is the part as the catalogue has it, `{"part": "plate", "at": <a

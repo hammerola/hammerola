@@ -94,9 +94,13 @@ board of the project, which the hub exports on every build
   download buttons; `hardware` is bought and goes into the product (a screw, a
   bearing, a heat-set insert); `mock` is scenery (the wall, the board the case
   closes over). No `printable` is required: a catalogue of only `hardware` and
-  `mock` publishes, with nothing to download. Colour follows the kind unless
-  the record names one: a palette entry chosen by the KEY for a printable, dark
-  grey for hardware, light grey for a mock.
+  `mock` publishes. **`"export": True` on a `hardware` record** publishes that
+  bought part as `<key>.step` with a download button — every body of its shape
+  in one file, in the catalogue's frame, no STL or 3MF and no printability
+  gates: the STEP a component card hands to KiCad or another CAD. The flag is
+  refused on any other kind; without it a bought part has nothing to download.
+  Colour follows the kind unless the record names one: a palette entry chosen
+  by the KEY for a printable, dark grey for hardware, light grey for a mock.
 * **`views()` — tabs of REFERENCES into the catalogue.** A list of
   `{"id", "name", "parts": [...]}`; `name` captions the picker and falls back to
   the id, and `"views": {"<id>": "<name>"}` in `project.json` overrides it
