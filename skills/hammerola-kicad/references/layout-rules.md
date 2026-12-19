@@ -155,6 +155,16 @@ before placing parts and check them in 3D like DRC.
   is the agent's default, the brief may tighten it. Violated: move the crystal and its caps,
   not the IC. Clock tracks, vias and foreign copper under the crystal are DC-3 in
   `lens-checklist.md`, checked after routing.
+- A two-pad part across two IC pins (a crystal, a flying capacitor) has its two gaps to
+  those pins nearly equal: each pin's track adds to its load. Measure both (`bq.py path
+  Y1.<pad> U1.<pad>` for each signal pad) and report the difference; rotate, mirror
+  or slide the part to even them, trading a little length, not much. On a four-pad crystal
+  the signal pads are diagonal: measure all four rotations. (text-to-cad's PCB skill,
+  `placement.md`, read 2026-12-20.)
+- Two parts side by side at neighbouring pins, each in line with its pin, fit only when
+  their courtyard widths add up to no more than twice the pin pitch. Otherwise stagger
+  them, push one out by its own length, or give the nearer place to the other pin.
+  (Same source.)
 - Every connector a cable or another board plugs into sits at the board edge, opening
   outwards. `bq.py edge J1` gives the courtyard against the outline (inside / crossing /
   outside), the distance to the nearest edge and the direction to it; the distance is <=
@@ -193,6 +203,11 @@ before placing parts and check them in 3D like DRC.
   reasoning, and push each group to the live board as soon as it passes its checks.
 - When placement blocks routing, move the blocking parts (anything outside the held set)
   instead of delivering unconnected nets.
+- A routed part that moves leaves its tracks and vias where they were, and they now cross
+  other pads (`shorting_items` at the next DRC). Before the move delete its nets' copper
+  around it, back to the next pad or via that stays: `bq.py pads REF` names the nets,
+  `bq.py net NAME` lists every track, arc and via of a net with its uuid and ends, and
+  `edit.py`'s `del` removes them. Route those nets again after.
 - Do not go from placement straight into routing. Finish placement in critic → fix rounds:
   a fresh critic reviews the placement and estimates where the tracks will go, a fixer moves
   the parts, and routing starts only when the critic has no MAJOR left on placement. The
@@ -295,7 +310,9 @@ Script part (read the saved file with pcbnew; DRC has no check for these):
 4. Advisory — jog: two equal opposite bends joined by a segment shorter than 1.5 mm.
 5. Same-net tracks crossing or overlapping. Advisory: a loop in a net's track graph;
    a pad wired to a via although another same-net via is at least 1 mm closer in a
-   straight line than the wired path.
+   straight line than the wired path; a net of two pads at least 1 mm apart whose
+   tracks add up to more than 1.6 times the straight line between the pads
+   (text-to-cad's PCB skill, `layout.md`).
 
 Fix by moving vias and parts first; add bends only where nothing can move.
 

@@ -181,6 +181,24 @@ for p in pads:
                 nx = [q for q in tracks_at(net, L, pt, cur) if id(q) not in seen]
                 if len(nx) != 1: break
                 cur = nx[0]
+# 5d. detour of a two-pad net: its tracks and arcs add up to more than 1.6x the straight line between its pads,
+# the pads at least 1 mm apart; a net carried by a zone has little or no track length and is not flagged
+netpads = collections.defaultdict(list)
+for p in pads:
+    if p.GetNetCode() > 0: netpads[p.GetNetCode()].append(p)
+wired = collections.Counter()
+for t in b.GetTracks():
+    if t.GetClass() in ("PCB_TRACK", "PCB_ARC"): wired[t.GetNetCode()] += t.GetLength()
+for net, two in netpads.items():
+    if len(two) != 2: continue
+    a, c = P(two[0].GetPosition()), P(two[1].GetPosition())
+    straight = d2(a, c)
+    if straight >= 1*MM and wired[net] > 1.6*straight:
+        add("detour", two[0].GetNetname(), (a[0]+c[0])/2, (a[1]+c[1])/2, "",
+            "%s.%s-%s.%s wired %.2f mm, %.1fx the %.2f mm straight line" % (
+                two[0].GetParentFootprint().GetReference(), two[0].GetNumber(),
+                two[1].GetParentFootprint().GetReference(), two[1].GetNumber(),
+                wired[net]/MM, wired[net]/straight, straight/MM))
 c = collections.Counter(f["kind"] for f in findings)
 gate = {k: n for k, n in sorted(c.items()) if k not in ADVISORY}
 advisory = {k: n for k, n in sorted(c.items()) if k in ADVISORY}
