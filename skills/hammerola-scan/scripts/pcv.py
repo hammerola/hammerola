@@ -2,6 +2,7 @@
 
     import sys; sys.path.insert(0, r"<skill>/scripts"); import pcv
     P, N, T = pcv.read_ply("merged.ply")          # points, normals (or None), tag (or None)
+    V, F, VN = pcv.read_mesh("scan.stl")          # a mesh: vertices, triangles, vertex normals
     pcv.render("view.png", P, N, view=(235, 28), tag=T)      # shaded or coloured by tag
     pcv.section_png("sec.png", P, axis=0, value=10.0, width=0.15, tag=T, box=(y0,y1,z0,z1))
     pcv.annotate("ask.png", "view.png", marks=[(x,y,"A"),...])  # see references/pointcloud.md: asking the owner
@@ -38,6 +39,52 @@ def read_ply(path):
     N = np.stack([a["nx"], a["ny"], a["nz"]], 1).astype(np.float64) if "nx" in names else None
     T = a["tag"].astype(np.int64) if "tag" in names else None
     return P, N, T
+
+
+_PLY_TYPES = {"char": "i1", "int8": "i1", "uchar": "u1", "uint8": "u1", "short": "<i2", "int16": "<i2",
+              "ushort": "<u2", "uint16": "<u2", "int": "<i4", "int32": "<i4", "uint": "<u4", "uint32": "<u4",
+              "float": "<f4", "float32": "<f4", "double": "<f8", "float64": "<f8"}
+
+
+def read_mesh(path):
+    """A triangle mesh: vertices V (m×3), faces F (k×3 int) and vertex normals VN (m×3, unit, the
+    faces' normals weighted by their areas). A binary STL, whose corners are welded into one vertex
+    where their coordinates are equal, or a binary little-endian PLY with a vertex element followed
+    by a face element of triangles."""
+    raw = open(path, "rb").read()
+    if raw[:4] == b"ply\n":
+        end = raw.index(b"end_header\n") + 11
+        elems = []
+        for line in raw[:end].decode("ascii").splitlines():
+            t = line.split()
+            if t[:1] == ["format"] and t[1] != "binary_little_endian":
+                raise ValueError("%s: %s PLY, only binary_little_endian is read" % (path, t[1]))
+            if t[:1] == ["element"]:
+                elems.append((t[1], int(t[2]), []))
+            elif t[:1] == ["property"]:
+                elems[-1][2].append(t[1:])
+        if [e[0] for e in elems[:2]] != ["vertex", "face"] or len(elems[1][2]) != 1 or elems[1][2][0][0] != "list":
+            raise ValueError("%s: a vertex element followed by a face list is expected" % path)
+        (_, nv, vp), (_, nf, ((_, ct, it, _),)) = elems[:2]
+        a = np.frombuffer(raw, np.dtype([(p[-1], _PLY_TYPES[p[0]]) for p in vp]), nv, end)
+        f = np.frombuffer(raw, np.dtype([("c", _PLY_TYPES[ct]), ("i", _PLY_TYPES[it], 3)]), nf, end + a.nbytes)
+        if (f["c"] != 3).any():
+            raise ValueError("%s: faces are not all triangles" % path)
+        V, F = np.stack([a["x"], a["y"], a["z"]], 1).astype(np.float64), f["i"].astype(np.int64)
+    else:
+        n = int(np.frombuffer(raw, "<u4", 1, 80)[0]) if len(raw) >= 84 else -1
+        if len(raw) != 84 + 50 * n:
+            raise ValueError("%s: neither a binary STL nor a PLY" % path)
+        T = np.frombuffer(raw, np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")]), n, 84)
+        corners = np.ascontiguousarray(T["v"].reshape(-1, 3) + np.float32(0))   # + 0: -0.0 welds with 0.0
+        _, first, inv = np.unique(corners.view(np.dtype((np.void, 12))).ravel(), return_index=True,
+                                  return_inverse=True)
+        V, F = corners[first].astype(np.float64), inv.reshape(-1, 3).astype(np.int64)
+    FN = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])    # length = twice the face's area
+    VN = np.stack([np.bincount(F.ravel(), weights=np.repeat(FN[:, j], 3), minlength=len(V)) for j in range(3)], 1)
+    ln = np.linalg.norm(VN, axis=1)
+    VN[ln > 0] /= ln[ln > 0, None]
+    return V, F, VN
 
 
 def write_ply(path, P, N=None, T=None):
