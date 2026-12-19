@@ -30,7 +30,7 @@ else sits beside it and is read at the moment it applies — the files are in
 | Writing `model.py`: the contract, the record types, CadQuery's traps | `references/model-py.md` |
 | A wire, lead, cable or harness in the model: from a terminal to a driver, a jumper, an antenna cable | `references/wires.md` |
 | Modelling the part in SolidCraft through its MCP server instead of CadQuery | `references/solidcraft.md` |
-| Putting a dimension on the drawing: shrinkage, minimum walls, orientation, horizontal holes, fasteners | `references/printing.md` |
+| Putting a dimension on the drawing: shrinkage, what checks a thin wall or an overhang, orientation, horizontal holes, fasteners | `references/printing.md` |
 | Rebuilding a part from a 3D scan, a point cloud or several scans to stitch, Creality Scan sessions, or an STL whose CAD source is lost | the skill `hammerola-scan` |
 | Whether the part holds a load, where it bends, how it rings, heats up or lets a fluid through; how hot a board and its enclosure run, what a trace carries, whether a snap-fit snaps or a board fits its enclosure — computed on your machine | `references/analysis.md` |
 | A file published beside the model: document, drawing, PDF, picture, report, or any file to hand over (DXF, STEP, CSV) | `references/documents.md` |
