@@ -9,7 +9,8 @@ This skill gives the numbers a rebuilt part is drawn from and the way to check t
 model against the scan. The model is written, checked and published under the skill
 `hammerola` (`model.py`, `checks()`, the push): load it too. `<skill>` in the files
 below is this skill's directory, `~/.claude/skills/hammerola-scan/`; the tools are
-`<skill>/pcl/` and `<skill>/scripts/`, listed in `references/pointcloud.md`.
+`pcl` (built in `<skill>/bin/`, its sources in `<skill>/pcl/`) and `<skill>/scripts/`,
+listed in `references/pointcloud.md`.
 
 | Moment | File |
 |---|---|

@@ -46,6 +46,8 @@ KiCad-вьювера, `kicadsvc/` — сервис KiCad отдельным об
 - **`static/_v/ecad-viewer.js` и `parser.worker.js` — НАШ выход из `ecad-viewer/`:**
   правишь `ecad-viewer/packages/*/src/` → `make ecad` → коммитишь исходник и
   сборку одним коммитом.
+- **`skills/hammerola-scan/bin/` — НАШ выход из `skills/hammerola-scan/pcl/`:** правишь
+  исходник → `make pcl` → коммитишь исходник и сборку одним коммитом.
 - **Чего не делать никогда** (SPEC 8A.4): docker-сокет в любом виде,
   docker-in-docker и `privileged`, `exec()` модели в процессе хаба,
   RestrictedPython и любой in-process барьер, nsjail/bubblewrap внутри Docker,

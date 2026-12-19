@@ -58,6 +58,37 @@ def test_an_ordinary_tree_arrives_whole(tmp_path):
     assert (tmp_path / "out" / "ref").is_dir()
 
 
+def test_a_file_that_is_replaced_is_a_new_file_and_nothing_is_left_beside_it(
+        tmp_path):
+    """macOS on Apple silicon kills a signed executable whose bytes were rewritten
+    in place, so a replaced member must arrive under a different inode."""
+    out = tmp_path / "out"
+    unpack.extract(good(), out)
+    before = (out / "model.py").stat().st_ino
+    old = (out / "model.py").open("rb")  # keeps the old inode allocated
+    try:
+        unpack.extract(good({"model.py": b"X = 2\n"}), out)
+    finally:
+        old.close()
+
+    assert (out / "model.py").read_bytes() == b"X = 2\n"
+    assert (out / "model.py").stat().st_ino != before
+    assert sorted(path.name for path in out.iterdir()) == ["model.py", "ref"]
+
+
+def test_a_member_that_fails_halfway_leaves_no_file_behind(tmp_path,
+                                                           monkeypatch):
+    def broken(source, out, info, where):
+        out.write(b"half")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(unpack, "_copy", broken)
+    with pytest.raises(ClientError, match="disk full"):
+        unpack.extract(good({"model.py": b"X = 1\n"}), tmp_path / "out")
+
+    assert list((tmp_path / "out").iterdir()) == []
+
+
 def test_reading_in_memory_gives_the_same_members(tmp_path):
     assert unpack.read_members(good()) == {
         "model.py": b"X = 1\n", "ref/part.step": b"ISO;\n"}

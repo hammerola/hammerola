@@ -133,6 +133,15 @@ ENTRIES = {
         "A client older than this one cannot install the new archive: run "
         "`hammerola update` first, then `hammerola skill update`.",
     ),
+    "0.9.1": (
+        "`hammerola skill update` replaces each file of the skills whole, as a "
+        "new file, instead of writing into the old one.",
+        "The skill `hammerola-scan` ships `pcl` ready-built in "
+        "`bin/<target>/` for macOS arm64 (`aarch64-apple-darwin`), Linux "
+        "x86_64 (`x86_64-unknown-linux-gnu`) and Windows x86_64 "
+        "(`x86_64-pc-windows-gnu`, `pcl.exe`); run `chmod +x` on it before "
+        "the first use, since the archive carries no executable bit.",
+    ),
 }
 
 

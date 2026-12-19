@@ -247,6 +247,19 @@ def test_the_gate_requires_the_entry_of_every_skill_the_hub_serves():
                         if directory.is_dir()}
 
 
+def test_the_gate_requires_every_pcl_binary_the_hub_serves():
+    """A binary dropped from `bin/`, or one the gate forgot, would otherwise
+    leave a scan skill with no `pcl` for some machine and every check green."""
+    scan = onboarding.SKILLS_DIR / "hammerola-scan" / "bin"
+    on_disk = {path.relative_to(scan).as_posix()
+               for path in scan.rglob("*")
+               if path.is_file() and path.name != "SOURCES.sha256"}
+    required = {path[len("/app/skills/hammerola-scan/bin/"):]
+                for path in REQUIRED_PATHS
+                if path.startswith("/app/skills/hammerola-scan/bin/")}
+    assert required == on_disk
+
+
 def test_the_onboarding_probe_reports_the_archive_row_the_gate_declares():
     """The key crosses a process boundary as JSON, exactly as check (i)'s do.
 
