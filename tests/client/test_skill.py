@@ -34,7 +34,7 @@ import tarfile
 from pathlib import Path
 
 import pytest
-from harness import TOKEN, one_text, skill_files
+from harness import TOKEN, is_skill_document, one_text, skill_files
 
 from src import onboarding
 from hammerola import config, skill, sources
@@ -71,10 +71,13 @@ def plant(installed: Path, name: str, text=None, **others) -> Path:
 
 
 def on_disk(directory: Path) -> dict:
-    """`{path: text}` of every file under `directory`, hidden ones too."""
-    return {path.relative_to(directory).as_posix():
-            path.read_text(encoding="utf-8")
-            for path in directory.rglob("*") if path.is_file()}
+    """`{path: text}` of every document under `directory`, hidden ones too.
+
+    The binaries in a skill's `bin/` are not documents and are left out."""
+    return {name: path.read_text(encoding="utf-8")
+            for path in directory.rglob("*") if path.is_file()
+            for name in [path.relative_to(directory).as_posix()]
+            if is_skill_document(name)}
 
 
 def archive(files: dict) -> bytes:

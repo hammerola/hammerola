@@ -212,6 +212,11 @@ REQUIRED_PATHS = [
     # tests/test_smoke_parsing.py holds these rows to the directories under skills/.
     "/app/skills/hammerola-kicad/SKILL.md",
     "/app/skills/hammerola-scan/SKILL.md",
+    # The scan skill's `pcl`, built by `make pcl` and committed: an image without one
+    # serves a skill whose agent finds no binary for its machine.
+    "/app/skills/hammerola-scan/bin/aarch64-apple-darwin/pcl",
+    "/app/skills/hammerola-scan/bin/x86_64-unknown-linux-gnu/pcl",
+    "/app/skills/hammerola-scan/bin/x86_64-pc-windows-gnu/pcl.exe",
     "/app/model_template/model.py",
     # Hidden, so easy for a COPY or an ignore rule to drop silently, and the template would
     # then be served without it.

@@ -14,7 +14,8 @@ fusion worth taking is Creality Scan's per-session Fused.ply: it is rebuilt from
 the session's frames and keeps the edges (see the Creality Scan section).
 
 ```
-<skill>/pcl/                     Rust, rayon; all heavy lifting: `pcl`
+<skill>/pcl/                     Rust, rayon; all heavy lifting: `pcl`, its sources
+<skill>/bin/<target>/           `pcl` built for macOS on Apple silicon, Linux x86_64, Windows x86_64
 <skill>/scripts/pcv.py           Python: read PLY, render, sections, frames, annotate, face maps
 <skill>/scripts/crealityscan.py  Python: session clouds out of Creality Scan project folders
 <skill>/scripts/crealityfuse.py  Python: Creality Scan's own Fusion on a copy of a project (macOS, Windows)
@@ -24,8 +25,9 @@ the session's frames and keeps the edges (see the Creality Scan section).
 
 `pcl` and these five scripts are MIT-licensed, © Erop1928 (`<skill>/pcl/LICENSE`).
 
-`pcl` is built on the machine (below, "Setting up a machine"); run it with no
-arguments for the command list. Python side:
+`pcl` comes built for macOS on Apple silicon, Linux x86_64 and Windows x86_64, and is
+built from its sources on any other machine (below, "Setting up a machine"); run it
+with no arguments for the command list. Python side:
 `sys.path.insert(0, r"<skill>/scripts"); import pcv`.
 
 Speed reference (a 32-thread desktop): read a 1.7 M-point ASC 0.08 s (numpy
@@ -419,10 +421,28 @@ work/planes_f.json              planes in the part frame: the dimension list
 Do every step yourself and check it; ask the person only for what is theirs to know
 (which scanner and app, where their scans are).
 
-**`pcl`** — Rust ≥ 1.85 (edition 2024; install it with rustup, rustup.rs, if `cargo` is missing).
-Run this before the first `pcl` of a session: with nothing changed cargo is done in a
-second, after `hammerola skill update` (which rewrites every file) it rebuilds in about
-a minute, so the binary always matches the sources beside it:
+**`pcl`** comes built from the sources in `<skill>/pcl/`, for any CPU of its platform:
+
+| Machine | `pcl` |
+|---|---|
+| macOS on Apple silicon | `<skill>/bin/aarch64-apple-darwin/pcl` |
+| Linux x86_64, glibc 2.28 or newer | `<skill>/bin/x86_64-unknown-linux-gnu/pcl` |
+| Windows x86_64 | `<skill>\bin\x86_64-pc-windows-gnu\pcl.exe` |
+
+The skill's installer writes every file without the executable bit, and `hammerola skill
+update` writes them again, so on macOS and Linux run this before the first `pcl` of a
+session:
+
+```sh
+chmod +x <skill>/bin/aarch64-apple-darwin/pcl       # macOS; on Linux x86_64-unknown-linux-gnu
+<skill>/bin/aarch64-apple-darwin/pcl                # no arguments: prints the command list
+```
+
+`pcl` in this file is that binary. Any other machine builds it from the sources — Rust ≥
+1.85 (edition 2024; install it with rustup, rustup.rs, if `cargo` is missing). Run this
+before the first `pcl` of a session: with nothing changed cargo is done in a second, after
+`hammerola skill update` (which rewrites every file) it rebuilds in about a minute, so the
+binary always matches the sources beside it:
 
 ```sh
 RUSTFLAGS="-C target-cpu=native" cargo build --release \
@@ -430,12 +450,11 @@ RUSTFLAGS="-C target-cpu=native" cargo build --release \
 <skill>/pcl/.target/release/pcl      # no arguments: prints the command list
 ```
 
-`pcl` in this file is that binary (`pcl.exe` on Windows, where PowerShell sets the flag
-with `$env:RUSTFLAGS="-C target-cpu=native"`). The target directory starts with a dot so
-`hammerola skill` does not read the build as a changed skill. `target-cpu=native` is
-fast, but the binary only runs on CPUs like the build machine's: for a binary to copy to
-other machines, build without it. macOS on Apple silicon builds natively; the linker
-needs the Xcode command-line tools (`xcode-select --install`). No GPU, no system
+On Windows PowerShell sets the flag with `$env:RUSTFLAGS="-C target-cpu=native"`. The
+target directory starts with a dot so `hammerola skill` does not read the build as a
+changed skill. `target-cpu=native` is fast, but the binary only runs on CPUs like the
+build machine's: for a binary to copy to other machines, build without it. On macOS the
+linker needs the Xcode command-line tools (`xcode-select --install`). No GPU, no system
 libraries; all crates are pure Rust.
 
 **Python** 3.10+ with `numpy`, `scipy` and `Pillow` (`pip install numpy scipy pillow`):
