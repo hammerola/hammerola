@@ -22,7 +22,9 @@ the session's frames and keeps the edges (see the Creality Scan section).
 <skill>/scripts/markers.py       Python: register Creality Scan sessions by the markers the scanner saw
 ```
 
-`pcl` is built once per machine (below, "Setting up a machine"); run it with no
+`pcl` and these five scripts are MIT-licensed, © Erop1928 (`<skill>/pcl/LICENSE`).
+
+`pcl` is built on the machine (below, "Setting up a machine"); run it with no
 arguments for the command list. Python side:
 `sys.path.insert(0, r"<skill>/scripts"); import pcv`.
 
@@ -50,7 +52,7 @@ python <skill>/scripts/crealityscan.py export "My scan" OUT # OUT/<project>_s<i>
   macOS or Windows with Creality Scan installed: `crealityfuse.py` runs the app's scan
   library on a copy of the project (the owner's folder is only read): an APFS clone of the
   whole project on macOS, on Windows a copy of only the sessions asked for (1–2 GB each,
-  seconds on an SSD) in `%TEMP%`. The skill is pinned to that library's version 3.5.7: on
+  seconds on an SSD) in `%TEMP%`, removed afterwards. The skill is pinned to that library's version 3.5.7: on
   first use it and the libraries it loads are copied out of the app — into
   `~/Library/Caches/pointcloud-skill/liborbbec_scan-3.5.7/` (207 MB) on macOS, the whole
   `Plugins\x86_64` folder into `%LOCALAPPDATA%\pointcloud-skill\lib_orbbec_scan-3.5.7\`
@@ -417,8 +419,10 @@ work/planes_f.json              planes in the part frame: the dimension list
 Do every step yourself and check it; ask the person only for what is theirs to know
 (which scanner and app, where their scans are).
 
-**`pcl`** — Rust ≥ 1.85 (edition 2024; install it with rustup, rustup.rs, if `cargo` is missing), about a
-minute; again whenever `hammerola skill update` brings a changed `pcl/`:
+**`pcl`** — Rust ≥ 1.85 (edition 2024; install it with rustup, rustup.rs, if `cargo` is missing).
+Run this before the first `pcl` of a session: with nothing changed cargo is done in a
+second, after `hammerola skill update` (which rewrites every file) it rebuilds in about
+a minute, so the binary always matches the sources beside it:
 
 ```sh
 RUSTFLAGS="-C target-cpu=native" cargo build --release \

@@ -17,12 +17,13 @@ sweep.
 
 Several scans of the part, passes the scanner app could not fuse or Creality Scan
 sessions go through `references/pointcloud.md` first: it registers them into one
-cleaned cloud in the part's frame, measures it and writes `ref/scan.stl` from them
-(`pcl mesh`). A point cloud (`.xyz`, `.asc`: x y z on a line, often normals after
-them) is read with `np.loadtxt` (`trimesh.load` turns an `.xyz` into a
-`PointCloud`), and fits work on its points as they are. Sections, rays and the
-deviation map need a mesh: `pcl mesh`, or the scanner's mesh export alongside the
-cloud.
+cleaned cloud in the part's frame and measures it, and `pcl mesh` puts the
+sessions' meshes (STL, or PLY with faces) into that frame as `ref/scan.stl`. A
+point cloud (`.xyz`, `.asc`: x y z on a line, often normals after them) is read
+with `np.loadtxt` (`trimesh.load` turns an `.xyz` into a `PointCloud`), and fits
+work on its points as they are. Sections, rays and the deviation map need a mesh,
+and nothing here triangulates a bare cloud: ask for the scanner's mesh export
+alongside the cloud.
 
 ## First: a CAD export or a scan?
 
