@@ -1,8 +1,8 @@
 # What the printer does to your numbers
 
 Read when putting dimensions on the part: what the process takes off a
-dimension, the minimums a wall and a hole have to clear, the orientation the
-part is printed in, horizontal holes, and fasteners, countersinks and threads.
+dimension, which minimums anything checks, the orientation the part is printed
+in, horizontal holes, and fasteners, countersinks and threads.
 
 This was measured on ONE machine (calipers on PETG, 0.4 nozzle), not on your
 part, so a constant carrying one of these corrections is
@@ -26,30 +26,22 @@ sandpaper, a binding round hole takes a drill, but **a flat wall cannot be
 rescued** — leave it the loosest. That is rescuing a bad print, not designing
 for one: an unnamed operation still does not exist.
 
-**The minimums for a 0.4 nozzle are checked by nothing.** One that matters on
-THIS part is an `assert` in `checks()`.
-
-| Property | Minimum | Comfortable |
-|---|---|---|
-| Wall thickness | 1.2 mm | 2.0 mm |
-| Layer height | 0.08 mm | 0.2 mm |
-| Hole clearance | 0.2 mm | 0.3 mm |
-| Press-fit interference | 0.1 mm | 0.15 mm |
-| Feature size | 0.4 mm (the nozzle) | 0.8 mm |
-| Fillet radius on the bottom | 0.5 mm | 1.0 mm |
-| Unsupported bridge | — | under 20 mm |
-| Overhang | — | under 45° from vertical |
-
-TPU wants ~0.5 mm clearances, PETG takes +0.1 mm on a fit, ABS shrinks
-0.5–0.7 % so critical dimensions scale up. For a fit that must work on the
-FIRST print, use the measured offsets above instead.
+**A thin wall or an overhang is checked only by the part's own `checks()`.**
+The hub refuses a printable whose smallest overall dimension is under
+`checklib.minimum_feature()` — 0.8 mm, two lines of the 0.4 nozzle — and
+measures no wall inside it; the overhang area it logs (surface off the bed
+facing more than 45° below horizontal) is a number to compare between
+revisions, not a gate. A minimum that matters on THIS part is an `assert` in
+`checks()`: `checklib.thin_walls` measures the walls on sections you name,
+`checklib.unsupported_area` counts overhang past 45° by default. A fit takes its
+numbers from the measured offsets above.
 
 **The orientation you model is the one it prints in**, Z up, as `checklib`
 assumes: `print` may only move a part and turn it about Z. A part modelled
 upside down publishes green, and only the render shows it. Design around
-overhangs rather than supports, keep a flat face down, chamfer the bottom edges
-rather than filleting them (a bed-edge fillet needs support), and write the
-orientation next to the geometry.
+overhangs rather than supports, and chamfer the bottom edges rather than
+filleting them: the lower half of a bed-edge fillet faces down steeper than
+45°, which `unsupported_area` counts as overhang, and a 45° chamfer does not.
 
 **A horizontal hole from Ø5 up is a teardrop**: its top becomes a point whose
 two sides run at 45°, tangent to the circle and meeting r·√2 above the centre,
