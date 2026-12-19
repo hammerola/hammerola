@@ -533,13 +533,18 @@
   adjacent COPY lines, and two names that differ by a letter are how a COPY or an
   ignore rule ends up on the wrong one while each still resolves
 - `skill/` — instructions for an agent working in a MODEL's repository, not in
-  this one: a short `SKILL.md` and the `references/*.md` it sends its reader to.
+  this one: a short `SKILL.md`, the `references/*.md` it sends its reader to, the
+  scripts they run (`scripts/`; among them the Python of
+  `references/pointcloud.md` that takes scans out of Creality Scan, cleans,
+  registers and measures them), and `pcl/`, that reference's Rust tool, which the
+  reader builds on their own machine. Its sources sit beside `Cargo.toml` rather
+  than under `src/`, because the archive is one directory deep (a test holds it).
   THE DIRECTORY is what is served, as one deterministic archive at
   `/start/skill.tar.gz` (`onboarding.skill_bytes`, built like the template's),
   and `hammerola skill update` — and `hammerola login`, once the password is
   accepted — unpacks it into `~/.claude/skills/hammerola/` and
-  REMOVES from the directories the archive writes into (the root and
-  `references/`) whatever the archive does not have — a reference withdrawn in
+  REMOVES from the directories the archive writes into (every directory it puts
+  a file in) whatever the archive does not have — a reference withdrawn in
   a later version would otherwise be found by `ls` and read as a rule that
   still stands. Because it removes, it WRITES ONLY into a directory that does
   not exist, is empty, or holds this skill's own entry document

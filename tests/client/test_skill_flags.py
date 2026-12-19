@@ -24,9 +24,10 @@ written out here, so a flag added tomorrow is covered without anybody
 remembering this file. The skill is a DIRECTORY, and every document in it is
 read: a verb documented in `references/cli.md` is documented, and a pairing that
 looked only at the entry document would report every one of those flags as
-untaught. Its `scripts/` are not documents but programs with parsers of their
-own (argparse in `bq.py`, a `case` in `autoroute.sh`) and the command lines of
-the tools they drive, so what they spell is not a flag of the `hammerola` CLI.
+untaught. Its `scripts/` and `pcl/` are not documents but programs with parsers
+of their own (argparse in `bq.py`, a `case` in `autoroute.sh`, pcl's `main.rs`)
+and the command lines of the tools they drive, so what they spell is not a flag
+of the `hammerola` CLI.
 """
 
 import argparse
@@ -93,13 +94,21 @@ OTHER_PROGRAMS = {
     # --help`.
     "--md", "--rail", "--variant",
     "--panel", "--vcuts", "--single", "--auto-copies", "--check-zones", "--help",
+    # `references/pointcloud.md`: the skill's scan tools — `crealityscan.py
+    # export --dry-run --plane --object --fused`, `markers.py align --ref --pick`,
+    # pcl's `align --global --keep --ref --rounds --merge`, `down --voxel --sor`,
+    # `mesh --voxel` and `planes --out` — and the `cargo build --release --manifest-path
+    # --target-dir` that builds pcl, with `xcode-select --install` for its linker.
+    "--dry-run", "--plane", "--object", "--fused", "--ref", "--global", "--keep",
+    "--pick", "--rounds", "--merge", "--voxel", "--sor", "--out",
+    "--release", "--manifest-path", "--target-dir", "--install",
 }
 
 
 def _documents() -> dict:
-    """The skill's documents: every member but the programs under `scripts/`."""
+    """The skill's documents: every member but the programs under `scripts/` and `pcl/`."""
     return {name: text for name, text in skill_files().items()
-            if not name.startswith("scripts/")}
+            if not name.startswith(("scripts/", "pcl/"))}
 
 
 def _long_options(parser) -> set:
