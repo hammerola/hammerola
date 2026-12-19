@@ -1,8 +1,9 @@
 # What the printer does to your numbers
 
 Read when putting dimensions on the part: what the process takes off a
-dimension, which minimums anything checks, the orientation the part is printed
-in, horizontal holes, and fasteners, countersinks and threads.
+dimension, which minimums anything checks, knife edges, thin skins, pins and
+embossing, the orientation the part is printed in, horizontal holes, and
+fasteners, countersinks and threads.
 
 This was measured on ONE machine (calipers on PETG, 0.4 nozzle), not on your
 part, so a constant carrying one of these corrections is
@@ -34,6 +35,21 @@ an `assert` in `checks()`: `checklib.minimum_feature()` is 0.8 mm, two lines of
 the 0.4 nozzle, `checklib.thin_walls` measures the walls on sections you name,
 `checklib.unsupported_area` counts overhang past 45° by default. A fit takes its
 numbers from the measured offsets above.
+
+**Four more minimums come from the text-to-cad FDM rules**
+(`packages/cad/src/cad/_internal/dfm/printing.py` in
+github.com/earthtojake/text-to-cad: Xometry's guide or that package's own
+figure), not from this machine:
+
+- **A knife edge** — a convex edge whose faces meet under 45° — thins to
+  nothing and prints rounded. Blunt it to a flat or a round at least 0.8 mm
+  across (two lines of the 0.4 nozzle), or open the angle to 45° or more.
+- **A skin lying in the layer plane** (a tray's floor, a living hinge) is laid
+  layer on layer, not line beside line: at least two layers, 0.4 mm at a
+  0.2 mm layer. A single layer has no second one to tie its lines; under one
+  layer it is not laid at all.
+- **A pin** at least Ø1 mm, and as short as it can be.
+- **Embossed text or a raised detail** at least 1 mm high.
 
 **The orientation you model is the one it prints in**, Z up, as `checklib`
 assumes: `print` may only move a part and turn it about Z. A part modelled
