@@ -338,8 +338,12 @@ python <skill>/scripts/crealityscan.py export "My scan" OUT # OUT/<project>_s<i>
      `sigma` (rms residual: the scan's noise on a clean face), `form` (the residuals' peak
      to valley: the shape's deviation from the fitted element) and how much of the element
      the points cover: `arc_deg` around a circle or an axis, `cap_deg` (the half-angle of a
-     sphere's cap seen), `along` (the extent along the axis, as P·axis). Under 60° of arc
-     or 30° of cap the radius is poorly determined, and a warning says so; there give the
+     sphere's cap seen), `along` (the extent along the axis, as P·axis). The standard
+     errors of the fitted numbers, σ²(JᵀJ)⁻¹, are `r_sd`, `centre_sd` and a cone's
+     `half_angle_sd_deg`: a narrow band off a sphere's equator fits a radius well off at a
+     σ as low as the noise, and only `r_sd` shows it (a 1° band of a sphere R 8: `r_sd`
+     0.023, against 0.001 for the cap above it). Under 60° of arc or 30° of cap the
+     radius is poorly determined, and a warning says so; there give the
      diameter you know, `d=` (circle, sphere, cylinder): the free fit comes first, is
      refused when it is more than max(1 mm, 0.1·d) off (another element, or a typo), and
      then only the centre or the axis is fitted; `unfixed` and `shift` show what that
@@ -351,17 +355,21 @@ python <skill>/scripts/crealityscan.py export "My scan" OUT # OUT/<project>_s<i>
      `axis=` (a direction) to a cylinder or cone, or the normals are estimated from
      neighbouring points. Every error is a `pcfit.FitError` saying what to do instead.
      On a camera's front glass (`n_z > 0.5`, within 4.6 of the lens axis, z > 20; 10 603
-     points) `sphere` gave R 8.013 with σ 0.007, its centre at z 14.025.
+     points) `sphere` gave R 8.013 with σ 0.007 and `r_sd` 0.0012, its centre at z 14.025.
    - `rings` reads a turned feature along its axis: a circle in each slice (at the
      heights `at` along the guessed axis, or at `levels` steps over the points'
      extent), the line through their centres the new axis, sliced again across it. A
-     slice whose radius, noise or covered arc (5° or more short of the median slice's)
-     stands out from the others (it grazes a fillet at the base, or a neighbouring
-     surface) is dropped and named, so it does not pull the axis. Per slice: centre, r,
-     σ, arc; then the axis, its tilt from the guess, the radius trend (`taper` in mm per
-     mm, `half_angle_deg`) and the radii's rms from it. A knurled lens tube (outward
-     points 6.0–7.6 from the axis, `at` 4…12, `band=0.1`): all 9 slices kept, r 6.973 at
-     z 4 to 6.895 at z 12, −0.0091 mm/mm, axis 0.14° off Z.
+     slice that stands out from the others (it grazes a fillet at the base, or a
+     neighbouring surface) is dropped and named, so it does not pull the axis: its radius
+     4 of its standard errors or more off the median, its σ 1.5 times the median σ or
+     more, or its covered arc 5° or more short of the median slice's; a clean cylinder
+     loses no slice. Per slice: centre, r, `r_sd`, σ, arc, and the points it had and its
+     circle used (`n_in`, `n_used`, `dropped`); then the axis, its tilt from the guess,
+     the radius trend (`taper` in mm per mm, `half_angle_deg`), the radii's rms from it,
+     and where the points went (`n_used` of `n_in`; `dropped`: between the slices, in
+     dropped slices, left out by a kept slice's circle). A knurled lens tube (outward points 6.0–7.6 from the axis, `at` 4…12,
+     `band=0.1`): all 9 slices kept, r 6.973 at z 4 to 6.895 at z 12, −0.0091 mm/mm,
+     axis 0.14° off Z.
    - A mesh (`ref/scan/scan.stl`): `V, F, VN = pcv.read_mesh(path)`, and V, VN go to the
      fits as P, N.
    - Planes of the whole part: `planes_f.json` offsets, with rms as the face's noise.

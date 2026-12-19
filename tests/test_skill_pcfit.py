@@ -9,11 +9,17 @@ Pinned here, on synthetic points of known shape with 0.01 mm of noise:
   * a 120-degree strip of a cylinder with normals 2 degrees off gives its axis to 0.2 degrees, its
     radius to 0.01 and its arc to 2 degrees; of a cone (10 degrees, and a 45-degree chamfer), the
     half-angle to 0.2 degrees;
-  * a flat patch is no cylinder, and a diameter far from the fitted one is refused;
-  * 5 % of the points 1 mm off are dropped and leave sigma at the noise;
+  * a tilted plane gives its normal to 0.02 degrees and its offset to 0.002;
+  * a flat patch is no cylinder and no sphere, and a diameter far from the fitted one is refused;
+  * 5 % of the points 1 mm off are dropped and leave sigma at the noise; a cylinder strip standing
+    on a face that makes 40 % of the points gives its radius to 0.01 from the random start;
+  * a band 1 degree wide of a sphere gives a radius standard error over 10 times a cap's;
   * the same input gives the same answer to the bit, with the random start too;
+  * select keeps the points in a box, with normals near a direction, in a ring about an axis and
+    facing away from it or at it;
   * slices along a boss tilted 13 degrees off the guess find its axis to 0.1 degree and drop the
-    slices that reach the dome it stands on.
+    slices that reach the dome it stands on; of a whole clean cylinder no slice is dropped, but one
+    missing a 20-degree wedge is (a 2-degree one is kept).
 
 The script needs numpy and scipy (requirements.txt) and is loaded from `skill/scripts/` by path
 together with `pcv`, which it imports; nothing here draws a picture.
@@ -31,12 +37,14 @@ ROOT = Path(__file__).resolve().parents[1]
 _SPEC = importlib.util.spec_from_file_location("skill_pcfit", ROOT / "skill" / "scripts" / "pcfit.py")
 pcfit = importlib.util.module_from_spec(_SPEC)
 # no skill/scripts/__pycache__: the hub packs every file under skill/ into the archive. pcfit puts
-# skill/scripts/ in front of sys.path to import pcv; that entry is taken back, so no later test
-# imports one of the scripts by its bare name.
-_bytecode, _path = sys.dont_write_bytecode, list(sys.path)
+# skill/scripts/ in front of sys.path and imports pcv by its bare name; both are taken back (pcfit
+# keeps its own reference), so a later test in this process finds neither.
+_bytecode, _path, _had_pcv = sys.dont_write_bytecode, list(sys.path), "pcv" in sys.modules
 sys.dont_write_bytecode = True
 _SPEC.loader.exec_module(pcfit)
 sys.dont_write_bytecode, sys.path[:] = _bytecode, _path
+if not _had_pcv:
+    sys.modules.pop("pcv", None)
 
 CENTRE = np.array([1.0, -2.0, 3.0])
 AXIS = np.array([0.2, -0.3, 1.0]) / np.linalg.norm([0.2, -0.3, 1.0])
@@ -55,9 +63,9 @@ def angle(a, b):
     return np.degrees(np.arccos(min(1.0, abs(float(np.dot(a, b))))))
 
 
-def sphere_points(rng, r, n, cap_deg=180.0):
-    """Points on a sphere about CENTRE, within cap_deg of +Z, 0.01 of radial noise; and their directions."""
-    z = rng.uniform(np.cos(np.radians(cap_deg)), 1.0, n)
+def sphere_points(rng, r, n, cap_deg=180.0, from_deg=0.0):
+    """Points on a sphere about CENTRE, from_deg to cap_deg from +Z, 0.01 of radial noise; and their directions."""
+    z = rng.uniform(np.cos(np.radians(cap_deg)), np.cos(np.radians(from_deg)), n)
     phi = rng.uniform(0, 2 * np.pi, n)
     D = np.c_[np.sqrt(1 - z * z) * np.cos(phi), np.sqrt(1 - z * z) * np.sin(phi), z]
     return CENTRE + (r + rng.normal(0, 0.01, n))[:, None] * D, D
@@ -81,6 +89,23 @@ def test_a_full_sphere_gives_its_radius_and_centre():
     res = pcfit.sphere(P)
     assert abs(res["r"] - 12.7) < 0.002
     assert np.linalg.norm(np.array(res["centre"]) - CENTRE) < 0.002
+
+
+def test_a_tilted_plane_gives_its_normal_and_offset():
+    rng = np.random.default_rng(15)
+    n = unit(np.array([0.3, -0.2, 1.0]))
+    u, v = frame(n)
+    P = CENTRE + rng.uniform(-5, 5, (5000, 2)) @ np.stack([u, v]) + rng.normal(0, 0.01, 5000)[:, None] * n
+    res = pcfit.plane(P)
+    assert angle(res["normal"], n) < 0.02
+    assert abs((np.array(res["centre"]) - CENTRE) @ n) < 0.002
+    assert abs(res["sigma"] - 0.01) < 0.001
+
+
+def test_a_thin_band_of_a_sphere_says_its_radius_is_uncertain():
+    band = pcfit.sphere(sphere_points(np.random.default_rng(16), 8.0, 5000, cap_deg=51.0, from_deg=50.0)[0])
+    cap = pcfit.sphere(sphere_points(np.random.default_rng(16), 8.0, 5000, cap_deg=51.0)[0])
+    assert band["r_sd"] > 10 * cap["r_sd"]
 
 
 def test_a_cap_gives_its_radius_and_with_the_diameter_its_centre():
@@ -125,6 +150,13 @@ def test_a_flat_patch_is_no_cylinder():
         pcfit.cylinder(P, N)
 
 
+def test_a_flat_patch_is_no_sphere():
+    rng = np.random.default_rng(12)
+    P = np.c_[rng.uniform(-5, 5, (5000, 2)), rng.normal(0, 0.01, 5000)]
+    with pytest.raises(pcfit.FitError, match="no curvature: a plane fits"):
+        pcfit.sphere(P)
+
+
 def test_gross_outliers_are_dropped():
     rng = np.random.default_rng(7)
     P, D = sphere_points(rng, 10.0, 20000)
@@ -134,6 +166,20 @@ def test_gross_outliers_are_dropped():
     assert abs(res["n_used"] / res["n_in"] - 0.95) < 0.01
     assert abs(res["sigma"] - 0.01) < 0.001
     assert res["dropped"]["outliers"] == res["n_in"] - res["n_used"]
+
+
+def test_a_cylinder_on_a_face_is_fitted_from_the_random_start():
+    # half a boss r 5 standing on its face (an annulus to r 9 at z 0): 2000 of the 5000 points
+    rng = np.random.default_rng(13)
+    phi, z = rng.uniform(-np.pi / 2, np.pi / 2, 3000), rng.uniform(0, 10, 3000)
+    out = np.c_[np.cos(phi), np.sin(phi), np.zeros(3000)]
+    Pc = 5.0 * out + np.c_[np.zeros((3000, 2)), z] + rng.normal(0, 0.01, 3000)[:, None] * out
+    Nc = unit(out + rng.normal(0, np.radians(2) / np.sqrt(2), out.shape))
+    rho, phi = np.sqrt(rng.uniform(25.0, 81.0, 2000)), rng.uniform(-np.pi / 2, np.pi / 2, 2000)
+    Pf = np.c_[rho * np.cos(phi), rho * np.sin(phi), rng.normal(0, 0.01, 2000)]
+    Nf = unit(np.c_[np.zeros((2000, 2)), np.ones(2000)] + rng.normal(0, np.radians(2) / np.sqrt(2), (2000, 3)))
+    res = pcfit.cylinder(np.r_[Pc, Pf], np.r_[Nc, Nf], start="lmeds")
+    assert abs(res["r"] - 5.0) < 0.01
 
 
 def test_a_diameter_far_from_the_fit_is_refused():
@@ -154,6 +200,38 @@ def test_the_same_input_gives_the_same_answer(fit, start):
         args = surface_points(rng, AXIS, CENTRE, 5.0, 10.0 if fit == "cone" else 0.0, 120.0, 10.0, 5000)
     f = getattr(pcfit, fit)
     assert json.dumps(f(*args, start=start)) == json.dumps(f(*args, start=start))
+
+
+def test_select_keeps_the_points_each_condition_names():
+    # a tube: the outer wall r 5 facing out, the inner r 3 facing in
+    rng = np.random.default_rng(14)
+    Z, O = np.array([0.0, 0.0, 1.0]), np.zeros(3)
+    Po, No = surface_points(rng, Z, O, 5.0, 0.0, 360.0, 10.0, 3000)
+    Pi, Ni = surface_points(rng, Z, O, 3.0, 0.0, 360.0, 10.0, 2000)
+    P, N = np.r_[Po, Pi], np.r_[No, -Ni]
+    outer, inner = np.arange(3000), np.arange(3000, 5000)
+    ax = (O, Z)
+    assert np.array_equal(pcfit.select(P, N, axis=ax, radial="out"), outer)
+    assert np.array_equal(pcfit.select(P, N, axis=ax, radial="in"), inner)
+    assert np.array_equal(pcfit.select(P, axis=ax, r=(4.0, 6.0)), outer)
+    assert np.array_equal(pcfit.select(P, box=(-9, 9, -9, 9, 2, 4)), np.nonzero((P[:, 2] >= 2) & (P[:, 2] <= 4))[0])
+    near = np.degrees(np.arccos(np.clip(N[:, 0], -1, 1))) <= 30.0
+    assert np.array_equal(pcfit.select(P, N, normal=(1, 0, 0), within_deg=30.0), np.nonzero(near)[0])
+
+
+@pytest.mark.parametrize("wedge_deg,kept", [(2.0, True), (20.0, False)])
+def test_rings_drop_a_slice_by_its_gap_only_when_it_misses_5_degrees(wedge_deg, kept):
+    # a whole clean cylinder: no slice is dropped for the scatter of its radius, noise or gaps
+    rng = np.random.default_rng(2)
+    phi, z = rng.uniform(0, 2 * np.pi, 60000), rng.uniform(0, 10, 60000)
+    P = (5.0 + rng.normal(0, 0.01, 60000))[:, None] * np.c_[np.cos(phi), np.sin(phi), np.zeros(60000)]
+    P[:, 2] = z
+    cut = (np.abs(z - 5.0) < 0.75) & (np.degrees(phi) < wedge_deg)
+    res = pcfit.rings(P[~cut], axis=(np.zeros(3), (0.0, 0.0, 1.0)))
+    s = next(s for s in res["slices"] if abs(s["at"] - 5.0) < 0.1)
+    assert s["kept"] is kept
+    assert kept or "sees less of the circle" in s["why"]
+    assert all(o["kept"] for o in res["slices"] if o is not s)
 
 
 def test_rings_find_a_tilted_boss_and_drop_the_slices_through_its_dome():

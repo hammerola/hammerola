@@ -49,7 +49,9 @@ RING_MIN_POINTS = 15
 RING_MARGIN = 0.05              # share of the extent left out at each end by automatic levels
 RING_BAND = 0.3                 # default half-width of a slice, in steps between levels
 RING_Z = 3.5                    # modified z-score beyond which a slice is outlying
-RING_ARC_DEG = 5.0              # start value: a slice sees less only with this much less arc than the median slice
+RING_ARC_DEG = 5.0              # a slice sees less only with this much less arc than the median slice
+RING_R_SD = 4.0                 # a slice's radius is off only this many of its standard errors from the median
+RING_SIGMA_RATIO = 1.5          # a slice is noisier only with a sigma this many times the median slice's
 RING_TURN_DEG = 0.01            # the axis turned less than this: slicing again changes nothing
 
 
@@ -137,12 +139,19 @@ def _prepare(kind, P, idx, N=None):
     return P[ids], None if N is None else np.asarray(N, float)[ids], ids, n_in, step
 
 
-def _lsq(kind, f, J, x0):
+def _lsq(kind, f, J, x0, describe):
+    """Levenberg-Marquardt from x0: the parameters and their covariance sigma²·(JᵀJ)⁻¹, with sigma² the
+    sum of squared residuals over n - p. describe(p): the element in world terms, for the refusal."""
     r = least_squares(f, x0, jac=J, method="lm", xtol=1e-10, ftol=1e-10)
     if r.status <= 0:
-        raise FitError("%s: least squares did not converge in %d evaluations; last parameters %s, rms %.4f: "
-                       "select one surface only, or start='lmeds'" % (kind, r.nfev, _v(r.x, "%.4f"), _rms(r.fun)))
-    return r.x
+        raise FitError("%s: least squares did not converge in %d evaluations; last %s, rms %.4f: "
+                       "select one surface only, or start='lmeds'" % (kind, r.nfev, describe(r.x), _rms(r.fun)))
+    n, p = r.jac.shape
+    return r.x, r.fun @ r.fun / max(n - p, 1) * np.linalg.pinv(r.jac.T @ r.jac)
+
+
+def _sd(C):
+    return np.sqrt(np.maximum(np.diag(C), 0.0))
 
 
 def _rounds(refine, resid, Q, x, k, keep):
@@ -347,9 +356,10 @@ def _ball_start(X):
     return np.r_[s[:-1] + m, np.sqrt(max(s[-1] + s[:-1] @ s[:-1], 0.0))]
 
 
-def _ball_refine(kind, X, x, r=None):
+def _ball_refine(kind, X, x, r=None, last=None, frame=None):
     """Orthogonal-distance circle or sphere by Levenberg-Marquardt [Gander, Golub & Strebel 1994],
-    [Ahn 2001]: centre and radius, or the centre alone at a fixed radius r."""
+    [Ahn 2001]: centre and radius, or the centre alone at a fixed radius r. last["cov"]: the covariance
+    of (centre, r), or of the centre alone. frame = (origin, basis): a circle's plane in the world."""
     m = X.mean(0)
     Y = X - m
     k = X.shape[1]
@@ -361,7 +371,14 @@ def _ball_refine(kind, X, x, r=None):
         D = Y - p[:k]
         Jc = -D / np.maximum(np.linalg.norm(D, axis=1), 1e-300)[:, None]
         return Jc if r is not None else np.c_[Jc, -np.ones(len(Y))]
-    p = _lsq(kind, f, J, x[:k] - m if r is not None else np.r_[x[:k] - m, x[k]])
+
+    def describe(p):
+        c = p[:k] + m
+        return "centre %s, r %.4f" % (_v(c if frame is None else frame[0] + frame[1] @ c, "%.4f"),
+                                      p[k] if r is None else r)
+    p, C = _lsq(kind, f, J, x[:k] - m if r is not None else np.r_[x[:k] - m, x[k]], describe)
+    if last is not None:
+        last["cov"] = C
     return np.r_[p[:k] + m, p[k] if r is None else r]
 
 
@@ -393,8 +410,9 @@ def _circle3_resid(x, Q):
     return e, np.hypot(e, h)
 
 
-def _circle3_refine(flat, r=None):
-    """The total-least-squares plane (z = 0 for 2D input), then the circle in it."""
+def _circle3_refine(flat, r, last):
+    """The total-least-squares plane (z = 0 for 2D input), then the circle in it; last["cov"] is in the
+    plane's basis last["B"]."""
     def refine(Qk, x):
         if flat:
             c, n = np.r_[Qk[:, :2].mean(0), 0.0], np.array([0.0, 0.0, 1.0])
@@ -403,12 +421,14 @@ def _circle3_refine(flat, r=None):
             n = V[:, 0] if V[:, 0] @ x[3:6] >= 0 else -V[:, 0]
         u, v = _basis(n)
         B = np.stack([u, v], 1)
-        p = _ball_refine("circle", (Qk - c) @ B, np.r_[(x[:3] - c) @ B, x[6]], r)
+        p = _ball_refine("circle", (Qk - c) @ B, np.r_[(x[:3] - c) @ B, x[6]], r, last,
+                         (c[:2], B[:2]) if flat else (c, B))
+        last["B"] = B
         return np.r_[c + B @ p[:2], n, p[2]]
     return refine
 
 
-def _circle_run(Q, flat, k, start, r=None, x_in=None, keep_in=None):
+def _circle_run(Q, flat, k, start, last, r=None, x_in=None, keep_in=None):
     """One circle fit with rejection on 3D points Q (z = 0 when flat), from x_in and the points keep_in
     when given: x, keep, e, dist, rounds, warnings."""
     if flat:
@@ -423,14 +443,22 @@ def _circle_run(Q, flat, k, start, r=None, x_in=None, keep_in=None):
         X = (Q - c) @ B
         p, keep0 = _start("circle", start, X, None, 3, _ball_hyp, _ball_resid, lambda: _ball_start(X))
         x = np.r_[c + B @ p[:2], n, p[2]]
-    return _rounds(_circle3_refine(flat, r), _circle3_resid, Q, x, k, keep0)
+    return _rounds(_circle3_refine(flat, r, last), _circle3_resid, Q, x, k, keep0)
+
+
+def _circle_sd(last, flat, free):
+    """Standard errors of a circle's centre (world axes) and radius (0 when it was fixed)."""
+    C, B = last["cov"], last["B"]
+    sd = _sd(B @ C[:2, :2] @ B.T)
+    return (sd[:2] if flat else sd), float(np.sqrt(max(C[2, 2], 0.0))) if free else 0.0
 
 
 def circle(P, idx=None, k=3, d=None, start=None, return_used=False):
     """Least-squares circle to n×2 points, or to n×3 points in their total-least-squares plane
     (sigma then includes the distance off that plane). d: a known diameter; the free fit comes
     first and is refused when its diameter is more than max(1 mm, 0.1·d) off, then only the centre
-    is fitted ("unfixed": the free fit; "shift": how far the centre moved)."""
+    is fitted ("unfixed": the free fit; "shift": how far the centre moved). centre_sd, r_sd: the
+    standard errors of the centre's coordinates and of the radius, sigma²·(JᵀJ)⁻¹ of the fit."""
     Q, _, ids, n_in, step = _prepare("circle", P, idx)
     flat = Q.shape[1] == 2
     if flat:
@@ -438,29 +466,34 @@ def circle(P, idx=None, k=3, d=None, start=None, return_used=False):
     c, w, V = _pca(Q)
     if np.sqrt(w[1]) <= 1e-9 * np.sqrt(w[2]):
         raise FitError("circle: the points lie on a line: take a wider slice or a longer arc")
-    x, keep, e, dist, rounds, warnings = _circle_run(Q, flat, k, start)
+    last = {}
+    x, keep, e, dist, rounds, warnings = _circle_run(Q, flat, k, start, last)
+    centre_sd, r_sd = _circle_sd(last, flat, True)
     unfixed = None
     if d is not None:
         _far("circle", 2 * x[6], d)
-        unfixed = {"centre": x[:2] if flat else x[:3], "r": x[6], "d": 2 * x[6],
-                   "sigma": _rms(dist[keep]), "n_used": int(keep.sum())}
+        unfixed = {"centre": x[:2] if flat else x[:3], "r": x[6], "d": 2 * x[6], "centre_sd": centre_sd,
+                   "r_sd": r_sd, "sigma": _rms(dist[keep]), "n_used": int(keep.sum())}
         xf = x
-        x, keep, e, dist, rounds, warnings = _circle_run(Q, flat, k, None, d / 2.0, x, keep)
+        x, keep, e, dist, rounds, warnings = _circle_run(Q, flat, k, None, last, d / 2.0, x, keep)
+        centre_sd, r_sd = _circle_sd(last, flat, False)
     u, v = _basis(x[3:6])
     W = Q[keep] - x[:3]
     arc, _ = _arc(np.arctan2(W @ v, W @ u))
     if arc < SHORT_ARC_DEG:
         warnings.append("short arc: %.2f deg, under %g, the radius is poorly determined" % (arc, SHORT_ARC_DEG))
     centre = x[:2] if flat else x[:3]
-    res = {"kind": "circle", "centre": centre, "r": x[6], "d": 2 * x[6], "arc_deg": arc}
+    res = {"kind": "circle", "centre": centre, "r": x[6], "d": 2 * x[6], "centre_sd": centre_sd, "r_sd": r_sd,
+           "arc_deg": arc}
     if not flat:
         res["normal"] = x[3:6]
-    what = "circle d %.3f (r %.3f), centre %s%s, arc %.2f deg" % (
-        2 * x[6], x[6], _v(centre), "" if flat else ", normal %s" % _v(x[3:6], "%.4f"), arc)
+    what = "circle d %.3f (r %.3f, sd %.2g), centre %s sd %s%s, arc %.2f deg" % (
+        2 * x[6], x[6], r_sd, _v(centre), _v(centre_sd, "%.2g"),
+        "" if flat else ", normal %s" % _v(x[3:6], "%.4f"), arc)
     if unfixed is not None:
         res.update(unfixed=unfixed, shift=float(np.linalg.norm(x[:3] - xf[:3])))
-        what = "circle d %.3f fixed (free d %.3f, centre moved %.3f), centre %s, arc %.2f deg" % (
-            d, unfixed["d"], res["shift"], _v(centre), arc)
+        what = "circle d %.3f fixed (free d %.3f, centre moved %.3f), centre %s sd %s, arc %.2f deg" % (
+            d, unfixed["d"], res["shift"], _v(centre), _v(centre_sd, "%.2g"), arc)
     res.update(_stats(e, dist, keep, k, rounds, n_in, step), warnings=warnings)
     res["text"] = [_line(res, what)]
     return _answer(res, ids, keep, return_used)
@@ -471,23 +504,28 @@ def circle(P, idx=None, k=3, d=None, start=None, return_used=False):
 def sphere(P, idx=None, k=3, d=None, start=None, allow_flat=False, return_used=False):
     """Least-squares sphere. cap_deg: the largest angle between the mean direction from the centre to
     the points and the direction to any of them (the half-angle of the cap seen); cap_top: the
-    sphere's point in that mean direction. d: a known diameter, as in circle()."""
+    sphere's point in that mean direction. d: a known diameter, as in circle(). centre_sd, r_sd: the
+    standard errors of the centre's coordinates and of the radius, sigma²·(JᵀJ)⁻¹ of the fit."""
     Q, _, ids, n_in, step = _prepare("sphere", P, idx)
     c, w, V = _pca(Q)
     if np.sqrt(w[0]) <= 1e-9 * np.sqrt(w[2]):
         raise FitError("sphere: the points lie in a plane: no curvature to fit a sphere to")
+    last = {}
     x0, keep0 = _start("sphere", start, Q, None, 4, _ball_hyp, _ball_resid, lambda: _ball_start(Q))
-    x, keep, e, dist, rounds, warnings = _rounds(lambda Qk, x_: _ball_refine("sphere", Qk, x_), _ball_resid, Q, x0,
-                                                 k, keep0)
+    x, keep, e, dist, rounds, warnings = _rounds(lambda Qk, x_: _ball_refine("sphere", Qk, x_, None, last),
+                                                 _ball_resid, Q, x0, k, keep0)
     _curvature("sphere", Q[keep], _rms(dist[keep]), 4, allow_flat, warnings)
+    centre_sd, r_sd = _sd(last["cov"])[:3], float(_sd(last["cov"])[3])
     unfixed = None
     if d is not None:
         _far("sphere", 2 * x[3], d)
-        unfixed = {"centre": x[:3], "r": x[3], "d": 2 * x[3], "sigma": _rms(dist[keep]), "n_used": int(keep.sum())}
+        unfixed = {"centre": x[:3], "r": x[3], "d": 2 * x[3], "centre_sd": centre_sd, "r_sd": r_sd,
+                   "sigma": _rms(dist[keep]), "n_used": int(keep.sum())}
         xf = x
-        x, keep, e, dist, rounds, w2 = _rounds(lambda Qk, x_: _ball_refine("sphere", Qk, x_, d / 2.0), _ball_resid,
-                                               Q, np.r_[x[:3], d / 2.0], k, keep)
+        x, keep, e, dist, rounds, w2 = _rounds(lambda Qk, x_: _ball_refine("sphere", Qk, x_, d / 2.0, last),
+                                               _ball_resid, Q, np.r_[x[:3], d / 2.0], k, keep)
         warnings += w2
+        centre_sd, r_sd = _sd(last["cov"]), 0.0
     U = Q[keep] - x[:3]
     U /= np.linalg.norm(U, axis=1)[:, None]
     m = U.mean(0)
@@ -496,13 +534,14 @@ def sphere(P, idx=None, k=3, d=None, start=None, allow_flat=False, return_used=F
     if cap < SMALL_CAP_DEG:
         warnings.append("small cap: half-angle %.2f deg, under %g, the radius is poorly determined"
                         % (cap, SMALL_CAP_DEG))
-    res = {"kind": "sphere", "centre": x[:3], "r": x[3], "d": 2 * x[3], "cap_deg": cap, "cap_top": x[:3] + x[3] * m}
-    what = "sphere d %.3f (r %.3f), centre %s, cap %.2f deg, top %s" % (2 * x[3], x[3], _v(x[:3]), cap,
-                                                                        _v(res["cap_top"]))
+    res = {"kind": "sphere", "centre": x[:3], "r": x[3], "d": 2 * x[3], "centre_sd": centre_sd, "r_sd": r_sd,
+           "cap_deg": cap, "cap_top": x[:3] + x[3] * m}
+    what = "sphere d %.3f (r %.3f, sd %.2g), centre %s sd %s, cap %.2f deg, top %s" % (
+        2 * x[3], x[3], r_sd, _v(x[:3]), _v(centre_sd, "%.2g"), cap, _v(res["cap_top"]))
     if unfixed is not None:
         res.update(unfixed=unfixed, shift=float(np.linalg.norm(x[:3] - xf[:3])))
-        what = "sphere d %.3f fixed (free d %.3f, centre moved %.3f), centre %s, cap %.2f deg, top %s" % (
-            d, unfixed["d"], res["shift"], _v(x[:3]), cap, _v(res["cap_top"]))
+        what = "sphere d %.3f fixed (free d %.3f, centre moved %.3f), centre %s sd %s, cap %.2f deg, top %s" % (
+            d, unfixed["d"], res["shift"], _v(x[:3]), _v(centre_sd, "%.2g"), cap, _v(res["cap_top"]))
     res.update(_stats(e, dist, keep, k, rounds, n_in, step), warnings=warnings)
     res["text"] = [_line(res, what)]
     return _answer(res, ids, keep, return_used)
@@ -539,11 +578,12 @@ def _surface_resid(cone):
     return resid
 
 
-def _surface_refine(kind, cone, r=None):
+def _surface_refine(kind, cone, r=None, last=None):
     """Levenberg-Marquardt in the frame of the current axis (its point at the origin, the axis along z):
     the axis through (x0, y0, 0) along (a, b, 1)/|(a, b, 1)|, the minimal parametrisation of a
     cylinder [Lukács, Martin & Marshall 1998], [Shakarji 1998]; r is the radius at that point, and the
-    cone adds its half-angle, so it turns into the cylinder as the half-angle goes to 0."""
+    cone adds its half-angle, so it turns into the cylinder as the half-angle goes to 0. last: the
+    covariance of these parameters, their values and the frame they are in."""
     def refine(Qk, x):
         p0, a = x[:3], x[3:6]
         u, v = _basis(a)
@@ -576,12 +616,39 @@ def _surface_refine(kind, cone, r=None):
             k_ = -C * (t / rho + T) / ns
             return np.stack([C * (-qx / rho + T * dd[0]), C * (-qy / rho + T * dd[1]), k_ * qx, k_ * qy, -C * one,
                              -S * (rho - p[4] - t * T) - t / C], 1)
+        def world(p):
+            s = np.array([p[2], p[3], 1.0])
+            rest = [p[4], p[5]] if cone else [p[4] if r is None else r]
+            return np.r_[p0 + R.T @ np.array([p[0], p[1], 0.0]), R.T @ (s / np.linalg.norm(s)), rest]
+
+        def describe(p):
+            w = world(p)
+            return "axis point %s, axis %s, r %.4f%s" % (_v(w[:3], "%.4f"), _v(w[3:6], "%.4f"), w[6],
+                                                        ", half-angle %.2f deg" % np.degrees(w[7]) if cone else "")
         start = [0.0, 0.0, 0.0, 0.0] + ([x[6], x[7]] if cone else [] if r is not None else [x[6]])
-        p = _lsq(kind, f, J, np.array(start))
-        s = np.array([p[2], p[3], 1.0])
-        rest = [p[4], p[5]] if cone else [p[4] if r is None else r]
-        return np.r_[p0 + R.T @ np.array([p[0], p[1], 0.0]), R.T @ (s / np.linalg.norm(s)), rest]
+        p, C = _lsq(kind, f, J, np.array(start), describe)
+        if last is not None:
+            last.update(cov=C, p=p, frame=R, origin=p0)
+        return world(p)
     return refine
+
+
+def _surface_sd(last, centre, cone, free):
+    """Standard errors of the axis point at `centre` (world axes; it is pinned along the axis, at the
+    middle of the points' extent), of the radius there (0 when it was fixed) and of a cone's
+    half-angle, from the covariance of the last fit's parameters (x0, y0, a, b, r[, half-angle])."""
+    C, p, R = last["cov"], last["p"], last["frame"]
+    h = (centre - last["origin"]) @ R[2]               # the centre's height in that fit's frame
+    G = np.zeros((2, len(p)))
+    G[0, 0] = G[1, 1] = 1.0
+    G[0, 2] = G[1, 3] = h                              # the axis point at height h: (x0 + a·h, y0 + b·h, h)
+    centre_sd = _sd(R[:2].T @ (G @ C @ G.T) @ R[:2])
+    if not cone:
+        return centre_sd, float(np.sqrt(max(C[4, 4], 0.0))) if free else 0.0, None
+    ns = np.sqrt(1.0 + p[2] ** 2 + p[3] ** 2)
+    T = np.tan(p[5])
+    g = np.array([0.0, 0.0, h * T * p[2] / ns, h * T * p[3] / ns, 1.0, h * ns / np.cos(p[5]) ** 2])
+    return centre_sd, float(np.sqrt(max(g @ C @ g, 0.0))), float(np.degrees(np.sqrt(max(C[5, 5], 0.0))))
 
 
 def _cylinder_hyp(S, NS):
@@ -652,6 +719,23 @@ def _cone_start(Q, a):
     return np.r_[m + B @ s[:2], a, r0, np.arctan(slope)]
 
 
+def _placed(x, Qk, cone, ha):
+    """x with its axis pointed as reported (a cone's to where the radius grows, a cylinder's along the
+    hint, else with its largest component positive), the axis, the points' extent along it as P·axis,
+    the middle of that extent and the axis point there."""
+    a = x[3:6]
+    if cone and x[7] < 0:
+        a = -a
+        x = np.r_[x[:3], a, x[6], -x[7]]
+    elif not cone:
+        a = _signed(a, ha)
+        x = np.r_[x[:3], a, x[6:]]
+    t = Qk @ a
+    along = [float(t.min()), float(t.max())]
+    at = (along[0] + along[1]) / 2
+    return x, a, along, at, x[:3] + (at - x[:3] @ a) * a
+
+
 def _surface(kind, P, N, idx, k, d, axis, start, allow_flat, return_used):
     cone = kind == "cone"
     dof = 6 if cone else 5
@@ -676,58 +760,50 @@ def _surface(kind, P, N, idx, k, d, axis, start, allow_flat, return_used):
             a = ha
         return _cone_start(Q, a) if cone else _cylinder_start(Q, a)
     x0, keep0 = _start(kind, start, Q, NQ, 3 if cone else 2, _cone_hyp if cone else _cylinder_hyp, resid, first)
-    x, keep, e, dist, rounds, w2 = _rounds(_surface_refine(kind, cone), resid, Q, x0, k, keep0)
+    last = {}
+    x, keep, e, dist, rounds, w2 = _rounds(_surface_refine(kind, cone, None, last), resid, Q, x0, k, keep0)
     warnings += w2
     _curvature(kind, Q[keep], _rms(dist[keep]), dof, allow_flat, warnings)
+    x, a, along, at, centre = _placed(x, Q[keep], cone, ha)
+    centre_sd, r_sd, psi_sd = _surface_sd(last, centre, cone, True)
     unfixed = None
     if d is not None:
         _far(kind, 2 * x[6], d)
-        unfixed = {"centre": x[:3], "axis": x[3:6], "r": x[6], "d": 2 * x[6], "sigma": _rms(dist[keep]),
-                   "n_used": int(keep.sum())}
-        xf = x
-        x, keep, e, dist, rounds, w2 = _rounds(_surface_refine(kind, False, d / 2.0), resid, Q,
+        unfixed = {"centre": centre, "axis": a, "r": x[6], "d": 2 * x[6], "centre_sd": centre_sd, "r_sd": r_sd,
+                   "sigma": _rms(dist[keep]), "n_used": int(keep.sum())}
+        x, keep, e, dist, rounds, w2 = _rounds(_surface_refine(kind, False, d / 2.0, last), resid, Q,
                                                np.r_[x[:6], d / 2.0], k, keep)
         warnings += w2
-    a = x[3:6]
-    if cone and x[7] < 0:
-        a = -a
-        x = np.r_[x[:3], a, x[6], -x[7]]
-    elif not cone:
-        a = _signed(a, ha)
-        x = np.r_[x[:3], a, x[6:]]
-    Qk = Q[keep]
-    t = Qk @ a
-    along = [float(t.min()), float(t.max())]
-    at = (along[0] + along[1]) / 2
-    centre = x[:3] + (at - x[:3] @ a) * a
+        x, a, along, at, centre = _placed(x, Q[keep], False, ha)
+        centre_sd, r_sd, _ = _surface_sd(last, centre, False, False)
     u, v = _basis(a)
-    W = Qk - centre
+    W = Q[keep] - centre
     arc, _ = _arc(np.arctan2(W @ v, W @ u))
     if arc < SHORT_ARC_DEG:
         warnings.append("short arc: %.2f deg, under %g, the radius is poorly determined" % (arc, SHORT_ARC_DEG))
-    res = {"kind": kind, "centre": centre, "axis": a}
+    res = {"kind": kind, "centre": centre, "axis": a, "centre_sd": centre_sd}
     if cone:
         psi = x[7]
         r_at = x[6] + (at - x[:3] @ a) * np.tan(psi)
-        res.update(half_angle_deg=float(np.degrees(psi)), r_at=r_at, at=at)
-        what = "cone half-angle %.2f deg, r %.3f at %.3f along the axis (r %.3f at %.3f, %.3f at %.3f)" % (
-            np.degrees(psi), r_at, at, r_at + (along[0] - at) * np.tan(psi), along[0],
-            r_at + (along[1] - at) * np.tan(psi), along[1])
+        res.update(half_angle_deg=float(np.degrees(psi)), half_angle_sd_deg=psi_sd, r_at=r_at, r_sd=r_sd, at=at)
+        what = ("cone half-angle %.2f deg (sd %.2g), r %.3f (sd %.2g) at %.3f along the axis (r %.3f at %.3f, "
+                "%.3f at %.3f)" % (np.degrees(psi), psi_sd, r_at, r_sd, at, r_at + (along[0] - at) * np.tan(psi),
+                                   along[0], r_at + (along[1] - at) * np.tan(psi), along[1]))
         if np.degrees(psi) >= APEX_MIN_DEG:
             res["apex"] = centre - a * r_at / np.tan(psi)
             what += ", apex %s" % _v(res["apex"])
     else:
-        res.update(r=x[6], d=2 * x[6])
-        what = "cylinder d %.3f (r %.3f)" % (2 * x[6], x[6])
+        res.update(r=x[6], d=2 * x[6], r_sd=r_sd)
+        what = "cylinder d %.3f (r %.3f, sd %.2g)" % (2 * x[6], x[6], r_sd)
         if unfixed is not None:
             fa = unfixed["axis"]
-            w_ = centre - xf[:3]
+            w_ = centre - unfixed["centre"]
             res.update(unfixed=unfixed, shift=float(np.linalg.norm(w_ - (w_ @ fa) * fa)), shift_deg=_angle(a, fa))
             what = "cylinder d %.3f fixed (free d %.3f, axis moved %.3f and %.2f deg)" % (
                 d, unfixed["d"], res["shift"], res["shift_deg"])
     res.update(arc_deg=arc, along=along)
-    what += ", axis %s through %s, along %.3f..%.3f, arc %.2f deg" % (_v(a, "%.4f"), _v(centre), along[0], along[1],
-                                                                     arc)
+    what += ", axis %s through %s sd %s, along %.3f..%.3f, arc %.2f deg" % (
+        _v(a, "%.4f"), _v(centre), _v(centre_sd, "%.2g"), along[0], along[1], arc)
     res.update(_stats(e, dist, keep, k, rounds, n_in, step), warnings=warnings)
     res["text"] = [_line(res, what)]
     return _answer(res, ids, keep, return_used)
@@ -736,11 +812,13 @@ def _surface(kind, P, N, idx, k, d, axis, start, allow_flat, return_used):
 def cylinder(P, N, idx=None, k=3, d=None, axis=None, start=None, allow_flat=False, return_used=False):
     """Least-squares cylinder. The axis starts from the normals: all of a cylinder's normals are
     across its axis, so it is the eigenvector of the smallest eigenvalue of the sum of n·nᵀ
-    [Chaperon & Goulette 2001], [Rabbani & van den Heuvel 2005]. Without N, axis= (a direction, or
-    (point, direction)) is the start; without both, normals are estimated from neighbouring points.
-    The axis points along axis= when given, else its largest component is positive. centre: the
-    axis point in the middle of `along`, the points' extent as coordinates along the axis (P·axis).
-    d: a known diameter, as in circle(); then only the axis is fitted (4 degrees of freedom)."""
+    [Chaperon & Goulette 2001], [Rabbani & van den Heuvel 2005]. axis= (a direction, or (point,
+    direction)): only its direction is used, as the start without N and to point the reported axis;
+    without N and axis= the normals are estimated from neighbouring points. The axis points along
+    axis= when given, else its largest component is positive. centre: the axis point in the middle
+    of `along`, the points' extent as coordinates along the axis (P·axis). d: a known diameter, as
+    in circle(); then only the axis is fitted (4 degrees of freedom), and "unfixed" is the free fit
+    reported the same way. centre_sd, r_sd: standard errors, sigma²·(JᵀJ)⁻¹ of the fit."""
     return _surface("cylinder", P, N, idx, k, d, axis, start, allow_flat, return_used)
 
 
@@ -748,8 +826,9 @@ def cone(P, N, idx=None, k=3, axis=None, start=None, allow_flat=False, return_us
     """Least-squares cone. All of a cone's normals make one angle with its axis, so their tips lie on a
     circle of the unit sphere whose plane is across the axis [do Carmo 1976]: the start axis is the
     eigenvector of the smallest eigenvalue of the normals' covariance. The axis points where the
-    radius grows. r_at: the radius at `at` (the coordinate along the axis of centre, the middle of
-    `along`); apex: where the radius is 0, given for a half-angle of 0.5 deg or more."""
+    radius grows; axis= is used as in cylinder(). r_at: the radius at `at` (the coordinate along the
+    axis of centre, the middle of `along`); apex: where the radius is 0, given for a half-angle of
+    0.5 deg or more. centre_sd, r_sd (of r_at), half_angle_sd_deg: standard errors, sigma²·(JᵀJ)⁻¹."""
     return _surface("cone", P, N, idx, k, None, axis, start, allow_flat, return_used)
 
 
@@ -766,19 +845,22 @@ def _slice(Q, c, a, ga, h, band, k, d):
     """The points within ±band of the plane across a through the axis (c, a) at h along the guess ga,
     and the circle fitted to them in that plane."""
     x = c + a * (h - c @ ga) / (a @ ga)
-    m = np.abs((Q - x) @ a) <= band
-    s = {"at": float(h), "point": x, "n": int(m.sum()), "kept": False, "why": None}
-    if s["n"] < RING_MIN_POINTS:
-        s["why"] = "%d points, under %d" % (s["n"], RING_MIN_POINTS)
+    ii = np.nonzero(np.abs((Q - x) @ a) <= band)[0]
+    # _in, _used: indices into Q of the slice's points and of those its circle used
+    s = {"at": float(h), "point": x, "n_in": len(ii), "n_used": 0, "dropped_share": 1.0 if len(ii) else 0.0,
+         "dropped": None, "kept": False, "why": None, "_in": ii, "_used": ii[:0]}
+    if len(ii) < RING_MIN_POINTS:
+        s["why"] = "%d points, under %d" % (len(ii), RING_MIN_POINTS)
         return s
     B = np.stack(_basis(a), 1)
     try:
-        f = circle((Q[m] - x) @ B, k=k, d=d, return_used=True)
+        f = circle((Q[ii] - x) @ B, k=k, d=d, return_used=True)
     except FitError as err:
         s["why"] = str(err)
         return s
-    s.update(centre=x + B @ np.array(f["centre"]), r=f["r"], sigma=f["sigma"], arc_deg=f["arc_deg"],
-             n_used=f["n_used"], kept=True)
+    s.update(centre=x + B @ np.array(f["centre"]), r=f["r"], r_sd=f["r_sd"], sigma=f["sigma"], arc_deg=f["arc_deg"],
+             n_used=f["n_used"], dropped_share=f["dropped_share"], dropped=f["dropped"], kept=True,
+             _used=ii[f["used"]])
     return s
 
 
@@ -790,16 +872,21 @@ def rings(P, idx=None, axis=None, at=None, levels=7, band=None, k=3, d=None, pas
     levels unless given), and a circle is fitted to them with rejection (k). A slice of fewer than 15
     points is skipped. A slice whose radius, sigma (only noisier) or largest angular gap (only
     seeing less) has a modified z-score over 3.5 against the others is dropped, so one that grazes a
-    fillet or a neighbouring surface does not pull the axis; by its gap only when it also sees at
-    least RING_ARC_DEG (5 deg, a start value) less of the circle than the median slice. A line through
-    the kept centres (total least squares) is the new axis; the slices are cut again across it, up to
+    fillet or a neighbouring surface does not pull the axis, and only when it also departs by more
+    than the scatter of a clean surface: its radius at least RING_R_SD (4) of its own standard errors
+    from the median radius, its sigma at least RING_SIGMA_RATIO (1.5) times the median sigma, its
+    covered arc at least RING_ARC_DEG (5 deg) short of the median slice's. A line through the kept
+    centres (total least squares) is the new axis; the slices are cut again across it, up to
     `passes` times or until it turns less than 0.01 deg. At least 3 slices must stay.
     d: a known diameter, the slices fit centres only (no radius trend). out: a picture of every slice.
     Returns the slices (at, point: where the slice plane meets the axis it was cut across, centre,
-    r, sigma, arc_deg, n, n_used, kept, why) and centre (the kept centres' mean), axis, slice_axis
-    (the axis the reported slices were cut across), centres_rms, tilt_deg (to the guess), turn_deg
-    (in the last pass), taper (radius per mm along the axis), half_angle_deg, radii_rms (from that
-    trend), passes, band; text: one line per slice and a last one for the axis."""
+    r, r_sd, sigma, arc_deg, n_in, n_used, dropped_share, dropped: its circle's, kept, why) and centre (the
+    kept centres' mean), axis, slice_axis (the axis the reported slices were cut across), centres_rms,
+    tilt_deg (to the guess), turn_deg (in the last pass), taper (radius per mm along the axis),
+    half_angle_deg, radii_rms (from that trend), passes, band; n_in (the points given), n_used (those
+    a kept slice's circle used), dropped_share and dropped: between_slices (in no slice),
+    dropped_slices (only in slices not kept), dropped_in_slices (in a kept slice, left out by its
+    circle); text: one line per slice and a last one for the axis."""
     if axis is None:
         raise FitError("rings: axis=(point, direction) is needed: the guess the first slices are cut across")
     P = np.asarray(P, float)
@@ -821,17 +908,20 @@ def rings(P, idx=None, axis=None, at=None, levels=7, band=None, k=3, d=None, pas
         sl = [_slice(Q, c, a, ga, h, band, k, d) for h in hs]
         fit = [s for s in sl if s["kept"]]
         if len(fit) >= 3:
-            # (why, values, both ways, the least departure from the median that counts): a slice seeing
-            # 358 deg where the others see 359 stands out by z-score alone, yet sees the whole circle
-            crit = [("its radius is off the others'", np.array([s["r"] for s in fit]), 1, 0.0)] if d is None else []
-            crit += [("noisier than the others", np.array([s["sigma"] for s in fit]), 0, 0.0),
+            # (why, values, both ways, the least departure from the median that counts, per slice): with
+            # a few clean slices the median absolute deviation can be tiny, and a z-score alone then
+            # drops a slice 3 % noisier, or seeing 358 deg where the others see 359
+            sig = np.array([s["sigma"] for s in fit])
+            crit = [("its radius is off the others'", np.array([s["r"] for s in fit]), 1,
+                     RING_R_SD * np.array([s["r_sd"] for s in fit]))] if d is None else []
+            crit += [("noisier than the others", sig, 0, np.full(len(fit), (RING_SIGMA_RATIO - 1) * np.median(sig))),
                      ("sees less of the circle than the others", np.array([360.0 - s["arc_deg"] for s in fit]), 0,
-                      RING_ARC_DEG)]
+                      np.full(len(fit), RING_ARC_DEG))]
             for why, vals, both, least in crit:
                 z = _mz(vals)
                 off = vals - np.median(vals)
-                for s, zz, o in zip(fit, z, off):
-                    if (abs(zz) if both else zz) > RING_Z and (abs(o) if both else o) >= least:
+                for s, zz, o, lo in zip(fit, z, off, least):
+                    if (abs(zz) if both else zz) > RING_Z and (abs(o) if both else o) >= lo:
                         s["kept"] = False
                         s["why"] = (s["why"] + "; " if s["why"] else "") + "%s (modified z %.1f)" % (why, zz)
         kept = [s for s in sl if s["kept"]]
@@ -855,22 +945,34 @@ def rings(P, idx=None, axis=None, at=None, levels=7, band=None, k=3, d=None, pas
         slope, icpt = np.polyfit(t, R, 1)
         res.update(taper=float(slope), half_angle_deg=float(np.degrees(np.arctan(slope))),
                    radii_rms=_rms(R - (slope * t + icpt)))
+    used, in_kept, in_any = (np.zeros(len(Q), bool) for _ in range(3))
+    for s in sl:
+        in_any[s["_in"]] = True
+        if s["kept"]:
+            in_kept[s["_in"]] = True
+            used[s["_used"]] = True
+        del s["_in"], s["_used"]
+    res.update(n_in=len(Q), n_used=int(used.sum()), dropped_share=1.0 - used.sum() / len(Q),
+               dropped={"between_slices": int((~in_any).sum()), "dropped_slices": int((in_any & ~in_kept).sum()),
+                        "dropped_in_slices": int((in_kept & ~used).sum())})
     text = []
     for s in sl:
         line = "at %.3f: " % s["at"]
         if "centre" in s:
             line += "centre %s, r %.3f, sigma %.3f, arc %.2f deg, n %d/%d" % (
-                _v(s["centre"]), s["r"], s["sigma"], s["arc_deg"], s["n_used"], s["n"])
+                _v(s["centre"]), s["r"], s["sigma"], s["arc_deg"], s["n_used"], s["n_in"])
         else:
-            line += "n %d" % s["n"]
+            line += "n %d" % s["n_in"]
         text.append(line + ("" if s["kept"] else ", dropped: " + s["why"]))
     last = "axis %s through %s, centres rms %.3f from it, %.2f deg from the guess; " % (
         _v(a, "%.4f"), _v(c), res["centres_rms"], res["tilt_deg"])
     if d is None:
         last += "radius %+.4f mm/mm along it (half-angle %+.2f deg), radii rms %.3f from that; " % (
             res["taper"], res["half_angle_deg"], res["radii_rms"])
-    last += "%d of %d slices kept, %d pass%s, last turn %.3f deg" % (len(kept), len(sl), npass,
-                                                                    "" if npass == 1 else "es", turn)
+    last += "%d of %d slices kept, %d pass%s, last turn %.3f deg; n %d/%d (%d between slices, %d in dropped " \
+            "slices, %d dropped in kept ones)" % (
+                len(kept), len(sl), npass, "" if npass == 1 else "es", turn, res["n_used"], res["n_in"],
+                *res["dropped"].values())
     res["slices"] = sl
     res["text"] = text + [last]
     res = _py(res)
@@ -890,8 +992,8 @@ def _residuals(res, Q):
     if kind == "sphere":
         return np.linalg.norm(Q - res["centre"], axis=1) - res["r"]
     if kind == "circle":
-        if Q.shape[1] == 2:
-            return np.linalg.norm(Q - res["centre"], axis=1) - res["r"]
+        if "normal" not in res:                         # a circle fitted to x, y: the first two columns
+            return np.linalg.norm(Q[:, :2] - res["centre"], axis=1) - res["r"]
         return _circle3_resid(np.r_[res["centre"], res["normal"], res["r"]], Q)[0]
     a = np.asarray(res["axis"])
     W = Q - res["centre"]
@@ -1018,8 +1120,8 @@ def picture(out, P, res, idx=None):
     s = max(res["sigma"], 1e-9)
     title = res["text"][0]
     if kind == "circle":
-        if Q.shape[1] == 2:
-            X, c2 = Q, np.asarray(res["centre"])
+        if "normal" not in res:
+            X, c2 = Q[:, :2], np.asarray(res["centre"])
         else:
             B = np.stack(_basis(np.asarray(res["normal"])), 1)
             X, c2 = (Q - res["centre"]) @ B, np.zeros(2)
