@@ -28,7 +28,7 @@ the title's slug; with neither, the project publishes under its bare id.
 built from it, so a new id is a new project orphaning the old.
 `hammerola rename "..."` changes the title only. `project` has no command —
 edit the line, and only later builds carry it. A name changed on the hub's
-page arrives as the hub's commit to `project.json` (`SKILL.md`, variants).
+page arrives as the hub's commit to `project.json` (`references/publishing.md`).
 
 `mirror` is the optional address of a backup copy of the project's code: the
 https address of a repository the owner made empty beforehand in any git forge,
@@ -56,7 +56,7 @@ each with its own remote, and a commit that touches only one of them builds
 only that one.
 
 `connect` prints the push for the branch checked out: a branch is a variant
-(`SKILL.md`). `status`, `log [latest|dev]`, `artifacts latest|dev` and
+(`references/publishing.md`). `status`, `log [latest|dev]`, `artifacts latest|dev` and
 `latest` in `diff` are of that branch's variant too, and `status` lists the variants. On a
 branch whose name the hub refuses (`feat/x`) they read `main` and say so in one
 line, and neither `connect` nor `status` advises a push.
