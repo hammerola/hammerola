@@ -89,9 +89,9 @@ DIFFERENCE_ALPHA = 1.0
 # (`buildproc.comparechild`), since a reader sees both over the same pair. It
 # is the alarming silence: the gate refused the measurement (`shapediff.check`
 # refuses where the kernel may have lied) or the part's file could not be
-# read. `not compared` is the routine one: the two builds did not both export
-# the part as STEP, so nothing was fused -- mostly `hardware` and `mock`
-# entries, sometimes a part that changed kind between revisions. Separate
+# read. `not compared` is the routine one: the two builds do not both have the
+# part as a printable solid, so nothing was fused -- mostly `hardware` and
+# `mock` entries, sometimes a part that changed kind between revisions. Separate
 # words so routine rows do not bury what changed.
 #
 # Neither may be shown as `unchanged` or counted into a summary that says the
@@ -186,16 +186,18 @@ def report(diffs, document_a, document_b, *, view_id, refused, covered):
 
     `covered` is the set of keys the walk actually compared
     (`buildproc.comparechild._compare`), also required: `unchanged` is said
-    only about keys in it. The walk is over `*.step` files, one per printable
-    solid (`cadbuild.printables`), while a view shows every kind of entry, so
-    its `hardware` and `mock` keys and its printable meshes are never covered;
-    nor is a part only one build exported.
+    only about keys in it. The walk is over the printable solids' STEP files
+    (`cadbuild.artifacts.printable_step_files`), while a view shows every kind
+    of entry, so its `hardware` and `mock` keys and its printable meshes are
+    never covered, a hardware part with a STEP for download included; nor is a
+    part only one build exported.
 
     The parts are those the two views show, by the same rule as the scene
     (`_shown`), so the list and the picture agree: a part this view does not
     show has no row, and a part only one revision shows is `new` or `removed`
     in both. The printed report (`buildproc.comparechild`) still covers every
-    exported part, including ones no view shows.
+    printable solid either build exported as STEP, including ones no view
+    shows.
 
     A list, with the key inside each row, because `compareRows` in
     ui/src/HammerolaViewer.jsx takes `report.parts` as an array and drops rows
@@ -267,18 +269,20 @@ def _uncovered_line(key):
     with the warning word these rows would bury the parts that changed. Still
     never `unchanged`: an M3x8 swapped for an M3x12 is invisible here.
 
-    The view and the walk are different sets: the walk is over the STEP files,
-    one per printable solid; a view shows every kind of entry (`parts.KINDS`).
+    The view and the walk are different sets: the walk is over the printable
+    solids' STEP files; a view shows every kind of entry (`parts.KINDS`).
 
     The reason defines the category before the example: a part that changed
-    kind between revisions is uncovered too, though one build did export a
-    STEP. What holds for all is that no pair of STEP files exists, so nothing
-    was fused. The browser's legend (`NOT_COMPARED_WHY` in
-    ui/src/HammerolaViewer.jsx) says the same in the same order.
+    kind between revisions is uncovered too, and so is a hardware part whose
+    STEP is there for download. What holds for all is that the two builds do
+    not both have the part as a printable solid, so nothing was fused. The
+    browser's legend (`NOT_COMPARED_WHY` in ui/src/HammerolaViewer.jsx) says
+    the same in the same order.
     """
     return dict(_line(key, "not compared"),
-                reason="the two builds did not both export it as STEP, so "
-                       "nothing was fused -- hardware and mocks most often")
+                reason="the two builds do not both have it as a printable "
+                       "solid, so nothing was fused -- hardware and mocks "
+                       "most often")
 
 
 def _measured_line(key, measurement):

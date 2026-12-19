@@ -8,10 +8,12 @@ where it can be" (SPEC §4):
   * BOTH PARTS PRINTABLE SOLIDS -- a `<key>.step` in the build, which the
     build exports for every printable solid and for no mesh -- are measured on
     their two STEP solids by the kernel's `BRepExtrema_DistShapeShape`, each
-    placed as the view places it:
-    the groups above the leaf, then the leaf's `at`. Not the leaf's `loc`,
-    which also carries the solid's own location, already baked into the STEP
-    (`views.export_views`, `comparescene`).
+    placed as the view places it: the groups above the leaf, then the leaf's
+    `at`. Not the leaf's `loc`, which also carries the solid's own location,
+    already baked into the STEP (`views.export_views`, `comparescene`). The
+    build's meta.json says which `<key>.step` is a printable's: a hardware part
+    flagged for export has one too, but it is a download that may hold several
+    bodies, and the part is measured on the mesh like any bought one.
   * UNLESS THE VIEW DRAWS ANOTHER BODY THERE: a reference marked `deformed`
     stands in its view as a shape of its own, while `<key>.step` is the
     catalogue's body. The view document marks such a leaf
@@ -37,10 +39,10 @@ it.
 """
 
 from itertools import combinations
-from pathlib import Path
 
 import numpy as np
 
+from .artifacts import printable_step_files
 from .preview_png import _placed
 
 
@@ -79,8 +81,9 @@ def measure(build_dir, leaves, key_a, key_b):
     `{"method", "distance", "a", "b", "point_a", "point_b", "pairs",
     "stepless", "reshaped", "unplaced", "tolerance"}`: the method and leaf
     names of the nearest pair, their two closest points in the view's
-    coordinates, how many pairs were measured, which of the two keys has no
-    STEP, which leaves of the nearest pair the view draws as a shape of their
+    coordinates, how many pairs were measured, which of the two keys is not a
+    printable solid and so is not measured on a STEP (`printable_step_files`),
+    which leaves of the nearest pair the view draws as a shape of their
     own, which of them the view records no `at` for, and for the mesh method
     each of the two leaves' tessellation tolerance.
 
@@ -102,9 +105,9 @@ def measure(build_dir, leaves, key_a, key_b):
         raise ValueError(f"{key_a!r} stands in this view once, so there is "
                          f"no second {key_a!r} to measure it against")
 
-    steps = {key: Path(build_dir) / f"{key}.step" for key in (key_a, key_b)}
+    steps = printable_step_files(build_dir)
     stepless = [key for key in dict.fromkeys((key_a, key_b))
-                if not steps[key].is_file()]
+                if key not in steps]
     # Each leaf's STEP body where the view puts it, for the leaves the view
     # draws as that body.
     placed = {}
@@ -163,8 +166,10 @@ def describe(found):
         unplaced = found["unplaced"]
         why = []
         if missing:
-            why.append(f"the revision holds no STEP of {' and '.join(missing)} "
-                       f"(only a printable solid has one)")
+            what = ("is not a printable solid" if len(missing) == 1
+                    else "are not printable solids")
+            why.append(f"{' and '.join(missing)} {what} (only a printable "
+                       f"solid is measured on its STEP)")
         if reshaped:
             why.append(f"the view draws {' and '.join(reshaped)} as a shape "
                        f"of {'its' if len(reshaped) == 1 else 'their'} own, so "

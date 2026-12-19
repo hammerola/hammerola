@@ -65,7 +65,8 @@ MAX_PARTS = 200
 # refused rather than carried through: the browser draws a record by its kind,
 # so a kind nothing recognises is a part nobody sees.
 KIND_PRINTABLE = "printable"
-PART_KINDS = (KIND_PRINTABLE, "hardware", "mock")
+KIND_HARDWARE = "hardware"
+PART_KINDS = (KIND_PRINTABLE, KIND_HARDWARE, "mock")
 
 # A project lists the files it publishes to be read under `documents` in its
 # project.json (`src/docsbuild.py`); a model's build carries them beside its
@@ -692,7 +693,9 @@ def _catalogue(raw: dict, files: dict) -> dict:
 
     A printable carries files, mirroring the build side:
     `cadbuild.printables.export_printables` exports STEP, STL and 3MF for every
-    printable. A catalogue with no printable in it publishes like any other.
+    printable. A catalogue with no printable in it publishes like any other. A
+    hardware part may carry files too (its STEP, when the author flagged it
+    `"export": True`); a mock never does.
 
     A FIELD WRITTEN `null` IS THEREFORE AN ABSENT ONE, uniformly, and that is a
     reading rather than an oversight: `null` is the JSON spelling of "nothing
@@ -707,12 +710,14 @@ def _catalogue(raw: dict, files: dict) -> dict:
 
     A PRINTABLE CARRIES FILES. That is the claim this side makes about what a
     BUILD can produce, and it arrived late because its MIRROR IMAGE was already
-    here: a non-printable that declares files is a 422 four lines from the
-    printable that declared none and was accepted. It is checked on the build
-    side and can be read there: `cadbuild.printables.export_printables` writes
-    STEP, STL and 3MF for EVERY printable solid, STL and 3MF for a printable
-    mesh, and `cadbuild.build` files them under the record, so a printable
-    with no `files` is a record no build wrote. A
+    here: a mock that declares files is a 422 four lines from the printable
+    that declared none and was accepted. It is checked on the build side and
+    can be read there: `cadbuild.printables.export_printables` writes STEP, STL
+    and 3MF for EVERY printable solid, STL and 3MF for a printable mesh, and
+    `cadbuild.build` files them under the record, so a printable with no
+    `files` is a record no build wrote. A hardware record's `files` is
+    optional, since only the flagged ones are written
+    (`cadbuild.printables.export_hardware`). A
     catalogue with NO printable in it is a build like any other — a bought
     enclosure around factory boards has nothing to print and is still worth
     looking at.
@@ -779,13 +784,13 @@ def _catalogue(raw: dict, files: dict) -> dict:
         else:
             # A kind that ships nothing may not name a file, and the pair is
             # refused rather than half-read: `kind` is how the browser decides
-            # whether to offer a download at all, so a bought screw carrying an
-            # STL is a record whose two halves say different things and no
-            # reader can be right about both.
-            if kind != KIND_PRINTABLE:
+            # whether to offer a download at all, so a mock carrying an STL is
+            # a record whose two halves say different things and no reader can
+            # be right about both.
+            if kind not in (KIND_PRINTABLE, KIND_HARDWARE):
                 raise ValueError(
                     f"{where} is {kind!r} and still declares files; only "
-                    f"{KIND_PRINTABLE!r} is exported")
+                    f"{KIND_PRINTABLE!r} and {KIND_HARDWARE!r} are exported")
             if not isinstance(declared, dict):
                 raise ValueError(
                     f"the files of {where} must be an object mapping extension "

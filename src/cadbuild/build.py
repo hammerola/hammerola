@@ -22,7 +22,8 @@ from .modelchecks import (call_model, fail_site, raised_by_the_model,
 from .modeltext import MAX_MESSAGE_CHARS, shown
 from .parts import catalogue_colors, printable_keys, read_catalogue
 from .paths import project_root
-from .printables import export_printables, overview_meshes, preview_files
+from .printables import (export_hardware, export_printables, overview_meshes,
+                         preview_files)
 from .project import load_project
 from .project_title import title_problem
 # The module rather than its names: its exports are bare verbs (`collect`,
@@ -159,8 +160,9 @@ def build(out_dir, preview_mode="iso", force=False, baseline=None):
     # not gates. Measured from the load's mark, so import time is excluded.
     phase = _phase("geometry", phase)
 
-    print("exporting printables:")
+    print("exporting parts:")
     part_files, part_metrics = export_printables(catalogue, out_dir)
+    part_files.update(export_hardware(catalogue, out_dir))
     phase = _phase("printables", phase)
 
     # After the geometry gate (the STLs it checks are on disk now), before the
@@ -280,8 +282,9 @@ def build(out_dir, preview_mode="iso", force=False, baseline=None):
     parts_meta = {}
     for key, record in catalogue.items():
         entry = {"kind": record["kind"]}
-        # Only a printable has files: nothing is exported for a bought screw or
-        # the wall a bracket bolts to.
+        # Only a printable and a hardware part flagged "export" have files:
+        # nothing is exported for an unflagged bought screw or the wall a
+        # bracket bolts to.
         if key in part_files:
             entry["files"] = part_files[key]
         if key in previews:

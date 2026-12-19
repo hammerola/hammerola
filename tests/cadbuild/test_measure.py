@@ -56,7 +56,16 @@ def _box(name, key, x, own=(0.0, 0.0, 0.0), extents=(SIDE, SIDE, SIDE),
     return leaf
 
 
-def _scene(tmp_path, *leaves):
+def _scene(tmp_path, *leaves, hardware=()):
+    """The view document, and the build's meta.json beside it: every
+    `<key>.step` in the directory belongs to a printable, but for the keys
+    named in `hardware`, whose STEP is a flagged part's download."""
+    steps = {path.stem for path in tmp_path.glob("*.step")}
+    kinds = {key: "printable" for key in steps - set(hardware)}
+    kinds.update({key: "hardware" for key in hardware})
+    (tmp_path / "meta.json").write_text(json.dumps({"parts": {
+        key: {"kind": kind} for key, kind in kinds.items()}}),
+        encoding="utf-8")
     path = tmp_path / "assembled.json"
     path.write_text(json.dumps({"name": "Group", "parts": [
         {"name": "turned", "loc": GROUP_LOC, "parts": list(leaves)}]}),
@@ -79,8 +88,9 @@ def test_a_pair_with_a_part_that_has_no_step_is_measured_on_the_mesh(
     assert found["point_a"][1] == pytest.approx(NEAR_A)
     assert found["point_b"][1] == pytest.approx(NEAR_B)
     lines = measure.describe(found)
-    assert lines[0].startswith("method: the view's mesh -- the revision holds "
-                               "no STEP of b (only a printable solid has one)")
+    assert lines[0].startswith("method: the view's mesh -- b is not a "
+                               "printable solid (only a printable solid is "
+                               "measured on its STEP)")
     assert lines[1] == "distance: 2.500 mm, between a and b"
     # (10 + 10 + 10) / 300 * 0.1 for each box.
     assert lines[-2].endswith(
@@ -89,6 +99,20 @@ def test_a_pair_with_a_part_that_has_no_step_is_measured_on_the_mesh(
         "tolerances: a 0.01 mm, b 0.01 mm)")
     assert lines[-1] == ("on the mesh a part wholly inside the other reads as "
                          "the gap between their surfaces, not as 0")
+
+
+def test_a_hardware_part_whose_step_exists_is_measured_on_the_mesh(tmp_path):
+    """A flagged hardware part's `<key>.step` is a download, possibly of
+    several bodies: it is not read, and the part counts as having no STEP."""
+    for key in ("a", "b"):
+        (tmp_path / f"{key}.step").write_bytes(b"never read on this path")
+    leaves = _scene(tmp_path, _box("a", "a", 0.0),
+                    _box("b", "b", SIDE + GAP), hardware=("b",))
+
+    found = measure.measure(tmp_path, leaves, "a", "b")
+
+    assert found["method"] == measure.MESH and found["stepless"] == ["b"]
+    assert found["distance"] == pytest.approx(GAP, abs=1e-9)
 
 
 def test_parts_that_cross_measure_zero_and_the_nearest_of_several_is_named(

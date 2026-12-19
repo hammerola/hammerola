@@ -236,8 +236,8 @@ describe('partRecord', () => {
 })
 
 describe('whether the build ships files', () => {
-  // The row menu's file rows tell "this build ships nothing" from "this part
-  // is not a printable" by it (`anyDownloads`, rowmenu.js).
+  // The row menu's file rows tell "this build ships nothing" from "nothing
+  // was exported for this part" by it (`anyDownloads`, rowmenu.js).
   const ships = (parts, documents, views) => downloadsView(parts, { documents, views }).anyDownloads
 
   it('counts a part\'s exports, a zip of Gerbers, a plain or a text file, and a bed', () => {
