@@ -339,7 +339,8 @@ one question, the deviation loop.
 - **Thin walls pull scans together.** The nearest point to an outer-wall point is
   often the inner face 0.8 mm away. ICP here only pairs points whose normals agree
   (dot ≥ 0.7); plain nearest-neighbour ICP collapses walls. Same rule for any
-  deviation you compute yourself.
+  deviation you compute yourself; `checklib.deviation` applies it with
+  `normal_limit_deg=80` and a `search_mm`.
 - **Inner faces of thin walls and deep pockets are mostly missing.** A wall
   thickness off a scan is usually one face fitted + the other guessed. Say so and
   ask for a caliper reading (below).

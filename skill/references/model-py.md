@@ -268,7 +268,8 @@ board of the project, which the hub exports on every build
   `deviation` measures a scan of the real part against the model and returns
   coloured bands for `parts()` — blue where the scan is inside the model, green
   inside your band, red outside — with signed and absolute medians, the
-  extremes and the fraction inside each threshold; it cleans up its own mesh,
+  extremes, the fraction inside each threshold and the spots off it ranked by
+  volume (`references/scan.md`, the deviation loop); it cleans up its own mesh,
   so the no-meshing rule in `references/checks.md` does not reach it.
   `material_at` is the fast
   point probe; `volume` and `is_empty` say whether a boolean left anything
