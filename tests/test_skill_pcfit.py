@@ -5,7 +5,8 @@ Pinned here, on synthetic points of known shape with 0.01 mm of noise:
 
   * a full sphere gives its radius and centre to 0.002; a cap of 60 degrees its radius to 0.02, and
     with the diameter given its centre to 0.01, the free fit kept beside it;
-  * a 30-degree arc gives its radius to 0.05 and says the arc is short;
+  * a 30-degree arc gives its radius to 0.05 and says the arc is short; a circle fitted to x, y has
+    the same residuals, and a picture, when given the points with their z;
   * a 120-degree strip of a cylinder with normals 2 degrees off gives its axis to 0.2 degrees, its
     radius to 0.01 and its arc to 2 degrees; of a cone (10 degrees, and a 45-degree chamfer), the
     half-angle to 0.2 degrees;
@@ -13,16 +14,21 @@ Pinned here, on synthetic points of known shape with 0.01 mm of noise:
   * a flat patch is no cylinder and no sphere, and a diameter far from the fitted one is refused;
   * 5 % of the points 1 mm off are dropped and leave sigma at the noise; a cylinder strip standing
     on a face that makes 40 % of the points gives its radius to 0.01 from the random start;
-  * a band 1 degree wide of a sphere gives a radius standard error over 10 times a cap's;
+  * a band 1 degree wide of a sphere gives a radius standard error over 10 times a cap's; the
+    standard errors of a cylinder's radius and a cone's half-angle are within 1.5 times their spread
+    over 20 draws of the noise;
+  * with the diameter given, the free fit of a cylinder is reported like the fixed one: its centre
+    on its axis at the middle of its points along it;
   * the same input gives the same answer to the bit, with the random start too;
   * select keeps the points in a box, with normals near a direction, in a ring about an axis and
     facing away from it or at it;
   * slices along a boss tilted 13 degrees off the guess find its axis to 0.1 degree and drop the
     slices that reach the dome it stands on; of a whole clean cylinder no slice is dropped, but one
-    missing a 20-degree wedge is (a 2-degree one is kept).
+    missing a 20-degree wedge is (a 2-degree one is kept); every point is counted once, as used,
+    between slices, in a dropped slice or left out by a kept slice's circle.
 
-The script needs numpy and scipy (requirements.txt) and is loaded from `skill/scripts/` by path
-together with `pcv`, which it imports; nothing here draws a picture.
+The script needs numpy, scipy and, for the one picture drawn (into a temporary directory), Pillow
+(requirements.txt); it is loaded from `skill/scripts/` by path together with `pcv`, which it imports.
 """
 
 import importlib.util
@@ -126,6 +132,19 @@ def test_a_short_arc_gives_its_radius_and_says_it_is_short():
     assert any("short arc" in w for w in res["warnings"])
 
 
+def test_a_circle_fitted_to_x_y_reads_the_first_two_columns(tmp_path):
+    rng = np.random.default_rng(18)
+    phi = rng.uniform(0, np.radians(200), 2000)
+    X = np.c_[np.cos(phi), np.sin(phi)] * (4.0 + rng.normal(0, 0.01, 2000))[:, None] + [3.0, -1.0]
+    P = np.c_[X, rng.uniform(0, 5, 2000)]
+    res = pcfit.circle(X)
+    e = pcfit._residuals(res, X)
+    assert np.allclose(e, np.linalg.norm(X - res["centre"], axis=1) - res["r"])
+    assert np.array_equal(pcfit._residuals(res, P), e)
+    pcfit.picture(str(tmp_path / "circle.png"), P, res)
+    assert (tmp_path / "circle.png").stat().st_size > 0
+
+
 def test_a_cylinder_strip_gives_its_axis_radius_and_arc():
     P, N = surface_points(np.random.default_rng(4), AXIS, CENTRE, 5.0, 0.0, 120.0, 10.0, 20000)
     res = pcfit.cylinder(P, N)
@@ -182,6 +201,33 @@ def test_a_cylinder_on_a_face_is_fitted_from_the_random_start():
     assert abs(res["r"] - 5.0) < 0.01
 
 
+def test_a_cylinder_with_its_diameter_reports_the_free_fit_like_the_fixed_one():
+    # a band crowded at its foot, so the middle of its extent along the axis is far from its centroid
+    rng = np.random.default_rng(17)
+    P1, N1 = surface_points(rng, AXIS, CENTRE, 2.0, 0.0, 300.0, 4.0, 2000)
+    P2, N2 = surface_points(rng, AXIS, CENTRE, 2.0, 0.0, 300.0, 1.0, 2000)
+    P, N = np.r_[P1, P2], np.r_[N1, N2]
+    free = pcfit.cylinder(P, N, return_used=True)
+    res = pcfit.cylinder(P, N, d=4.0)
+    c, a = np.array(res["unfixed"]["centre"]), np.array(free["axis"])
+    w = c - free["centre"]
+    t = P[free["used"]] @ a
+    assert np.linalg.norm(w - (w @ a) * a) < 1e-6
+    assert abs(c @ a - (t.min() + t.max()) / 2) < 1e-6
+    assert np.dot(res["unfixed"]["axis"], a) > 0.999999
+    assert res["shift"] < 0.005
+
+
+def test_standard_errors_match_the_spread_over_noise_draws():
+    cyl = [pcfit.cylinder(*surface_points(np.random.default_rng(100 + i), AXIS, CENTRE, 5.0, 0.0, 120.0, 10.0, 1000))
+           for i in range(20)]
+    con = [pcfit.cone(*surface_points(np.random.default_rng(200 + i), AXIS, CENTRE, 5.0, 10.0, 120.0, 10.0, 1000))
+           for i in range(20)]
+    for fits, value, sd in ((cyl, "r", "r_sd"), (con, "half_angle_deg", "half_angle_sd_deg")):
+        ratio = np.mean([f[sd] for f in fits]) / np.std([f[value] for f in fits], ddof=1)
+        assert 1 / 1.5 < ratio < 1.5, (sd, ratio)
+
+
 def test_a_diameter_far_from_the_fit_is_refused():
     P, N = surface_points(np.random.default_rng(8), AXIS, CENTRE, 5.0, 0.0, 120.0, 10.0, 5000)
     with pytest.raises(pcfit.FitError, match="another element"):
@@ -219,19 +265,34 @@ def test_select_keeps_the_points_each_condition_names():
     assert np.array_equal(pcfit.select(P, N, normal=(1, 0, 0), within_deg=30.0), np.nonzero(near)[0])
 
 
-@pytest.mark.parametrize("wedge_deg,kept", [(2.0, True), (20.0, False)])
-def test_rings_drop_a_slice_by_its_gap_only_when_it_misses_5_degrees(wedge_deg, kept):
-    # a whole clean cylinder: no slice is dropped for the scatter of its radius, noise or gaps
+def wedge_cylinder(wedge_deg):
+    """A whole clean cylinder r 5 along Z, 10 long, whose slice at z 5 misses a wedge of wedge_deg."""
     rng = np.random.default_rng(2)
     phi, z = rng.uniform(0, 2 * np.pi, 60000), rng.uniform(0, 10, 60000)
     P = (5.0 + rng.normal(0, 0.01, 60000))[:, None] * np.c_[np.cos(phi), np.sin(phi), np.zeros(60000)]
     P[:, 2] = z
-    cut = (np.abs(z - 5.0) < 0.75) & (np.degrees(phi) < wedge_deg)
-    res = pcfit.rings(P[~cut], axis=(np.zeros(3), (0.0, 0.0, 1.0)))
+    return P[~((np.abs(z - 5.0) < 0.75) & (np.degrees(phi) < wedge_deg))]
+
+
+@pytest.mark.parametrize("wedge_deg,kept", [(2.0, True), (20.0, False)])
+def test_rings_drop_a_slice_by_its_gap_only_when_it_misses_5_degrees(wedge_deg, kept):
+    # no slice is dropped for the scatter of its radius, noise or gaps
+    res = pcfit.rings(wedge_cylinder(wedge_deg), axis=(np.zeros(3), (0.0, 0.0, 1.0)))
     s = next(s for s in res["slices"] if abs(s["at"] - 5.0) < 0.1)
     assert s["kept"] is kept
     assert kept or "sees less of the circle" in s["why"]
     assert all(o["kept"] for o in res["slices"] if o is not s)
+
+
+def test_rings_account_for_every_point():
+    res = pcfit.rings(wedge_cylinder(20.0), axis=(np.zeros(3), (0.0, 0.0, 1.0)))
+    sl, kept = res["slices"], [s for s in res["slices"] if s["kept"]]
+    assert res["n_used"] + sum(res["dropped"].values()) == res["n_in"]
+    assert all(s["n_used"] <= s["n_in"] for s in sl)
+    # the slices do not overlap, so the totals are their sums
+    assert res["n_used"] == sum(s["n_used"] for s in kept)
+    assert res["dropped"]["dropped_slices"] == sum(s["n_in"] for s in sl if not s["kept"]) > 0
+    assert res["dropped"]["dropped_in_slices"] == sum(s["n_in"] - s["n_used"] for s in kept)
 
 
 def test_rings_find_a_tilted_boss_and_drop_the_slices_through_its_dome():

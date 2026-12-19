@@ -342,7 +342,10 @@ python <skill>/scripts/crealityscan.py export "My scan" OUT # OUT/<project>_s<i>
      errors of the fitted numbers, σ²(JᵀJ)⁻¹, are `r_sd`, `centre_sd` and a cone's
      `half_angle_sd_deg`: a narrow band off a sphere's equator fits a radius well off at a
      σ as low as the noise, and only `r_sd` shows it (a 1° band of a sphere R 8: `r_sd`
-     0.023, against 0.001 for the cap above it). Under 60° of arc or 30° of cap the
+     0.023, against 0.001 for the cap above it). They are first-order estimates: a large
+     one says the number is poorly determined, but on such a selection the real error can
+     be many times larger (a 0.1 mm layer at z 6 of that sphere: R 8.619 at `r_sd`
+     0.046). Under 60° of arc or 30° of cap the
      radius is poorly determined, and a warning says so; there give the
      diameter you know, `d=` (circle, sphere, cylinder): the free fit comes first, is
      refused when it is more than max(1 mm, 0.1·d) off (another element, or a typo), and
@@ -367,9 +370,9 @@ python <skill>/scripts/crealityscan.py export "My scan" OUT # OUT/<project>_s<i>
      circle used (`n_in`, `n_used`, `dropped`); then the axis, its tilt from the guess,
      the radius trend (`taper` in mm per mm, `half_angle_deg`), the radii's rms from it,
      and where the points went (`n_used` of `n_in`; `dropped`: between the slices, in
-     dropped slices, left out by a kept slice's circle). A knurled lens tube (outward points 6.0–7.6 from the axis, `at` 4…12,
-     `band=0.1`): all 9 slices kept, r 6.973 at z 4 to 6.895 at z 12, −0.0091 mm/mm,
-     axis 0.14° off Z.
+     dropped slices, left out by a kept slice's circle). A knurled lens tube (outward
+     points 6.0–7.6 from the axis, `at` 4…12, `band=0.1`): all 9 slices kept, r 6.973
+     at z 4 to 6.895 at z 12, −0.0091 mm/mm, axis 0.14° off Z.
    - A mesh (`ref/scan/scan.stl`): `V, F, VN = pcv.read_mesh(path)`, and V, VN go to the
      fits as P, N.
    - Planes of the whole part: `planes_f.json` offsets, with rms as the face's noise.
