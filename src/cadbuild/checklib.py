@@ -1609,7 +1609,7 @@ def thin_walls(part, planes, min_thickness, *, name="part", pitch=None,
 # --------------------------------------------------------------------------
 #
 # The methods behind `deviation`'s spots, normal limit and sides, by the
-# short names its docstring cites them by:
+# short names the docstrings below cite them by:
 #
 #   [Zhang 1994] Z. Zhang. Iterative point matching for registration of
 #     free-form curves and surfaces. IJCV 13(2), 119-152.
@@ -2242,8 +2242,9 @@ def deviation(scan, model, tolerance, *, name="deviation", thresholds=None,
         report.within            {threshold: fraction of the surface inside it}
         report.points            how many scan vertices were measured
         report.clusters          the spots off tolerance, most volume first
-        report.found             how many spots there are in all
+        report.found             how many spots there are in all, beyond aside
         report.dropped           groups under five vertices, left out as noise
+                                 (beyond's are not counted)
         report.feature_share     of the volume off tolerance, the part in features
         report.beyond            {"in_model": {"count", "area", "clusters"},
                                   "out_of_model": {...}} -- see `search_mm`
@@ -2304,7 +2305,9 @@ def deviation(scan, model, tolerance, *, name="deviation", thresholds=None,
 
     A face is drawn in the band of its worst corner, so the picture errs
     towards showing a deviation; the figures are measured at the points and
-    are the ones to quote. A vertex beyond is drawn on its side.
+    are the ones to quote. A vertex beyond is drawn by its distance to the
+    nearest facet, signed by its side, so one that `normal_limit_deg` sent
+    there from nearer than the tolerance is drawn green.
 
     Nothing here moves the scan: aligning it is the author's decision. Load it
     where it belongs (`mesh.apply_transform`) and pass it in place.

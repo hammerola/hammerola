@@ -243,24 +243,33 @@ not a report written at the end. After every group of features:
            print(f"  {spot['nature']} {side}: {spot['volume']:.2f} mm3, depth "
                  f"{spot['depth']:.3f} mm at "
                  + ", ".join(f"{c:.1f}" for c in spot["centroid"]))
+       for side, part in report.beyond.items():
+           for spot in part["clusters"][:1]:
+               print(f"  beyond, {side}: {part['count']} vertices, first "
+                     f"{spot['volume']:.2f} mm3 at "
+                     + ", ".join(f"{c:.1f}" for c in spot["centroid"]))
        return bands, report
    ```
 
    The print lands in the build log. Read `report.within[T]` there against
    the target, and look at the deviation view. A feature the model does
-   not have at all: add `search_mm` (a few T), and the scan further than
-   that is listed apart in `report.beyond` — `in_model`, a recess or hole
-   the model lacks, `out_of_model`, material it lacks — out of `within` and
-   the medians. Thin walls: add `normal_limit_deg=80` with it, so a point of
-   one face is not read against the face behind it; a point with no face
-   turned its way within `search_mm` goes to `beyond` too.
-2. Take the worst place — the first spot printed, the most volume off T. A
-   `"feature"` spot is a shape to model; `"texture"` is roughness, layers or
-   a casting's skin, not a shape. Before changing anything, cut a section
-   across it, at its centroid and within its `box`, and read the scan
-   against the model there: a band along every blend is one decision about
-   blends, a field across a wall is the wall's form, a spot is a feature
-   missing.
+   not have at all: add `search_mm`, above the largest deviation the loop
+   must still see — the height of that feature, about 10 T — and the scan
+   further than that is listed apart in `report.beyond` — `in_model`, a
+   recess or hole the model lacks, `out_of_model`, material it lacks — out
+   of `within` and the medians. Read `within[T]` against the target from a
+   build without `search_mm`: with it, `within` covers only the surface
+   left, and a small `search_mm` meets the target by dropping the very
+   errors the loop is for. Thin walls: add `normal_limit_deg=80` with it,
+   so a point of one face is not read against the face behind it; a point
+   with no face turned its way within `search_mm` goes to `beyond` too.
+2. Take the worst place — the spot with the most volume off T among those
+   printed, `beyond` included. A `"feature"` spot is a shape to model;
+   `"texture"` is roughness, layers or a casting's skin, not a shape. Before
+   changing anything, cut a section across it, at its centroid and within
+   its `box`, and read the scan against the model there: a band along every
+   blend is one decision about blends, a field across a wall is the wall's
+   form, a spot is a feature missing.
 3. Fix the design there — the profile, the radius, the missing feature — not
    the symptom. Then leave a check in `checks()` that would have caught it,
    measuring the built solid (`references/checks.md`): probe down a column
