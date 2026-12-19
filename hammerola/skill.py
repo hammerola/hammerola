@@ -4,23 +4,33 @@ The client, the template and the model contract fail loudly when stale (a
 stale client refuses to publish, see `update.py`); a stale skill fails
 silently, teaching renamed commands and removed flags. This verb checks it.
 
+The hub serves a SET of skills, one directory each, and the client installs
+them side by side in the directory Claude Code reads skills from. A directory
+there is OURS when its `SKILL.md` names the skill the same as the directory is
+named and the name is `hammerola` or `hammerola-<something>`; everything else
+under that directory is somebody else's skill and is never written into,
+digested or swept.
+
 Two other moments look too, at `DEFAULT_PATH` only and out of a manifest they
 fetched anyway (`stale_notice`): `update`, and the refusal of a client older
-than its hub — the client moved, so the commands the skill teaches may have.
+than its hub — the client moved, so the commands the skills teach may have.
 Nothing looks anywhere else, because the tool cannot know which copy of the
-skill an agent is reading (plugin, project copy, ...). Nothing blocks a push on
+skills an agent is reading (plugin, project copy, ...). Nothing blocks a push on
 a stale skill.
 
 No token: `/start` and the skill archive are public (`src/onboarding.py`).
 
-The installed copy and the hub's are compared by `tree_digest`, a digest of
-every file of the skill. The hub imports this same function for the manifest's
-`skill_digest` (this package imports nothing from the service), so both sides
-compute it one way and any change to any file of the skill changes it.
+The installed set and the hub's are compared by `tree_digest`, a digest of
+every file of every skill in it. The hub imports this same function for the
+manifest's `skill_digest` (this package imports nothing from the service), so
+both sides compute it one way and any change to any file of any skill changes
+it.
 """
 
 import hashlib
+import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -30,12 +40,12 @@ from hammerola.hub import HubError
 from hammerola.sources import public_hub
 from hammerola.unpack import extract, read_members
 
-# The DIRECTORY a Claude Code skill lives in: the hub serves `SKILL.md` and the
-# `references/` beside it as one archive, and the entry document points at those
-# references by relative path, so they land together or not at all.
-DEFAULT_PATH = "~/.claude/skills/hammerola"
+# The directory Claude Code reads skills from, and the one this installs into:
+# one subdirectory per skill, each with its `SKILL.md` and the files that entry
+# document points at by relative path, so they land together or not at all.
+DEFAULT_PATH = "~/.claude/skills"
 
-# The entry document under that directory, whose frontmatter names the skill.
+# The entry document of each skill directory, whose frontmatter names the skill.
 # The hub spells it too (`onboarding.SKILL_ENTRY`) and a test compares the two.
 ENTRY = "SKILL.md"
 
@@ -47,20 +57,15 @@ DIGEST_KEY = "skill_digest"
 # by eye, short enough to read.
 SHOWN = 12
 
-# The frontmatter block (no YAML parser in the stdlib).
+# The frontmatter block (no YAML parser in the stdlib) and the `name:` in it.
 _FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
+_NAME_LINE = re.compile(r"^name:[ \t]*(\S+)[ \t]*$", re.MULTILINE)
 
-# What makes an installed document OURS rather than somebody else's skill with
-# the same file name: the `name:` a Claude Code skill is addressed by, which is
-# this one's. It decides whether a directory may be written into and swept
-# (`_prune`), so it reads the name and not merely the presence of a frontmatter.
-# `tests/test_onboarding.py` holds it against the document the hub serves.
-OUR_NAME = "hammerola"
-_NAME_LINE = re.compile(rf"^name:[ \t]*{re.escape(OUR_NAME)}[ \t]*$",
-                        re.MULTILINE)
-# Any `name:` at all: a frontmatter that names a skill is somebody's skill, one
-# that names none cannot be told from ours and is answered differently.
-_ANY_NAME_LINE = re.compile(r"^name:", re.MULTILINE)
+# What makes a skill name OURS rather than somebody else's: the family prefix.
+# Together with the name matching the directory it decides which directories
+# may be written into and swept, so `tests/test_onboarding.py` holds it against
+# every directory the hub serves.
+FAMILY = "hammerola"
 
 UPDATE_HINT = "hammerola skill update"
 
@@ -76,52 +81,59 @@ def show(args) -> int:
     """Say which copy is here and which the hub serves. -> exit code.
 
     Zero whenever the question is answered, stale or not installed included.
-    Unreachable hub, missing address or unreadable file raise.
+    Unreachable hub, missing address or unreadable directory raise.
     """
     path = _path(args)
-    text = _read(path / ENTRY)
-    # Asked before anything is printed: it touches no network, and a document
-    # that is not ours must not first be reported as our installation.
-    refused = why_not_here(path, text)
-    # Only our own installation is read whole: a refused `--path` may be
-    # `~/.claude/skills` or somebody's folder.
-    local = None if refused is not None or text is None else tree_digest(path)
+    refused = _a_skills_own_directory(path)
+    # Only our own directories are read: a refused `--path` may be one skill's
+    # or somebody's folder.
+    names = [] if refused is not None else our_skills(path)
+    local = tree_digest(path) if names else None
 
     # The local half is printed before the network is touched.
     if refused is not None:
-        print(f"found at {config.display_path(path)}, not an installation of "
-              f"this skill")
+        print(f"found at {config.display_path(path)}, not a directory of "
+              f"skills")
     elif local is None:
-        print(f"not installed: nothing at {config.display_path(path / ENTRY)}")
+        print(f"not installed: no skill of this family in "
+              f"{config.display_path(path)}")
     else:
         print(f"digest {local[:SHOWN]} installed at "
-              f"{config.display_path(path)}")
+              f"{config.display_path(path)} ({', '.join(names)})")
     sys.stdout.flush()
 
     hub_url = config.hub_url(None)
     served = _served_digest(hub_url)
     print(f"digest {served[:SHOWN]} served by {hub_url}")
 
+    if refused is None and local == served:
+        print("up to date")
+        return 0
+    if refused is None:
+        # About to recommend an update: ask the place check `install` runs,
+        # over the skills this hub serves, so a command that would refuse is
+        # not the one recommended.
+        try:
+            _fetch_and_check(path, public_hub(hub_url), hub_url)
+        except ClientError as error:
+            refused = str(error).rsplit("\n  Nothing was written.", 1)[0]
     if refused is not None:
         # `update` refuses this directory, so do not send anybody at it.
         print(f"`{UPDATE_HINT}` will not write here: {refused}")
-    elif local == served:
-        print("up to date")
     elif local is None:
-        print(f"`{UPDATE_HINT}` installs it")
+        print(f"`{UPDATE_HINT}` installs them")
     else:
         print(f"out of date. `{UPDATE_HINT}` writes the hub's copy over it")
     return 0
 
 
 def stale_notice(served):
-    """The line saying the installed skill is not the hub's, or None.
+    """The line saying the installed skills are not the hub's, or None.
 
     `served` is the `skill_digest` of a manifest the caller already holds, so
-    the question costs no round trip. Only an installation of THIS skill at
-    `DEFAULT_PATH` is compared. Nothing installed there, somebody else's
-    skill, an entry document `_read` refuses and a hub that states no digest
-    all give None: the caller's own answer goes on, and `hammerola skill` is
+    the question costs no round trip. Only our own skills at `DEFAULT_PATH` are
+    compared. Nothing of ours installed there and a hub that states no digest
+    both give None: the caller's own answer goes on, and `hammerola skill` is
     the verb that explains those states.
     """
     try:
@@ -130,22 +142,20 @@ def stale_notice(served):
         path = Path(DEFAULT_PATH).expanduser()
     except (RuntimeError, KeyError):
         return None
-    try:
-        text = _read(path / ENTRY)
-    except ClientError:
-        return None
-    if not is_ours(text) or not isinstance(served, str):
+    if not isinstance(served, str):
         return None
     # The question is a side note: a file the walk cannot read must not take
     # the caller's own answer, a written client or a refusal, down with it.
     try:
+        if not our_skills(path):
+            return None
         installed = tree_digest(path)
-    except OSError:
+    except (OSError, ClientError):
         return None
     if installed == served:
         return None
-    return (f"the skill at {config.display_path(path)} is out of date: run "
-            f"`{UPDATE_HINT}` and read it again")
+    return (f"the skills at {config.display_path(path)} are out of date: run "
+            f"`{UPDATE_HINT}` and read them again")
 
 
 def update(args) -> int:
@@ -154,216 +164,312 @@ def update(args) -> int:
 
 
 def install(path: Path, hub=None) -> int:
-    """Fetch the hub's copy and write it into `path`. -> exit code.
+    """Fetch the hub's skills and write them into `path`. -> exit code.
 
-    `hub` is passed by `login`, which installs the skill at `DEFAULT_PATH`
+    `hub` is passed by `login`, which installs the skills at `DEFAULT_PATH`
     through the address and proxy login it has just checked; `skill update`
     builds it from the settings.
 
-    Overwrites the whole directory; the destination is printed and can be moved
-    with `--path`. What comes back must be an archive carrying an `ENTRY`
-    before anything is written, so a proxy's login page never lands as the
-    agent's instructions.
+    The archive is read whole and every refusal (`_refuse_the_archive`,
+    `_refuse_the_place`) comes before a single file is opened for writing, so a
+    proxy's login page never lands as the agent's instructions and a mistyped
+    `--path` costs an error message and nothing on disk.
 
-    ONLY AN EMPTY DIRECTORY OR OUR OWN INSTALLATION IS WRITTEN INTO, anything
-    else refused. Writing into somebody else's directory gains nothing, and the
-    run after it would find our document there, read the place as ours and
-    sweep their files — which is the same accident whether their directory held
-    a skill of their own or no skill at all.
+    Then the skills are written and the directory is made to match the archive:
+    inside each skill the files the archive did not write are removed, and so
+    is every other skill of ours that the archive no longer carries. Somebody
+    else's directory beside them is never touched.
     """
-    before_text = _read(path / ENTRY)
-    _refuse_a_place_of_somebody_elses(path, before_text)
-    before = None if before_text is None else tree_digest(path)
-
     hub = hub or public_hub(config.hub_url(None))
     hub_url = hub.url
-    manifest = hub.start()
-    where = manifest.get(SKILL_KEY)
-    if not isinstance(where, str) or not where:
-        raise HubError(f"{hub_url} answered the start manifest without naming "
-                       f"the skill.\n  Nothing was written.")
-    body = hub.fetch_path(where)
+    body, names = _fetch_and_check(path, hub, hub_url)
+    served_from = f"the skills {hub_url} served"
 
-    # Read whole before a single file is opened for writing: `read_members`
-    # checks every member path against the same alphabet a push is held to and
-    # touches no disk.
-    served_from = f"the skill {hub_url} served"
-    documents = read_members(body, served_from)
-    entry = documents.get(ENTRY)
-    if entry is None:
-        raise ClientError(
-            f"{hub_url} served an archive with no {ENTRY} in it, so it is not a "
-            f"skill this can install.\n  Nothing was written.")
+    before_names = our_skills(path)
+    before = tree_digest(path) if before_names else None
 
     try:
         path.mkdir(parents=True, exist_ok=True)
     except OSError as error:
         raise ClientError(f"cannot create {path}: {error}") from error
     written = extract(body, path, served_from)
+    print(f"wrote {len(written)} files of {', '.join(names)} to "
+          f"{config.display_path(path)}")
 
-    print(f"wrote {len(written)} files to {config.display_path(path)}")
-
-    # Only an installation of OURS is swept, decided by the name in the document
-    # that was there BEFORE this write. `--path` one level up
-    # (`~/.claude/skills`) or at somebody else's skill would otherwise have the
-    # sweep take their files: the first is caught by there being no document of
-    # ours, but the run after it would find the one we just wrote, and the
-    # second has a `SKILL.md` of its own. A withdrawn reference, which is what
-    # the sweep exists for, can only be in a directory that held our skill.
-    removed = _prune(path, written) if is_ours(before_text) else []
+    removed = _sweep(path, written, names)
+    for name in before_names:
+        if name not in names and _remove_whole(path / name):
+            removed.append(f"{name}/")
     if removed:
-        print(f"  removed {', '.join(removed)}, which this version "
-              f"does not have")
+        print(f"  removed {', '.join(removed)}, which this version does not "
+              f"have")
     # Read once the sweep is done, so it is the digest `hammerola skill` finds.
     print(f"  {_moved(before, tree_digest(path))}")
     return 0
 
 
-def _prune(directory: Path, written) -> list:
-    """Delete what this version did not write, WHERE this version writes.
+def _fetch_and_check(path: Path, hub, hub_url: str):
+    """Fetch the archive and run every refusal. -> (archive bytes, skill names).
+
+    Nothing is written; `install` and `show` both ask it, so the verb that
+    recommends an update and the one that does it agree on what is refused.
+    """
+    manifest = hub.start()
+    where = manifest.get(SKILL_KEY)
+    if not isinstance(where, str) or not where:
+        raise HubError(f"{hub_url} answered the start manifest without naming "
+                       f"the skills.\n  Nothing was written.")
+    body = hub.fetch_path(where)
+    documents = read_members(body, f"the skills {hub_url} served")
+    names = _refuse_the_archive(documents, hub_url)
+    _refuse_the_place(path, names)
+    return body, names
+
+
+def _refuse_the_archive(documents: dict, hub_url: str) -> list:
+    """The skill names the archive brings, or a refusal. -> names, sorted.
+
+    Every member sits in a top-level directory that carries its own entry
+    document, and that document names the skill as the directory is named,
+    inside the family. What fails this is not an archive of ours (a proxy's
+    page, a hub of another product), and writing it would put directories among
+    the agent's skills that the next run could not tell from somebody else's.
+    """
+    served = f"{hub_url} served an archive that"
+    tops = sorted({name.split("/")[0] for name in documents})
+    for name in documents:
+        if "/" not in name:
+            raise ClientError(
+                f"{served} has {name} outside any skill directory, so it is "
+                f"not a set of skills this can install.\n  Nothing was "
+                f"written.")
+    for top in tops:
+        entry = documents.get(f"{top}/{ENTRY}")
+        if entry is None:
+            raise ClientError(
+                f"{served} has no {top}/{ENTRY}, so {top} is not a skill "
+                f"this can install.\n  Nothing was written.")
+        try:
+            named = _name_of(entry.decode("utf-8"))
+        except UnicodeDecodeError:
+            named = None
+        if not _is_ours_by(top, named):
+            says = f"`{named}`" if named else "no skill"
+            raise ClientError(
+                f"{served} names {says} in {top}/{ENTRY}, and only a "
+                f"directory of the family `{FAMILY}`, `{FAMILY}-<name>`, "
+                f"whose {ENTRY} names it the same, is installed.\n  Nothing "
+                f"was written.")
+    return tops
+
+
+def _refuse_the_place(path: Path, names: list) -> None:
+    """Raise unless every skill of the archive may be written under `path`.
+
+    `path` names the directory the skills are in. One that holds an `ENTRY`
+    itself is a skill's own directory: written into, it would get our skills as
+    subdirectories nobody reads. And a place the archive brings that is already
+    there must be ours or empty. Writing into somebody else's skill gains
+    nothing, and the run after it would find our document there, read the place
+    as ours and sweep their files.
+
+    The refusal LISTS what it found, because the cases that surprise are the
+    ones `ls` shows as empty — a `.DS_Store` Finder left.
+    """
+    reason = _a_skills_own_directory(path)
+    if reason is not None:
+        raise ClientError(f"{reason}\n  Nothing was written.")
+    for name in names:
+        target = path / name
+        if not os.path.lexists(target) or is_ours(target):
+            continue
+        shown = config.display_path(target)
+        if target.is_symlink():
+            raise ClientError(
+                f"{shown} is a symlink, and this never writes through one: "
+                f"it may point into somebody's checkout.\n  Replace the link "
+                f"with a directory, or remove the link itself (not what it "
+                f"points at), and the update installs `{name}` fresh.\n  "
+                f"Nothing was written.")
+        if not target.is_dir():
+            raise ClientError(
+                f"{shown} is a file, and this install brings a skill of that "
+                f"name as a directory.\n  Move the file away and the update "
+                f"installs `{name}` fresh.\n  Nothing was written.")
+        try:
+            found = sorted(entry.name for entry in target.iterdir())
+        except OSError as error:
+            raise ClientError(
+                f"cannot read {shown}: {error}\n  Nothing was written."
+            ) from error
+        if not found:
+            continue
+        listed = ", ".join(found[:5]) + (", ..." if len(found) > 5 else "")
+        why = (f"its {ENTRY} does not name `{name}`"
+               if (target / ENTRY).exists() else f"it holds no {ENTRY}")
+        raise ClientError(
+            f"{shown} holds {listed} and is not a skill of ours ({why}), and "
+            f"this install brings a skill of that "
+            f"name. Writing there would put our files among somebody else's, "
+            f"and the next update would remove the ones it does not have.\n"
+            f"  If {shown} is ours, delete that directory and the update "
+            f"installs it fresh.\n  Nothing was written.")
+
+
+def _a_skills_own_directory(path: Path):
+    """Why `path` is one skill's directory and not the directory of skills, or None.
+
+    A path one level too deep, `~/.claude/skills/hammerola`, is the likeliest
+    mistake.
+    """
+    if not (path / ENTRY).exists():
+        return None
+    return (f"{config.display_path(path)} holds a {ENTRY}, so it is one "
+            f"skill's directory, and `--path` names the directory the skills "
+            f"are in: try `--path {config.display_path(path.parent)}`.")
+
+
+def _sweep(path: Path, written: list, names: list) -> list:
+    """Delete what this version did not write inside the skills it wrote. -> removed.
 
     A reference withdrawn in a later version would otherwise stay on disk,
     where an agent finds it with `ls` and reads a rule that was taken back as
     one that still stands — nothing about it looks stale, since the entry
-    document beside it is current.
+    document beside it is current. The same holds for a script that moved to
+    another skill.
 
-    Only the directories this archive itself writes into are swept — today the
-    root and `references/`. The caller has established that the installation
-    here was ours (`update` writes nowhere else at all), and this is the second
-    line: a subdirectory nothing of ours lands in — `~/.claude/skills/konnect`
-    under a mistyped `--path`, were the first line ever to let one through — is
-    never descended into.
+    What `tree_files` leaves out of the digest is left alone here, in the
+    directories the archive writes into: a name that starts with `.` or
+    `__pycache__` is the editor's, Finder's or Python's, and a build output
+    kept in a hidden directory is the owner's. A directory the archive writes
+    nothing below goes whole (`_remove_unwritten_directories`).
 
-    Deepest first, so a directory is empty by the time it is tried; a directory
-    that still holds something is one this version writes into and is kept. Only
-    the FILES are returned: a directory emptied by them goes with them and is
-    not worth a line of the answer.
+    Deepest first, so a directory is empty by the time it is tried; one that
+    still holds something is one this version writes into, or holds what was
+    left alone, and is kept. Returned: each file removed, and each directory
+    removed whole as `<dir>/`; a directory merely emptied by the files in it is
+    not listed.
 
     A symlink is removed as itself, never followed: `is_dir()` says yes to one
     that points at a directory, and `rmdir` would then ask about the target.
     """
-    keep = {directory.joinpath(*name.split("/")) for name in written}
-    # The directories the archive puts files in, as paths: `{directory,
-    # directory/references}` for today's set.
-    ours = {directory.joinpath(*name.split("/")).parent for name in written}
+    keep = {path.joinpath(*name.split("/")) for name in written}
+    written_dirs = {parent for item in keep for parent in item.parents}
     removed = []
-    for path in sorted(directory.rglob("*"), reverse=True):
-        if path.is_dir() and not path.is_symlink():
-            if path not in ours:
+    for name in names:
+        root = path / name
+        removed.extend(_remove_unwritten_directories(path, root, written_dirs))
+        for item in sorted(root.rglob("*"), reverse=True):
+            if _left_out(item.relative_to(path).as_posix()):
+                continue
+            if item.is_dir() and not item.is_symlink():
+                try:
+                    item.rmdir()
+                except OSError:
+                    pass
+                continue
+            if item in keep:
                 continue
             try:
-                path.rmdir()
-            except OSError:
-                # It still holds something, which is the ordinary case for the
-                # directories this version itself wrote into.
-                pass
-            continue
-        if path in keep or path.parent not in ours:
-            continue
-        try:
-            path.unlink()
-        except OSError as error:
-            # Not a failed update: the skill itself is written, and the lines
-            # above have said so. This is the one thing left undone, and it is
-            # said out loud, because a withdrawn document nobody knows is still
-            # there is exactly what this removal exists to prevent.
-            print(f"  cannot remove {config.display_path(path)}: {error}")
-            continue
-        removed.append(path.relative_to(directory).as_posix())
+                item.unlink()
+            except OSError as error:
+                # Not a failed update: the skills are written, and the lines
+                # above have said so. This is the one thing left undone, and
+                # it is said out loud, because a withdrawn document nobody
+                # knows is still there is exactly what this removal prevents.
+                print(f"  cannot remove {config.display_path(item)}: {error}")
+                continue
+            removed.append(item.relative_to(path).as_posix())
     return sorted(removed)
 
 
-def _refuse_a_place_of_somebody_elses(directory: Path, before_text) -> None:
-    """Raise unless `directory` is ours to write into. -> None.
+def _remove_unwritten_directories(path: Path, root: Path, written_dirs) -> list:
+    """Remove, whole, each visible directory under `root` the archive writes nothing below.
 
-    Three ways in: it does not exist, it is empty, or the entry document in it
-    is ours — and in none of them may its own name be the entry document's,
-    which is the old `--path FILE` form. Everything else stops here, BEFORE the
-    network, so a mistyped `--path` costs an error message and nothing on disk.
-
-    The reason is the sweep: a directory we have written our document into
-    reads as ours to the next run, which then removes what the archive does not
-    have. Refusing the first write is what keeps somebody's notes, downloads or
-    other skill out of that.
-
-    An entry document of ours whose frontmatter cannot be read is refused too
-    — it cannot be told from another skill's — and the message says what to do
-    with it, because that one IS ours to delete.
+    A directory that moved to another skill (the scan tools' `pcl/`) is taken
+    with its hidden contents: the build output in it is a stale binary of a
+    tool that no longer lives here. Hidden entries are kept only in directories
+    the archive still writes into. Symlinks are never entered. -> `<dir>/`
+    for each one removed.
     """
-    reason = why_not_here(directory, before_text)
-    if reason is not None:
-        raise ClientError(f"{reason}\n  Nothing was written.")
+    removed = []
+    pending = [root]
+    while pending:
+        for child in sorted(pending.pop().iterdir()):
+            if (child.is_symlink() or not child.is_dir()
+                    or _left_out(child.relative_to(path).as_posix())):
+                continue
+            if child in written_dirs:
+                pending.append(child)
+            elif _remove_whole(child):
+                removed.append(f"{child.relative_to(path).as_posix()}/")
+    return removed
 
 
-def why_not_here(directory: Path, before_text):
-    """Why `update` will not write into `directory`, or None when it will.
-
-    One answer for both verbs: `skill update` refuses on it, and `skill` says
-    it instead of recommending an update that would be refused.
-
-    What is found is listed rather than summarised, because the cases that
-    surprise are the ones `ls` shows as empty — a `.DS_Store` Finder left, an
-    empty subdirectory — and the reader has to see what to clear.
-    """
-    shown = config.display_path(directory)
-    if directory.name == ENTRY:
-        # The form an older skill taught (`--path FILE`), on a machine where
-        # the file is not there: without this it would become a DIRECTORY
-        # named SKILL.md with the skill inside, which nothing reads.
-        return (f"{shown} names the entry document, and `--path` names the "
-                f"DIRECTORY it sits in: try `--path "
-                f"{config.display_path(directory.parent)}`.")
+def _remove_whole(directory: Path) -> bool:
+    """Delete a directory whole. -> whether it is gone."""
     try:
-        found = sorted(entry.name for entry in directory.iterdir())
-    except FileNotFoundError:
-        return None
+        shutil.rmtree(directory)
     except OSError as error:
-        return f"cannot read {shown}: {error}"
-    if not found or is_ours(before_text):
-        return None
-    if before_text is None:
-        listed = ", ".join(found[:5]) + (", ..." if len(found) > 5 else "")
-        return (f"{shown} is not empty ({listed}) and holds no {ENTRY} of "
-                f"this skill's.\n"
-                f"  `--path` names the directory THIS skill is installed in: "
-                f"one that does not exist yet, an empty one, or one holding "
-                f"this skill's {ENTRY}. Writing here would put our documents "
-                f"among somebody else's, and the next update would remove "
-                f"those as stale.\n"
-                f"  If {shown} is this skill's, delete that whole directory and "
-                f"the update installs the skill into it fresh.")
-    block = _FRONTMATTER.match(before_text)
-    if block is None or _ANY_NAME_LINE.search(block.group(1)) is None:
-        return (f"{config.display_path(directory / ENTRY)} names no skill, so "
-                f"it cannot be told from another skill's.\n"
-                f"  If {shown} is this skill's, delete that whole directory and "
-                f"the update installs the skill into it fresh.")
-    return (f"{config.display_path(directory / ENTRY)} is another skill's: its "
-            f"frontmatter names something other than `{OUR_NAME}`.\n"
-            f"  `--path` names the directory THIS skill is installed in.")
-
-
-def is_ours(text) -> bool:
-    """Whether an installed document is THIS skill's. Never raises.
-
-    False for no text, no frontmatter and any other `name:`, so a directory
-    holding somebody else's skill is never swept.
-    """
-    if text is None:
+        print(f"  cannot remove {config.display_path(directory)}: {error}")
         return False
+    return True
+
+
+def our_skills(path) -> list:
+    """The names of the directories under `path` that are ours, sorted.
+
+    Nothing at `path`, or a file there, is no skills rather than an error.
+    """
+    try:
+        children = sorted(Path(path).iterdir())
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    except OSError as error:
+        raise ClientError(f"cannot read {path}: {error}") from error
+    return [child.name for child in children if is_ours(child)]
+
+
+def is_ours(directory) -> bool:
+    """Whether `directory` is a skill of this family. Never raises.
+
+    The name, the directory it is in and the name its `SKILL.md` gives itself
+    all agree. A symlink is never ours: it may point into somebody's checkout,
+    and what is ours gets written into and swept.
+    """
+    directory = Path(directory)
+    if directory.is_symlink() or not directory.is_dir():
+        return False
+    try:
+        text = (directory / ENTRY).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    return _is_ours_by(directory.name, _name_of(text))
+
+
+def _is_ours_by(directory_name: str, named) -> bool:
+    """Whether a skill named `named` sits rightly in a directory of that name."""
+    return named == directory_name and (
+        named == FAMILY or named.startswith(FAMILY + "-"))
+
+
+def _name_of(text: str):
+    """The `name:` of a skill document's frontmatter, or None."""
     block = _FRONTMATTER.match(text)
     if block is None:
-        return False
-    return _NAME_LINE.search(block.group(1)) is not None
+        return None
+    found = _NAME_LINE.search(block.group(1))
+    return None if found is None else found.group(1)
 
 
 def tree_digest(directory) -> str:
     """sha256 hex over every file `tree_files` lists under `directory`.
 
-    Each file goes in as `<relative path>\\0<sha256 hex of its bytes>\\n`, in
-    path order, so an edited, added, removed or renamed file changes the
-    digest. The hub computes the manifest's `skill_digest` with this function
-    over `skill/`, and `skill` over the installed copy.
+    Each file goes in as `<skill>/<path inside it>\\0<sha256 hex of its
+    bytes>\\n`, in path order, so an edited, added, removed or renamed file, or a
+    skill added or withdrawn, changes the digest. The hub computes the
+    manifest's `skill_digest` with this function over `skills/`, and `skill`
+    over the installed set.
     """
     digest = hashlib.sha256()
     for name, path in tree_files(directory):
@@ -373,75 +479,45 @@ def tree_digest(directory) -> str:
 
 
 def tree_files(directory) -> list:
-    """(relative POSIX path, path) for every file `tree_digest` covers, sorted.
+    """(`<skill>/<path>`, path) for every file `tree_digest` covers, sorted.
 
-    Regular files only, never a symlink, nothing under a name that starts with
-    `.` and nothing under `__pycache__`: macOS leaves `.DS_Store` in an
-    installed directory, and the hub refuses to serve a hidden file in the skill
-    (`onboarding.skill_bytes`); Python writes bytecode beside a module of the
-    skill imported or compiled from the installed copy (`import pns_mcp`,
-    `py_compile`), and the image never carries any (`.dockerignore`). Either
-    would read as a stale skill on every machine that has one.
+    Only the skills that are ours (`our_skills`): the directory of an installed
+    set is the agent's own, with other skills in it, and the hub's `skills/`
+    holds nothing else. Regular files only, never a symlink, nothing under a
+    name that starts with `.` and nothing under `__pycache__`: macOS leaves
+    `.DS_Store` in an installed directory, and the hub refuses to serve a hidden
+    file in a skill (`onboarding.skill_bytes`); Python writes bytecode beside a
+    module of a skill imported or compiled from the installed copy (`import
+    pns_mcp`, `py_compile`), and the image never carries any (`.dockerignore`);
+    a build kept beside a tool of the skill is hidden for the same reason
+    (`pcl/.target`). Either would read as a stale skill on every machine that
+    has one.
     """
     root = Path(directory)
     found = []
-    for path in root.rglob("*"):
-        name = path.relative_to(root).as_posix()
-        if (not path.is_file() or path.is_symlink()
-                or any(part.startswith(".") or part == "__pycache__"
-                       for part in name.split("/"))):
-            continue
-        found.append((name, path))
+    for skill in our_skills(root):
+        for path in (root / skill).rglob("*"):
+            name = path.relative_to(root).as_posix()
+            if (not path.is_file() or path.is_symlink()
+                    or _left_out(name)):
+                continue
+            found.append((name, path))
     return sorted(found)
 
 
+def _left_out(name: str) -> bool:
+    """Whether a `/`-separated path is one the digest and the sweep leave alone."""
+    return any(part.startswith(".") or part == "__pycache__"
+               for part in name.split("/"))
+
+
 def _path(args) -> Path:
-    """The DIRECTORY the skill is in. `--path` first, then the usual place."""
+    """The DIRECTORY the skills are in. `--path` first, then the usual place."""
     return Path(args.path or DEFAULT_PATH).expanduser()
 
 
-def _read(path: Path):
-    """The installed entry document as text, or None when there is nothing there.
-
-    NotADirectoryError is what `--path` naming the old single-file install
-    gives: `<file>/SKILL.md` has a FILE where it needs a directory. It is said
-    in those words rather than as the errno, because the reader's notes have
-    the path that used to be right and nothing else here tells them the flag
-    now takes a directory.
-    """
-    try:
-        return path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return None
-    except NotADirectoryError as error:
-        # Only when the file named IS an entry document is the directory above
-        # it the install: `--path ~/notes.md` would otherwise be answered with
-        # "try `--path ~`", which is a home directory to write a skill into.
-        where = (f": try `--path {config.display_path(path.parent.parent)}`"
-                 if path.parent.name == ENTRY else ".")
-        raise ClientError(
-            f"{config.display_path(path.parent)} is a file, and `--path` names "
-            f"the DIRECTORY the skill is installed in, not a file in it"
-            f"{where}") from error
-    except IsADirectoryError as error:
-        raise ClientError(f"{path} is a directory, not a skill file") from error
-    except UnicodeDecodeError as error:
-        # The way out is the DIRECTORY: removing only this file leaves the
-        # references beside it, and a directory holding files and no entry
-        # document is one `update` refuses in turn.
-        raise ClientError(
-            f"{config.display_path(path)} is not utf-8 text, so it is not a "
-            f"skill file: {error}\n"
-            f"  Both `hammerola skill` and `{UPDATE_HINT}` stop here. If "
-            f"{config.display_path(path.parent)} is this skill's, delete that "
-            f"whole directory and the update installs the skill into it "
-            f"fresh.") from error
-    except OSError as error:
-        raise ClientError(f"cannot read {path}: {error}") from error
-
-
 def _served_digest(hub_url: str) -> str:
-    """The digest of the skill the hub ships. NO TOKEN — `/start` is public."""
+    """The digest of the skills the hub ships. NO TOKEN — `/start` is public."""
     digest = public_hub(hub_url).start().get(DIGEST_KEY)
     if not isinstance(digest, str) or not digest:
         raise HubError(

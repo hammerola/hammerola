@@ -15,7 +15,7 @@ to locate it, read it and return the numbers. Adapted from Wiren Board's
   a healthy rail into a false critical. Reasoning by analogy is labelled an assumption,
   and any severity downstream is capped at «проверить» (`schematic-review.md`).
 - **Manufacturer's site first, latest revision.** Distributor mirrors (lcsc, alldatasheet)
-  and the PDFs already published with the project (`boards.md`, the `Datasheet` field)
+  and the PDFs already published with the project (`boards.md` of the skill `hammerola`, the `Datasheet` field)
   are caches: good for locating a PDF fast, but the manufacturer's newest revision is the
   citation of record, and the revision actually used is always recorded.
 
@@ -65,7 +65,7 @@ What to pull, by class:
 |---|---|
 | op-amp, linear IC | supply range min/max, abs-max supply, input common-mode range, output current, GBW, temperature range |
 | MCU, logic IC | VDD range, abs-max VDD, pin abs-max (VIH / VIL, injection), I/O current, temperature range |
-| regulator, driver | V_in range, abs-max V_in, I_out, switch voltage / current, θ (`analysis.md`), T_J |
+| regulator, driver | V_in range, abs-max V_in, I_out, switch voltage / current, θ (`analysis.md` of the skill `hammerola`), T_J |
 | MOSFET, BJT | V_DS / V_CE abs-max, V_GS, I_D / I_C, R_DS(on), P_tot, SOA |
 | diode, TVS, Zener | V_RRM / V_BR / V_clamp, I_F / I_PPM, V_F |
 | varistor | V_rms / V_dc, clamping voltage, energy, peak current |

@@ -7,9 +7,9 @@
 черновик, версию публикует сам `git push`, `ui/` — браузерный бандл,
 `viewer/` — наш форк three-cad-viewer, `ecad-viewer/` — наш форк
 KiCad-вьювера, `kicadsvc/` — сервис KiCad отдельным образом (выгрузки плат
-для сборок; в образе хаба KiCad нет), `skill/` — инструкции агенту, который проектирует деталь
-(каталог: короткий `SKILL.md` плюс `references/*.md`), `ci/smoke.py` — гейт
-образа.
+для сборок; в образе хаба KiCad нет), `skills/` — три скилла агента в проекте модели:
+`hammerola` (деталь и публикация), `hammerola-kicad` (платы), `hammerola-scan` (сканы);
+у каждого короткий `SKILL.md` плюс `references/*.md`, `ci/smoke.py` — гейт образа.
 
 Обоснования лежат в `docs/` и читаются по ссылке; сюда их не переносить.
 
@@ -37,7 +37,7 @@ KiCad-вьювера, `kicadsvc/` — сервис KiCad отдельным об
   процесс (`src/buildproc/`) — граница против ОШИБКИ модели. Второй барьер внутри
   процесса не нужен: прежде чем добавлять защиту, проверь, не выдуман ли противник.
 - **VTK принимаем как есть** — его жёстко требует сам `cadquery-ocp`.
-- **Сканы и облака точек (`skill/references/pointcloud.md`, `skill/pcl/`, его скрипты в `skill/scripts/`) ведутся только здесь.**
+- **Сканы и облака точек (скилл `skills/hammerola-scan/`: `references/pointcloud.md`, `pcl/`, `scripts/`) ведутся только здесь.**
   Владелец: «и дальше вести его чисто в хаммероле».
 - **`static/_v/three-cad-viewer.*` — НАШ выход из `viewer/`:** правишь
   `viewer/src/` → `make viewer` → коммитишь исходник и сборку одним коммитом.
@@ -46,6 +46,8 @@ KiCad-вьювера, `kicadsvc/` — сервис KiCad отдельным об
 - **`static/_v/ecad-viewer.js` и `parser.worker.js` — НАШ выход из `ecad-viewer/`:**
   правишь `ecad-viewer/packages/*/src/` → `make ecad` → коммитишь исходник и
   сборку одним коммитом.
+- **`skills/hammerola-scan/bin/` — НАШ выход из `skills/hammerola-scan/pcl/`:** правишь
+  исходник → `make pcl` → коммитишь исходник и сборку одним коммитом.
 - **Чего не делать никогда** (SPEC 8A.4): docker-сокет в любом виде,
   docker-in-docker и `privileged`, `exec()` модели в процессе хаба,
   RestrictedPython и любой in-process барьер, nsjail/bubblewrap внутри Docker,

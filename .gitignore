@@ -60,7 +60,7 @@ viewer/dist/
 # committed, and so is what it builds: static/_v/ecad-viewer.js and parser.worker.js.
 ecad-viewer/node_modules/
 ecad-viewer/packages/ecad-viewer-app/build/
-# pcl's build output, from `cargo build` in skill/pcl (target/) or the command
+# pcl's build output, from `cargo build` in skills/hammerola-scan/pcl (target/) or the command
 # references/pointcloud.md gives (.target/): never part of the skill.
-skill/pcl/target/
-skill/pcl/.target/
+skills/hammerola-scan/pcl/target/
+skills/hammerola-scan/pcl/.target/

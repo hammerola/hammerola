@@ -1,4 +1,4 @@
-"""`skill/scripts/sch.py`: the schematic review helper, ported from Wiren Board's kicad_review.py.
+"""`skills/hammerola-kicad/scripts/sch.py`: the schematic review helper, ported from Wiren Board's kicad_review.py.
 
 Pinned here, on a hand-written KiCad 10 project (tests/fixtures/sch/rev1: a root that holds only sheets, a power sheet,
 one channel sheet placed twice as ch1 and ch2) and its second revision (rev2: R3 renumbered R4, VIN_SENSE renamed
@@ -16,7 +16,7 @@ BAT_SENSE, C2 added):
   * KiCad 10 writes a pin name as NAME_NUMBER, the number is cut off;
   * the netlist is exported once and reused until a sheet changes; --variant reaches kicad-cli.
 
-The script is stdlib-only and is loaded from `skill/scripts/` by path. kicad-cli is never run: a command that needs
+The script is stdlib-only and is loaded from `skills/hammerola-kicad/scripts/` by path. kicad-cli is never run: a command that needs
 the netlist of a .kicad_sch finds the committed kicadxml export already in its cache; the relay board is a kicadxml
 netlist its fixture writes.
 """
@@ -33,9 +33,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-_SPEC = importlib.util.spec_from_file_location("skill_sch", ROOT / "skill" / "scripts" / "sch.py")
+_SPEC = importlib.util.spec_from_file_location("skill_sch", ROOT / "skills" / "hammerola-kicad" / "scripts" / "sch.py")
 sch = importlib.util.module_from_spec(_SPEC)
-# no skill/scripts/__pycache__: the hub packs every file under skill/ into the archive
+# no skills/*/scripts/__pycache__: the hub packs every file under skills/ into the archive
 _bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
 _SPEC.loader.exec_module(sch)
 sys.dont_write_bytecode = _bytecode

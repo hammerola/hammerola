@@ -16,7 +16,9 @@ size the header promised.
 """
 
 import io
+import os
 import re
+import secrets
 import tarfile
 from pathlib import Path
 from typing import NamedTuple
@@ -106,12 +108,36 @@ def extract(body: bytes, dest: Path, where: str = "the archive",
                 raise ClientError(
                     f"{where} is damaged: {info.name!r} has no contents")
             try:
-                with open(target, "wb") as out:
-                    _copy(source, out, info, where)
+                _write_whole(source, target, info, where)
             except OSError as error:
                 raise ClientError(f"cannot write {target}: {error}") from error
             written.append(info.name)
     return sorted(written)
+
+
+def _write_whole(source, target: Path, info, where: str) -> None:
+    """Write one member as a NEW file, moved over `target` once it is complete.
+
+    A file an update replaces gets a new inode rather than new bytes in the old
+    one: macOS on Apple silicon kills a signed executable whose bytes were
+    rewritten in place. The temporary file sits in the target's directory, so
+    the move never crosses a filesystem, and it is gone on any failure. It is
+    created 0666 for the umask to narrow, as any new file is; `O_BINARY`, which
+    only Windows has, keeps the bytes untranslated there.
+    """
+    temporary = target.with_name(f".unpack-{secrets.token_hex(8)}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    handle = os.open(temporary, flags, 0o666)
+    try:
+        with os.fdopen(handle, "wb") as out:
+            _copy(source, out, info, where)
+        os.replace(temporary, target)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
 
 
 def _copy(source, out, info, where: str) -> None:

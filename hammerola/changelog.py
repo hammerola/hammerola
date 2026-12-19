@@ -120,6 +120,28 @@ ENTRIES = {
         "`hammerola login` again does not help, and only the hub's admin or a "
         "member with `write` on the project can give you the role.",
     ),
+    "0.9.0": (
+        "The hub serves three skills, `hammerola`, `hammerola-kicad` and "
+        "`hammerola-scan`, and `hammerola skill update` installs each into "
+        "`~/.claude/skills/<name>/`; `--path DIR` now names the directory the "
+        "skills are in (`~/.claude/skills`), not one skill's, and is refused "
+        "when it holds a `SKILL.md` itself.",
+        "`hammerola skill update` removes a skill of the family the hub no "
+        "longer serves, and from each skill the files it no longer ships, "
+        "such as the board references and scripts that moved out of "
+        "`hammerola`; a skill of anybody else's beside them is left alone.",
+        "A client older than this one cannot install the new archive: run "
+        "`hammerola update` first, then `hammerola skill update`.",
+    ),
+    "0.9.1": (
+        "`hammerola skill update` replaces each file of the skills whole, as a "
+        "new file, instead of writing into the old one.",
+        "The skill `hammerola-scan` ships `pcl` ready-built in "
+        "`bin/<target>/` for macOS arm64 (`aarch64-apple-darwin`), Linux "
+        "x86_64 (`x86_64-unknown-linux-gnu`) and Windows x86_64 "
+        "(`x86_64-pc-windows-gnu`, `pcl.exe`); run `chmod +x` on it before "
+        "the first use, since the archive carries no executable bit.",
+    ),
 }
 
 

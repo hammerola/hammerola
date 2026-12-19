@@ -21,10 +21,10 @@ scope stands on.
 
 Both halves are read off the parser and off the shipped documents rather than
 written out here, so a flag added tomorrow is covered without anybody
-remembering this file. The skill is a DIRECTORY, and every document in it is
-read: a verb documented in `references/cli.md` is documented, and a pairing that
-looked only at the entry document would report every one of those flags as
-untaught. Its `scripts/` and `pcl/` are not documents but programs with parsers
+remembering this file. The skills are DIRECTORIES, and every document in all
+of them is read: a verb documented in `references/cli.md` is documented, and a
+pairing that looked only at the entry documents would report every one of those
+flags as untaught. Its `scripts/` and `pcl/` are not documents but programs with parsers
 of their own (argparse in `bq.py`, a `case` in `autoroute.sh`, pcl's `main.rs`)
 and the command lines of the tools they drive, so what they spell is not a flag
 of the `hammerola` CLI.
@@ -106,9 +106,9 @@ OTHER_PROGRAMS = {
 
 
 def _documents() -> dict:
-    """The skill's documents: every member but the programs under `scripts/` and `pcl/`."""
+    """The skills' documents: every member but the programs under `<skill>/scripts/` and `pcl/`."""
     return {name: text for name, text in skill_files().items()
-            if not name.startswith(("scripts/", "pcl/"))}
+            if name.split("/")[1] not in ("scripts", "pcl")}
 
 
 def _long_options(parser) -> set:
@@ -149,7 +149,7 @@ def test_every_flag_the_parser_accepts_is_one_the_skill_teaches_and_back():
 
     # BOTH SIDES ARE NON-EMPTY AND OVERLAP, asserted before they are compared:
     # a parser read through a renamed argparse internal, or a document moved out
-    # from under `skill/`, would otherwise make one of the two sets empty and
+    # from under `skills/`, would otherwise make one of the two sets empty and
     # pass this whole file in silence.
     assert {"--force", "--title"} <= declared & mentioned, (
         f"the pairing is comparing against nothing: the parser offered "

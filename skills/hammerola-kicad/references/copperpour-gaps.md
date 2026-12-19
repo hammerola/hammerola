@@ -1,7 +1,7 @@
 # Copperpour and KiCad: known gaps and workarounds (Copperpour v0.15.0, KiCad 10.0.6)
 
 What Copperpour tools do not cover, and how to get it done. The workarounds use Channel 4 (kipy over
-IPC, pcbnew Python on a closed file, `.kicad_dru` as text), defined in `references/kicad.md`.
+IPC, pcbnew Python on a closed file, `.kicad_dru` as text), defined in this skill's `SKILL.md`.
 
 ### Session and connection
 

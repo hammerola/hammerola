@@ -1,6 +1,6 @@
 """The `hammerola` command: its verbs, its dispatch, and its exit code.
 
-    login                     store the hub's address and password, install the skill
+    login                     store the hub's address and password, install the skills
     create                    start a project: a fresh id, and the template
     connect                   make this git repository publish to the hub
     build                     push the working copy as the draft of this branch
@@ -16,7 +16,7 @@
     proposal                  the rough body a person drew over the model
     proposal rm               remove it — asks for the project id to be typed
     skill                     the agent instructions: this machine's, and the hub's
-    skill update              write the hub's copy over the installed one
+    skill update              write the hub's skills over the installed ones
     update                    write the hub's copy of THIS TOOL over itself
     rename "New title"        change the project's TITLE — never its id
     rm                        remove the project from the hub, whole
@@ -102,7 +102,7 @@ def build_parser() -> argparse.ArgumentParser:
     enter = commands.add_parser(
         "login", help="store the hub's address and password on this machine, "
                       "and a password proxy's login if one stands in front; "
-                      f"then install the skill into {skill.DEFAULT_PATH}")
+                      f"then install the skills into {skill.DEFAULT_PATH}")
     enter.add_argument(
         "url", nargs="?", default=None,
         help="the hub's address; asked for if it is not given. THE PASSWORD IS "
@@ -278,27 +278,27 @@ def build_parser() -> argparse.ArgumentParser:
     # hub look at the agent's skills directory (see `skill.py`).
     instructions = commands.add_parser(
         "skill",
-        help="the agent instructions: whether the copy installed here is the "
-             "one the hub serves")
+        help="the agent instructions: whether the skills installed here are "
+             "the ones the hub serves")
     instructions.add_argument(
         "--path", default=None, metavar="DIR",
-        help=f"the directory the skill is installed in (default: "
-             f"{skill.DEFAULT_PATH})")
+        help=f"the directory the skills are installed in, one subdirectory "
+             f"each (default: {skill.DEFAULT_PATH})")
     # A sub-subcommand rather than an `--update` flag, as with
     # `comments resolve`. Optional: `hammerola skill` alone still asks.
     skill_commands = instructions.add_subparsers(dest="skill_command")
     refresh = skill_commands.add_parser(
-        "update", help="write the hub's copy over the installed skill")
+        "update", help="write the hub's skills over the installed ones")
     # SUPPRESS, not None: a subparser copies every key of its namespace onto
     # the parent's, defaults included, so `default=None` would make
     # `skill --path DIR update` silently drop DIR. With SUPPRESS the attribute
     # exists only when the flag is given, so both orders mean the same.
     refresh.add_argument(
         "--path", default=argparse.SUPPRESS, metavar="DIR",
-        help=f"the directory to install into: a new or empty one, or an "
-             f"earlier install of this skill, from which files the new "
-             f"version no longer ships are removed "
-             f"(default: {skill.DEFAULT_PATH})")
+        help=f"the directory the skills go into, one subdirectory each: a "
+             f"skill of ours already there is brought to the hub's copy, "
+             f"files and skills the hub no longer ships removed, and any "
+             f"other skill left alone (default: {skill.DEFAULT_PATH})")
 
     # No `--path`: `update` always writes the file it is running from
     # (`update._target`).

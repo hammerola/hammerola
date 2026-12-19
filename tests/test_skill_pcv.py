@@ -1,4 +1,4 @@
-"""`skill/scripts/pcv.py`: read_mesh, which reads a component card's scan.stl for the fits of pcfit.py.
+"""`skills/hammerola-scan/scripts/pcv.py`: read_mesh, which reads a component card's scan.stl for the fits of pcfit.py.
 
 Pinned here:
 
@@ -6,7 +6,7 @@ Pinned here:
     vertex, -0.0 and 0.0 included, and the vertex normals are the faces' normals;
   * a binary PLY with a face list reads back the vertices and faces it was written with.
 
-The script needs numpy only for this and is loaded from `skill/scripts/` by path.
+The script needs numpy only for this and is loaded from `skills/hammerola-scan/scripts/` by path.
 """
 
 import importlib.util
@@ -17,9 +17,9 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-_SPEC = importlib.util.spec_from_file_location("skill_pcv", ROOT / "skill" / "scripts" / "pcv.py")
+_SPEC = importlib.util.spec_from_file_location("skill_pcv", ROOT / "skills" / "hammerola-scan" / "scripts" / "pcv.py")
 pcv = importlib.util.module_from_spec(_SPEC)
-# no skill/scripts/__pycache__: the hub packs every file under skill/ into the archive
+# no skills/*/scripts/__pycache__: the hub packs every file under skills/ into the archive
 _bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
 _SPEC.loader.exec_module(pcv)
 sys.dont_write_bytecode = _bytecode

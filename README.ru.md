@@ -124,7 +124,7 @@ mkdir -p ~/.local/bin
 curl -fsSL <hub>/start/hammerola -o ~/.local/bin/hammerola && chmod +x ~/.local/bin/hammerola
 hammerola login <hub>   # once per machine; the personal token is prompted for (the hub's
                         # page, account menu, Personal token), then the agent
-                        # instructions go into ~/.claude/skills/hammerola/
+                        # instructions go into ~/.claude/skills/hammerola*/
 ```
 
 Инструкции — это каталог: короткий `SKILL.md`, который агент держит перед
@@ -558,7 +558,7 @@ Assembly рисует над таблицей верх и низ платы, п�
 такой случай даёт 422 с именем записи, и ничего не пропускается втихую. Полные
 правила вместе со строками `kicad-cli` для герберов и системой координат, в
 которой `kicadboard` ставит плату, написаны для агента, который раскладывает проект:
-`skill/references/documents.md` и `skill/references/boards.md`.
+`skills/hammerola/references/documents.md` и `skills/hammerola/references/boards.md`.
 
 ## Запуск хаба
 

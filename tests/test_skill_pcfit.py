@@ -1,4 +1,4 @@
-"""`skill/scripts/pcfit.py`: a plane, circle, sphere, cylinder and cone fitted to scan points, and circles
+"""`skills/hammerola-scan/scripts/pcfit.py`: a plane, circle, sphere, cylinder and cone fitted to scan points, and circles
 in slices along an axis.
 
 Pinned here, on synthetic points of known shape with 0.01 mm of noise:
@@ -29,7 +29,7 @@ Pinned here, on synthetic points of known shape with 0.01 mm of noise:
     between slices, in a dropped slice or left out by a kept slice's circle.
 
 The script needs numpy, scipy and, for the one picture drawn (into a temporary directory), Pillow
-(requirements.txt); it is loaded from `skill/scripts/` by path together with `pcv`, which it imports.
+(requirements.txt); it is loaded from `skills/hammerola-scan/scripts/` by path together with `pcv`, which it imports.
 """
 
 import importlib.util
@@ -41,10 +41,10 @@ import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-_SPEC = importlib.util.spec_from_file_location("skill_pcfit", ROOT / "skill" / "scripts" / "pcfit.py")
+_SPEC = importlib.util.spec_from_file_location("skill_pcfit", ROOT / "skills" / "hammerola-scan" / "scripts" / "pcfit.py")
 pcfit = importlib.util.module_from_spec(_SPEC)
-# no skill/scripts/__pycache__: the hub packs every file under skill/ into the archive. pcfit puts
-# skill/scripts/ in front of sys.path and imports pcv by its bare name; both are taken back (pcfit
+# no skills/*/scripts/__pycache__: the hub packs every file under skills/ into the archive. pcfit puts
+# skills/hammerola-scan/scripts/ in front of sys.path and imports pcv by its bare name; both are taken back (pcfit
 # keeps its own reference), so a later test in this process finds neither.
 _bytecode, _path, _had_pcv = sys.dont_write_bytecode, list(sys.path), "pcv" in sys.modules
 sys.dont_write_bytecode = True
