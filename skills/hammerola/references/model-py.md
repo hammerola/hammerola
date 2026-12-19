@@ -228,7 +228,7 @@ board of the project, which the hub exports on every build
   own record.
 
   A `mesh` printable is held to the same — closed, one body, standing on a
-  face, thicker than the nozzle's line, a positive volume — but each failure is
+  face, a positive volume — but each failure is
   a `warning: printable '<key>' (a mesh) …` line in the log and not a refusal:
   the STL and the 3MF are published either way, so read those lines before
   calling the part printable. The interference gate does not measure a pair

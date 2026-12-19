@@ -27,12 +27,11 @@ rescued** — leave it the loosest. That is rescuing a bad print, not designing
 for one: an unnamed operation still does not exist.
 
 **A thin wall or an overhang is checked only by the part's own `checks()`.**
-The hub refuses a printable whose smallest overall dimension is under
-`checklib.minimum_feature()` — 0.8 mm, two lines of the 0.4 nozzle — and
-measures no wall inside it; the overhang area it logs (surface off the bed
-facing more than 45° below horizontal) is a number to compare between
-revisions, not a gate. A minimum that matters on THIS part is an `assert` in
-`checks()`: `checklib.thin_walls` measures the walls on sections you name,
+The hub refuses no part for being thin, however small; the overhang area it
+logs (surface off the bed facing more than 45° below horizontal) is a number to
+compare between revisions, not a gate. A minimum that matters on THIS part is
+an `assert` in `checks()`: `checklib.minimum_feature()` is 0.8 mm, two lines of
+the 0.4 nozzle, `checklib.thin_walls` measures the walls on sections you name,
 `checklib.unsupported_area` counts overhang past 45° by default. A fit takes its
 numbers from the measured offsets above.
 

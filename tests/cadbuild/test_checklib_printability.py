@@ -237,23 +237,21 @@ def test_the_build_half_never_calls_a_check_that_needs_the_authors_number():
     """Where the line between the gate and this module runs, made checkable.
 
     The gate holds what needs no number from the author -- a mesh that is not
-    watertight is wrong for every part there will ever be. These four need one:
+    watertight is wrong for every part there will ever be. These five need one:
     how much unsupported area THIS design tolerates, how thin ITS walls may be,
-    what tool drives its screws, how far its lid travels. Nothing in the build
-    half can know any of those, so nothing in the build half may call them --
-    it would have to invent the number, and a number invented on the author's
+    which nozzle and how many lines its thinnest feature is laid with, what
+    tool drives its screws, how far its lid travels. Nothing in the build half
+    can know any of those, so nothing in the build half may call them -- it
+    would have to invent the number, and a number invented on the author's
     behalf is exactly the false red this file argues against everywhere else.
-
-    `minimum_feature` is deliberately NOT in the set: it is a property of the
-    nozzle rather than of the design, and `printables.py` calls it to gate a
-    part whose whole body is thinner than a printed line.
     """
-    gated = {"unsupported_area", "thin_walls", "tool_access", "swept_clearance"}
+    gated = {"unsupported_area", "thin_walls", "minimum_feature", "tool_access",
+             "swept_clearance"}
     files = sorted(pathlib.Path(checklib.__file__).parent.rglob("*.py"))
     # BOTH ENDS OF THE SWEEP ARE ANCHORED, because either of them going empty
     # leaves a test that passes by looking at nothing: a walk that stops finding
     # the build half returns no files, and a check that gets renamed is no
-    # longer a name anybody could call. The four names are asked of the module
+    # longer a name anybody could call. The five names are asked of the module
     # rather than spelled twice -- a rename then fails here instead of quietly
     # emptying the set.
     assert {path.stem for path in files} >= {"gate", "printables", "checklib"}

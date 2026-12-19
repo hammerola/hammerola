@@ -13,7 +13,6 @@ import math
 
 from .artifacts import (ASSEMBLED_STEM, PREVIEW_SUFFIX, PRINT_VIEW_ID,
                         STL_ANGULAR_TOLERANCE, STL_TOLERANCE)
-from .checklib import minimum_feature
 from .errors import BuildError
 from .geometry import as_shape, drop_mesh
 from .parts import check_stem, exported_hardware_keys, printable_keys
@@ -142,20 +141,6 @@ def _volume_problem(volume):
     return None
 
 
-def _thin_problem(bbox_mm):
-    """The whole part has to be thicker than one extrusion width, or it prints
-    as a line or nothing. `minimum_feature()` is the nozzle default; a model
-    that knows its machine checks in checks()."""
-    thinnest = min(bbox_mm)
-    if thinnest < minimum_feature():
-        return (f"measures {bbox_mm} mm, so its smallest dimension is "
-                f"{thinnest:.3f} mm -- under the {minimum_feature():.3f} mm "
-                "this nozzle can lay down",
-                "The whole part is thinner than the thread it would be "
-                "printed with.")
-    return None
-
-
 Gated = collections.namedtuple(
     "Gated", "volume watertight pieces bed_area problems")
 
@@ -165,17 +150,16 @@ def _gate_mesh(mesh, *, measure_whole):
     on something. -> `Gated`: the facts, and every problem found as a
     `(fact, advice)` pair in the order the gates run.
 
-    `measure_whole` adds the two checks a solid has already passed on its
-    B-rep, before its STL existed (volume, and the box against one extrusion
-    width): a mesh has nothing before the STL, so they are made here, off the
-    triangles.
+    `measure_whole` adds the volume check a solid has already passed on its
+    B-rep, before its STL existed: a mesh has nothing before the STL, so it is
+    made here, off the triangles.
     """
     volume = float(mesh.volume)
     problems = []
     if measure_whole:
-        problems += filter(None, (
-            _volume_problem(volume),
-            _thin_problem([float(extent) for extent in mesh.extents])))
+        problem = _volume_problem(volume)
+        if problem:
+            problems.append(problem)
 
     watertight = bool(getattr(mesh, "is_watertight", False))
     if not watertight:
@@ -310,11 +294,6 @@ def _export_solid(name, obj, out_dir):
         "edges": len(shape.Edges()),
         "solids": len(shape.Solids()),
     }
-
-    # Gate part 1b -- on the exact box, which the mesh's would inflate.
-    problem = _thin_problem(measured["bbox_mm"])
-    if problem:
-        raise BuildError(_say(name, problem, warn_only=False))
 
     assembly = cq.Assembly(obj, name=name)
     step_path = out_dir / f"{name}.step"
