@@ -43,6 +43,7 @@ from src import app, onboarding
 from src.buildproc.limits import DEFAULT_LIMITS
 from src.cadbuild import checklib, checkunits
 from hammerola import hub as hub_client
+from hammerola import skill as client_skill
 from hammerola.skill import tree_digest
 from hammerola.unpack import extract
 
@@ -191,7 +192,7 @@ def test_the_skill_is_served_as_an_archive_carrying_its_entry_document(hub):
     reply = hub.get("/start/skill.tar.gz")
     assert reply.status_code == 200
     assert reply.headers["content-type"] == "application/gzip"
-    text = served_skill_files(hub)[onboarding.SKILL_ENTRY]
+    text = served_skill_files(hub)[f"hammerola/{onboarding.SKILL_ENTRY}"]
     # A Claude Code skill is recognised by the frontmatter of its entry
     # document, so a set served without it installs and never fires.
     assert text.startswith("---\n")
@@ -199,16 +200,16 @@ def test_the_skill_is_served_as_an_archive_carrying_its_entry_document(hub):
     assert "\ndescription: " in text
 
 
-def test_the_archive_the_hub_serves_is_the_skill_directory():
-    """Every file of `skill/`, under the path the reader's directory has to carry.
+def test_the_archive_the_hub_serves_is_the_skills_directory():
+    """Every file of `skills/`, under the path the reader's directory has to carry.
 
     The bytes the route hands back (`skill_bytes`), compared against the files
     on disk, exactly as the template's own archive is compared.
 
-    The entry document points at its references by relative path, so an archive
-    that carried only `SKILL.md` — or carried the references under a flattened
-    name — would install a document whose own links lead nowhere, and nothing
-    about it would look wrong until an agent followed one.
+    Each entry document points at its references by relative path, so an
+    archive that carried only the `SKILL.md` files — or carried the references
+    under a flattened name — would install documents whose own links lead
+    nowhere, and nothing about it would look wrong until an agent followed one.
     """
     with tarfile.open(fileobj=io.BytesIO(onboarding.skill_bytes()),
                       mode="r:gz") as tar:
@@ -217,22 +218,13 @@ def test_the_archive_the_hub_serves_is_the_skill_directory():
     on_disk = {name: path.read_bytes()
                for name, path in onboarding.skill_members()}
     assert served == on_disk
-    assert onboarding.SKILL_ENTRY in served, (
-        "the skill archive carries no entry document, so there is nothing for "
-        "an agent to be reading")
-    assert any(name.startswith("references/") for name in served), (
-        "the skill archive carries no references, and the whole reason it is "
-        "an archive rather than one file is that `SKILL.md` sends its reader "
-        "to them. `hammerola/skill.py:_prune` also takes its sweeping ground "
-        "from where the members of THIS archive land, so an archive without "
-        "them stops tidying the directory as well")
-    assert all(name.count("/") <= 1 for name in served), (
-        f"a member nested deeper than `references/<file>` "
-        f"({sorted(name for name in served if name.count('/') > 1)}): "
-        f"`_prune` sweeps exactly the directories members LAND IN, so a level "
-        f"the archive only passes through — `references/` once everything "
-        f"moved into `references/<topic>/` — stops being swept, and whatever "
-        f"an earlier version left there stays")
+    assert f"hammerola/{onboarding.SKILL_ENTRY}" in served, (
+        "the archive carries no entry document of the main skill, so there is "
+        "nothing for an agent to be reading")
+    assert any(name.startswith("hammerola/references/") for name in served), (
+        "the main skill carries no references, and the whole reason it is an "
+        "archive rather than one file is that `SKILL.md` sends its reader to "
+        "them")
 
 
 def test_the_manifest_states_the_digest_of_the_SKILL_IT_SERVES(hub, tmp_path):
@@ -252,10 +244,11 @@ def test_any_change_to_any_file_of_the_skill_changes_the_manifests_digest(
         tmp_path, monkeypatch, onboarding_cache_sandbox):
     """What tells a laptop that the hub's skill moved, with nothing raised by
     hand: an edited, added, renamed or removed reference each changes it."""
-    copy = tmp_path / "skill"
-    shutil.copytree(onboarding.SKILL_DIR, copy)
-    monkeypatch.setattr(onboarding, "SKILL_DIR", copy)
-    reference = copy / "references" / "brief.md"
+    copy = tmp_path / "skills"
+    shutil.copytree(onboarding.SKILLS_DIR, copy)
+    monkeypatch.setattr(onboarding, "SKILLS_DIR", copy)
+    references = copy / "hammerola" / "references"
+    reference = references / "brief.md"
 
     def stated():
         onboarding.skill_digest.cache_clear()
@@ -264,11 +257,13 @@ def test_any_change_to_any_file_of_the_skill_changes_the_manifests_digest(
     seen = [stated()]
     reference.write_bytes(reference.read_bytes() + b"one more line\n")
     seen.append(stated())
-    (copy / "references" / "added.md").write_text("new\n", encoding="utf-8")
+    (references / "added.md").write_text("new\n", encoding="utf-8")
     seen.append(stated())
-    reference.rename(copy / "references" / "renamed.md")
+    reference.rename(references / "renamed.md")
     seen.append(stated())
-    (copy / "references" / "added.md").unlink()
+    (references / "added.md").unlink()
+    seen.append(stated())
+    shutil.rmtree(copy / "hammerola-scan")
     seen.append(stated())
     assert len(set(seen)) == len(seen), seen
 
@@ -643,7 +638,7 @@ def test_the_skill_quotes_the_unit_ceilings_the_hub_actually_runs(hub):
     worker count is the same kind of claim: it is what "two run at once" is worth,
     and the reason to split a `checks()` into units. Neither number is derivable
     from the skill, and editing `src/cadbuild/checkunits.py` sends nobody to a
-    markdown file served out of `skill/`.
+    markdown file served out of `skills/`.
     """
     skill = one_text(served_skill_files(hub))
 
@@ -793,13 +788,13 @@ def test_what_the_two_directories_really_hold_is_servable():
     """...and the guard says yes to the trees that ship, so it is not a no-op
     the other way either.
 
-    The skill is held to the stricter rules of the two: it carries no hidden
+    The skills are held to the stricter rules of the two: they carry no hidden
     file, and `references/` is a directory a client has to be willing to make.
     """
     onboarding._refuse_unservable(onboarding.template_members(),
                                   onboarding.TEMPLATE_DIR, hidden_leaves=True)
     onboarding._refuse_unservable(onboarding.skill_members(),
-                                  onboarding.SKILL_DIR)
+                                  onboarding.SKILLS_DIR)
 
 
 def test_a_template_the_hub_cannot_serve_is_a_404_and_not_a_500(hub,
@@ -1119,8 +1114,6 @@ def test_the_two_keys_the_skill_command_follows_are_the_ones_the_hub_writes():
     unpacking, and a hub that renamed it would serve a set the client refuses to
     install.
     """
-    from hammerola import skill as client_skill
-
     document = onboarding.manifest(empty=True, google=False)
     assert client_skill.DIGEST_KEY == onboarding.SKILL_DIGEST_KEY
     assert client_skill.DIGEST_KEY in document
@@ -1128,16 +1121,16 @@ def test_the_two_keys_the_skill_command_follows_are_the_ones_the_hub_writes():
     assert document[client_skill.SKILL_KEY] == onboarding.SKILL_URL
     assert client_skill.ENTRY == onboarding.SKILL_ENTRY
 
-    # The fourth: the NAME in the frontmatter, by which the client tells an
-    # installation of this skill from somebody else's. It decides whether a
-    # directory may be swept of what the new version no longer ships, and it
-    # fails SILENTLY if it drifts — the install still works, the sweep just
-    # never runs again and a withdrawn reference sits there being read. So it
-    # is held against the document this hub actually serves.
-    assert client_skill.is_ours(
-        (onboarding.SKILL_DIR / onboarding.SKILL_ENTRY).read_text(encoding="utf-8")), (
-        "the skill this hub serves is not recognised by the client as this "
-        "skill, so `skill update` would never remove a withdrawn reference")
+    # The fourth: the NAME in the frontmatter, by which the client tells our
+    # skills from somebody else's. It decides which directories may be swept of
+    # what the new version no longer ships, and it fails SILENTLY if it
+    # drifts — the install still works, the sweep just never runs again and a
+    # withdrawn reference sits there being read. So every directory this hub
+    # ships is held against it.
+    assert client_skill.our_skills(onboarding.SKILLS_DIR) == sorted(
+        path.name for path in onboarding.SKILLS_DIR.iterdir()), (
+        "a skill this hub serves is not recognised by the client as ours, so "
+        "`skill update` would refuse it or never remove its withdrawn files")
 
 
 def test_the_keys_and_the_bytes_the_update_command_follows_are_the_hubs_own():

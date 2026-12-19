@@ -95,7 +95,7 @@ One row per part that drops voltage at current: linear regulators `(V_in − V_o
 isolated DC-DC `P_in − P_out`, the switcher from its efficiency, OR-ing and input diodes
 `V_F · I`, the polyfuse `I² · R` (self-heating lowers its hold current), mains-side
 divider resistors at maximum mains, LED resistors. The junction temperature by
-`analysis.md`, «A board: how hot the parts and the copper get»: a datasheet θ_JA was
+`references/analysis.md` of the skill `hammerola`, «A board: how hot the parts and the copper get»: a datasheet θ_JA was
 measured on a JEDEC board and does not carry over — use the θ_JB / θ_JC ladder there, and
 name the figure an estimate when the package-class number is all there is. Against
 T_J(max) and any thermal shutdown threshold.

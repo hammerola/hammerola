@@ -342,7 +342,7 @@ def test_update_still_installs_a_client_whose_changelog_it_cannot_read(
     assert "what changed:" not in capsys.readouterr().out
 
 
-STALE = "is out of date: run `hammerola skill update` and read it again"
+STALE = "are out of date: run `hammerola skill update` and read them again"
 
 
 def plant_old_skill() -> Path:
@@ -351,8 +351,8 @@ def plant_old_skill() -> Path:
     Under the HOME this directory's conftest substitutes, never the real one.
     """
     path = Path(skill.DEFAULT_PATH).expanduser()
-    path.mkdir(parents=True)
-    (path / skill.ENTRY).write_text(
+    (path / "hammerola").mkdir(parents=True)
+    (path / "hammerola" / skill.ENTRY).write_text(
         "---\nname: hammerola\ndescription: x\n---\n\n`hammerola commit`\n",
         encoding="utf-8")
     return path
@@ -374,7 +374,7 @@ def test_update_says_when_the_installed_skill_is_not_the_hubs(
 
     installed = plant_old_skill()
     assert main(["update"]) == 0
-    assert (f"the skill at {config.display_path(installed)} {STALE}"
+    assert (f"the skills at {config.display_path(installed)} {STALE}"
             in capsys.readouterr().out)
 
     assert main(["skill", "update"]) == 0

@@ -532,37 +532,43 @@
   from `templates/` next to it, both are copied to the root of the image by
   adjacent COPY lines, and two names that differ by a letter are how a COPY or an
   ignore rule ends up on the wrong one while each still resolves
-- `skill/` — instructions for an agent working in a MODEL's repository, not in
-  this one: a short `SKILL.md`, the `references/*.md` it sends its reader to, the
-  scripts they run (`scripts/`; among them the Python of
+- `skills/` — instructions for an agent working in a MODEL's repository, not in
+  this one: three Claude Code skills, a directory each, every one a short
+  `SKILL.md`, the `references/*.md` it sends its reader to and the scripts they
+  run (`scripts/`). `hammerola/` designs a part and publishes it on the hub;
+  `hammerola-kicad/` holds the owner's KiCad rules, gates and board scripts;
+  `hammerola-scan/` takes scans to numbers — the Python of
   `references/pointcloud.md` that takes scans out of Creality Scan, cleans,
-  registers and measures them), and `pcl/`, that reference's Rust tool, which the
-  reader builds on their own machine. Its sources sit beside `Cargo.toml` rather
-  than under `src/`, because the archive is one directory deep (a test holds it).
+  registers and measures them, and `pcl/`, that reference's Rust tool, which the
+  reader builds on their own machine (its sources sit beside `Cargo.toml`).
   THE DIRECTORY is what is served, as one deterministic archive at
-  `/start/skill.tar.gz` (`onboarding.skill_bytes`, built like the template's),
-  and `hammerola skill update` — and `hammerola login`, once the password is
-  accepted — unpacks it into `~/.claude/skills/hammerola/` and
-  REMOVES from the directories the archive writes into (every directory it puts
-  a file in) whatever the archive does not have — a reference withdrawn in
-  a later version would otherwise be found by `ls` and read as a rule that
-  still stands. Because it removes, it WRITES ONLY into a directory that does
-  not exist, is empty, or holds this skill's own entry document
-  (`skill.why_not_here`), and refuses anything else before the network: a
-  mistyped `--path` written into once would read as our installation to the
-  next run, which would then sweep somebody else's files. WHETHER A LAPTOP'S
-  COPY IS CURRENT IS DECIDED BY A DIGEST OF ITS FILES, never by a number
-  somebody raises: `hammerola/skill.tree_digest`, which the hub imports for the
-  manifest's `skill_digest` (`onboarding.skill_digest`), so any change to any
-  file of the skill changes it. Hidden files and `__pycache__` are left out on
-  both sides — the hub refuses to serve a hidden file, Finder drops `.DS_Store`
-  into the installed directory, and Python writes bytecode there beside a module
+  `/start/skill.tar.gz` with a top-level directory per skill
+  (`onboarding.skill_bytes`, built like the template's), and `hammerola skill
+  update` — and `hammerola login`, once the password is accepted — unpacks each
+  skill into `~/.claude/skills/<name>/`. A skill directory is OURS when the
+  `name:` in its `SKILL.md` is the directory's own name and is `hammerola` or
+  `hammerola-…` (`skill.is_ours`). In every skill it writes, it REMOVES whatever
+  the archive does not have, and a directory of ours the archive no longer
+  carries goes whole — a reference or a skill withdrawn in a later version would
+  otherwise be found by `ls` and read as a rule that still stands. Because it
+  removes, it WRITES ONLY into a skill directory that does not exist, is empty,
+  or is ours, refuses a `--path` that is itself one skill's directory, and
+  checks all of it before writing anything: a directory written into once would
+  read as ours to the next run, which would then sweep somebody else's files.
+  WHETHER A LAPTOP'S COPY IS CURRENT IS DECIDED BY A DIGEST OF ITS FILES, never by
+  a number somebody raises: `hammerola/skill.tree_digest` over our skill
+  directories, which the hub imports for the manifest's `skill_digest` over
+  `skills/` (`onboarding.skill_digest`), so any change to any file of any skill
+  changes it. Hidden files and `__pycache__` are left out on both sides, and the
+  sweep leaves them alone — the hub refuses to serve a hidden file, Finder drops
+  `.DS_Store` into the installed directory, `pcl/.target` is the reader's own
+  build, and Python writes bytecode there beside a module
   of the skill imported from it, which the image never carries. `manifest()` reads every file of the skill for it, so an unreadable
   one takes the whole `/start` document down to a 404; `ci/smoke.py` holds
   `/start` out of `START_ROUTES` because the archive route opens the same
-  files, leans on check (g), which requires `/app/skill/SKILL.md` and one of
-  the references by name, and opens the archive it serves to find the entry
-  document in it. What the skill exists to say, and what nothing else
+  files, leans on check (g), which requires `/app/skills/hammerola/SKILL.md` and
+  one of the references by name, and opens the archive it serves to find the
+  entry document `hammerola/SKILL.md` in it. What the skill exists to say, and what nothing else
   says anywhere: `build` fills the draft slot and leaves the project off the
   front page, `git push` of a commit is what makes a version exist, and finished
   work is pushed. The rest is the model contract (pointing at `model_template/`

@@ -1,6 +1,6 @@
 ---
 name: hammerola
-description: Design a 3D-printable part in CadQuery, or in SolidCraft through its MCP server, and publish it to a hammerola hub, which builds it from code; a project can also carry a KiCad schematic and board, drawn and routed through the Copperpour MCP server. Use for any part heading for a printer (bracket, mount, holder, cover, enclosure, jig), for a board published with a project, in a directory with a model.py or a hammerola project.json, and for failed builds and comments on a build. It also holds the owner's KiCad rules, gates and scripts: load it for ANY KiCad, PCB, schematic, symbol, footprint, library, 3D model, gerber, BOM/CPL, DRC or ERC request and for any .kicad_* file. Also for 3D-scanner output: several scans or a point cloud of a part, Creality Scan sessions, stitched and measured. Triggers include "спроектируй кронштейн", "сделай крышку", "деталь не лезет", "смоделируй в солидкрафте", "разведи плату", "опубликуй плату", "плата", "схема", "разводка", "шелк", "посадочное место", "гербер", "плата готова?", "проверь плату", "инструкция по сборке", "assembly guide", "3D print this", "publish the model", "hammerola", "сшей сканы", "облако точек", "point cloud", "склей проходы сканера", "выровнять сканы", "скан с нескольких сторон", "реверс по сканам", "смоделировать по облаку точек", "Creality Scan".
+description: Design a 3D-printable part in CadQuery, or in SolidCraft through its MCP server, and publish it to a hammerola hub, which builds it from code; a project can also carry a KiCad schematic, board and Gerbers published beside the model. Use for any part heading for a printer (bracket, mount, holder, cover, enclosure, jig), for publishing a board with a project, in a directory with a model.py or a hammerola project.json, and for failed builds and comments on a build. The owner's KiCad rules are the skill hammerola-kicad, scans and point clouds the skill hammerola-scan. Triggers include "спроектируй кронштейн", "сделай крышку", "деталь не лезет", "смоделируй в солидкрафте", "опубликуй плату", "инструкция по сборке", "assembly guide", "3D print this", "publish the model", "hammerola".
 ---
 
 # hammerola
@@ -11,7 +11,7 @@ downloads on a permanent URL. You drive it with `hammerola` and need no CAD
 kernel. A project can also carry a KiCad design — schematic, board, its 3D
 model, Gerbers — which you draw and route yourself in KiCad through the
 Copperpour MCP server and publish beside the model (`references/boards.md`),
-under the owner's KiCad rules, gates and scripts (`references/kicad.md`).
+under the owner's KiCad rules, gates and scripts (the skill `hammerola-kicad`).
 
 A note in brackets is a case from another project. It shows why a rule
 exists; nothing in it is a fact or a decision about the part in front of you.
@@ -31,13 +31,11 @@ else sits beside it and is read at the moment it applies — the files are in
 | A wire, lead, cable or harness in the model: from a terminal to a driver, a jumper, an antenna cable | `references/wires.md` |
 | Modelling the part in SolidCraft through its MCP server instead of CadQuery | `references/solidcraft.md` |
 | Putting a dimension on the drawing: shrinkage, minimum walls, orientation, horizontal holes, fasteners | `references/printing.md` |
-| Rebuilding a part from a 3D scan or a point cloud of it, or from an STL whose CAD source is lost | `references/scan.md` |
-| Several scans of a part to stitch, a point cloud, Creality Scan sessions: one registered, cleaned cloud in the part's frame, its planes, sections and face maps, and the caliper readings to ask for — before `references/scan.md` | `references/pointcloud.md` |
+| Rebuilding a part from a 3D scan, a point cloud or several scans to stitch, Creality Scan sessions, or an STL whose CAD source is lost | the skill `hammerola-scan` |
 | Whether the part holds a load, where it bends, how it rings, heats up or lets a fluid through; how hot a board and its enclosure run, what a trace carries, whether a snap-fit snaps or a board fits its enclosure — computed on your machine | `references/analysis.md` |
 | A file published beside the model: document, drawing, PDF, picture, report, or any file to hand over (DXF, STEP, CSV) | `references/documents.md` |
 | Assembly instructions for the product: an IKEA/LEGO-style PDF of numbered steps, drawn from the model | `references/instructions.md` |
-| Any KiCad work: a schematic, symbols and footprints, placement, routing, silkscreen, DRC/ERC, «плата готова?», «проверь схему», a panel, fab outputs — the owner's rules, gates and scripts | `references/kicad.md` |
-| A part's rating or datasheet to cite, an SMD marking to decode; alternatives for a part from JLCPCB's stock | `references/datasheets.md`, `references/parts-search.md` |
+| Any KiCad work: a schematic, symbols and footprints, placement, routing, silkscreen, DRC/ERC, «плата готова?», «проверь схему», a panel, fab outputs; a part's rating or datasheet to cite, an SMD marking; alternatives from JLCPCB's stock | the skill `hammerola-kicad` |
 | Publishing a schematic, a board, its 3D model, Gerbers, a part's datasheet; a board of the project placed in the model (an enclosure, a stack of boards) | `references/boards.md` |
 | Starting a project, fetching a revision back, removing one, setting up a machine | `references/cli.md` |
 

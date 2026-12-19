@@ -1,4 +1,4 @@
-"""`skill/scripts/creep.py`: air gap and creepage between two isolation groups on a `dump.py` board JSON.
+"""`skills/hammerola-kicad/scripts/creep.py`: air gap and creepage between two isolation groups on a `dump.py` board JSON.
 
 Pinned here, on hand-written boards of a 40 x 40 mm outline whose holes are the cut-outs:
 
@@ -11,7 +11,7 @@ Pinned here, on hand-written boards of a 40 x 40 mm outline whose holes are the 
     computed above both --near and --creep;
   * class:Default holds the nets in no other class, as KiCad 10 names every net's classes "X,Default".
 
-The script needs shapely (requirements.txt, for the hub's solder) and is loaded from `skill/scripts/` by path;
+The script needs shapely (requirements.txt, for the hub's solder) and is loaded from `skills/hammerola-kicad/scripts/` by path;
 nothing here needs KiCad.
 """
 
@@ -24,9 +24,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-_SPEC = importlib.util.spec_from_file_location("skill_creep", ROOT / "skill" / "scripts" / "creep.py")
+_SPEC = importlib.util.spec_from_file_location("skill_creep", ROOT / "skills" / "hammerola-kicad" / "scripts" / "creep.py")
 creep = importlib.util.module_from_spec(_SPEC)
-# no skill/scripts/__pycache__: the hub packs every file under skill/ into the archive
+# no skills/*/scripts/__pycache__: the hub packs every file under skills/ into the archive
 _bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
 _SPEC.loader.exec_module(creep)
 sys.dont_write_bytecode = _bytecode

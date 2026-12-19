@@ -1,4 +1,4 @@
-"""`skill/scripts/drc.sh`: the schematic parity check runs only with `<name>.kicad_sch` beside the board, and its
+"""`skills/hammerola-kicad/scripts/drc.sh`: the schematic parity check runs only with `<name>.kicad_sch` beside the board, and its
 count is printed only when kicad-cli actually compared the two. kicad-cli is a stub written here."""
 
 import json
@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[1] / "skill" / "scripts" / "drc.sh"
+SCRIPT = Path(__file__).resolve().parents[1] / "skills" / "hammerola-kicad" / "scripts" / "drc.sh"
 
 FAKE_KICAD_CLI = f"""#!{sys.executable}
 import json, os, sys

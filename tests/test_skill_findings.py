@@ -1,4 +1,4 @@
-"""`skill/scripts/findings.py`: the filter a layout agent runs over its DRC and geometry-gate reports.
+"""`skills/hammerola-kicad/scripts/findings.py`: the filter a layout agent runs over its DRC and geometry-gate reports.
 
 Pinned here:
 
@@ -7,7 +7,7 @@ Pinned here:
   * every filter must hold, each for some item of the finding, and a geometry finding has no ref;
   * `--by` counts a finding once under each ref or net it names, "-" for an item without one.
 
-The script is stdlib-only and is loaded from `skill/scripts/` by path; nothing here needs KiCad.
+The script is stdlib-only and is loaded from `skills/hammerola-kicad/scripts/` by path; nothing here needs KiCad.
 """
 
 import importlib.util
@@ -18,9 +18,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-_SPEC = importlib.util.spec_from_file_location("skill_findings", ROOT / "skill" / "scripts" / "findings.py")
+_SPEC = importlib.util.spec_from_file_location("skill_findings", ROOT / "skills" / "hammerola-kicad" / "scripts" / "findings.py")
 findings = importlib.util.module_from_spec(_SPEC)
-# no skill/scripts/__pycache__: the hub packs every file under skill/ into the archive
+# no skills/*/scripts/__pycache__: the hub packs every file under skills/ into the archive
 _bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
 _SPEC.loader.exec_module(findings)
 sys.dont_write_bytecode = _bytecode

@@ -99,24 +99,25 @@ write one into a repository.
 ```sh
 mkdir -p ~/.local/bin
 curl -fsSL <hub>/start/hammerola -o ~/.local/bin/hammerola && chmod +x ~/.local/bin/hammerola
-hammerola login <hub>         # also writes this skill into ~/.claude/skills/hammerola/
+hammerola login <hub>         # also installs the skills into ~/.claude/skills/
 ```
 
 Behind a password proxy, add `-u <login>` to the `curl` line (curl asks the
 password); `hammerola login` notices the proxy and asks its login and password.
 
-The client installs the skill — `login` does, once the token is accepted —
-and updates it: `hammerola skill` compares a digest of the installed files with
-the hub's, `hammerola skill update` writes the hub's copy over the whole
-directory — the file you are reading and every file beside it — and removes
-what the new version no longer ships. A stale
+The hub ships three skills: `hammerola` (this one), `hammerola-kicad` and
+`hammerola-scan`. The client installs them (`login` does, once the token is
+accepted) and updates them: `hammerola skill` compares one digest of all
+their installed files with the hub's, `hammerola skill update` writes the hub's
+copy over each skill's whole directory in `~/.claude/skills/` and removes what
+the new version no longer ships, a skill the hub no longer ships included. A stale
 skill teaches commands that no longer exist; the client says so only from
 `hammerola update`, from the refusal of a client older than the hub, and from
 a verb that is gone, so ask `hammerola skill` when you start on a project.
-Installed somewhere else? Pass `--path DIR`, or both verbs act on a directory
-nobody reads. `hammerola update` replaces the client, which `build` refuses
-when older than the hub, and says when the skill in
-`~/.claude/skills/hammerola/` is stale.
+Installed somewhere else? Pass `--path DIR`, the directory the skills' own
+directories are in, or both verbs act on a directory nobody reads. `hammerola update` replaces the client, which `build` refuses
+when older than the hub, and says when the skills in
+`~/.claude/skills/` are stale.
 
 `login` asks for the personal token at the terminal and stores it 0600 in
 `~/.config/hammerola/env`, and for git, as the header it sends to the hub, 0600

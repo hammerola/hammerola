@@ -21,7 +21,7 @@ log in `docs/SPEC.md`).
   the report note names which. A part with no known price gets a blank, never a guess.
   Extended parts add a setup fee per unique part — a column, not a price adjustment.
 - **Questions once, early, batched** (step 1), through `AskUserQuestion`; the question
-  ends the turn (`SKILL.md`). In a non-interactive run: engineering defaults, every
+  ends the turn (the skill `hammerola`, `SKILL.md`). In a non-interactive run: engineering defaults, every
   assumption listed in the report note.
 - **Deliverable: a CSV**, English values, Russian notes; Chinese descriptions translated
   to English. HTML only when the owner asks (`~/.claude/CLAUDE.md`).

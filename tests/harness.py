@@ -813,7 +813,7 @@ def push(hub, work, pid, *refspecs, extra=()):
 
 
 # -- the skill, which is a DIRECTORY -----------------------------------------
-# The hub serves `skill/` as one archive (`onboarding.skill_bytes`), so a test
+# The hub serves `skills/` as one archive (`onboarding.skill_bytes`), so a test
 # pinning a sentence of the instructions has to look in every document of the
 # set: a rule that moved from the entry document into `references/` is the same
 # rule and must go on being pinned, while a pin aimed at one file would stop
@@ -842,14 +842,14 @@ def served_skill_files(hub) -> dict:
 
 
 def one_text(files: dict) -> str:
-    """Every document of a skill as one string, entry document first.
+    """Every document of the skills as one string, each skill's entry document first.
 
     For a pin that is about what the skill SAYS rather than about where it says
     it. Joined with a blank line, so a pattern anchored to a line start still
     matches the first line of each file.
     """
-    ordered = sorted(files,
-                     key=lambda name: (name != onboarding.SKILL_ENTRY, name))
+    ordered = sorted(files, key=lambda name: (
+        name.rsplit("/", 1)[-1] != onboarding.SKILL_ENTRY, name))
     return "\n\n".join(files[name] for name in ordered)
 
 

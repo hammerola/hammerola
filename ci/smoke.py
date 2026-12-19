@@ -25,7 +25,7 @@ carries the code, starts on its own and is packaged as this repo says.
       the image still starts and `/health` still answers.
 * (h) the three `/start` files are served by this image, and the skill archive holds the
       document an agent reads. All three are assembled per request (the client zipapp from
-      `hammerola/`, the template tarball from `model_template/`, the skill from `skill/`), so
+      `hammerola/`, the template tarball from `model_template/`, the skills from `skills/`), so
       (g) cannot cover them by path.
 * (i) the build wrapper (`python -s -m src.buildproc.wrapper`, spawned by the hub for every
       push) resolves from /app as the `app` account and its rlimits really go on. The suite
@@ -202,11 +202,16 @@ REQUIRED_PATHS = [
     # route; this row names the missing file, (h) names the answer a visitor gets.
     # SKILL.md also survives `.dockerignore`'s root-only `*.md` rule; widening it to
     # `**/*.md` would fail this row.
-    "/app/skill/SKILL.md",
+    "/app/skills/hammerola/SKILL.md",
     # ...and one of the references SKILL.md sends its reader to, which that same widened rule
-    # would take while leaving the row above green: the skill is served as the whole directory
-    # and an agent that followed the name would find nothing. Keep in step with skill/.
-    "/app/skill/references/brief.md",
+    # would take while leaving the row above green: the skills are served as whole directories
+    # and an agent that followed the name would find nothing. Keep in step with skills/.
+    "/app/skills/hammerola/references/brief.md",
+    # ...and the entry of every other skill of the set: an image without one serves an
+    # archive without it, and every client then removes that skill as withdrawn.
+    # tests/test_smoke_parsing.py holds these rows to the directories under skills/.
+    "/app/skills/hammerola-kicad/SKILL.md",
+    "/app/skills/hammerola-scan/SKILL.md",
     "/app/model_template/model.py",
     # Hidden, so easy for a COPY or an ignore rule to drop silently, and the template would
     # then be served without it.
@@ -326,12 +331,12 @@ SKILL_URL = "/start/skill.tar.gz"
 START_ROUTES = [SKILL_URL, "/start/hammerola", "/start/template.tar.gz"]
 
 # ...and the one question about what is INSIDE an archive, reported under this key beside the
-# routes. The skill is a directory (`src/onboarding.skill_bytes`): an image whose `COPY` or
-# `.dockerignore` dropped `skill/` serves an archive that unpacks to nothing, which answers 200
-# with a body and passes the row above. So the probe opens it and finds the entry document.
-# The entry's name is the gate's own literal, like every path above; tests/test_smoke_parsing.py
-# compares it with `src/onboarding.py`'s.
-SKILL_ENTRY = "SKILL.md"
+# routes. The skills are directories (`src/onboarding.skill_bytes`): an image whose `COPY` or
+# `.dockerignore` dropped `skills/` serves an archive that unpacks to nothing, which answers 200
+# with a body and passes the row above. So the probe opens it and finds the entry document of
+# the main skill. The entry's path is the gate's own literal, like every path above;
+# tests/test_smoke_parsing.py compares it with `src/onboarding.py`'s.
+SKILL_ENTRY = "hammerola/SKILL.md"
 SKILL_ARCHIVE_KEY = "skill-archive"
 SKILL_ARCHIVE_TARGET = "{} carries {}".format(SKILL_URL, SKILL_ENTRY)
 
@@ -1786,7 +1791,7 @@ def check_start_routes(name):
     """(h) The `/start` routes answer, asked of the container running the image's own command.
 
     One of the two checks that make a request, (j) being the other; all three files are
-    assembled from `hammerola/`, `model_template/` and `skill/` per request, so this is the only
+    assembled from `hammerola/`, `model_template/` and `skills/` per request, so this is the only
     way to check them. The last row is about the CONTENTS of one of them (SKILL_ARCHIVE_TARGET).
 
     No `blocked` parameter: it execs into check (e)'s container, and if that container is gone
@@ -1862,8 +1867,8 @@ def check_start_routes(name):
     else:
         rows.append((SKILL_ARCHIVE_TARGET, (
             "{}.\n"
-            "  The skill is a DIRECTORY built into an archive per request, so an image that "
-            "lost `skill/` or part of it still serves something at that route. What this row "
+            "  The skills are DIRECTORIES built into an archive per request, so an image that "
+            "lost `skills/` or part of it still serves something at that route. What this row "
             "says is that the archive holds the document an agent reads".format(
                 seen[SKILL_ARCHIVE_KEY]))))
     return rows

@@ -1,4 +1,4 @@
-"""`skill/scripts/delta.py`: what a layout agent is told after each batch of board edits.
+"""`skills/hammerola-kicad/scripts/delta.py`: what a layout agent is told after each batch of board edits.
 
 Pinned here:
 
@@ -10,7 +10,7 @@ Pinned here:
   * a gate finding geocheck.py marks advisory (jog, loop, detour) is listed but stays out of the count;
   * a state file kept for another board is refused and left as it was.
 
-The script is stdlib-only and is loaded from `skill/scripts/` by path; nothing here needs KiCad.
+The script is stdlib-only and is loaded from `skills/hammerola-kicad/scripts/` by path; nothing here needs KiCad.
 """
 
 import importlib.util
@@ -21,9 +21,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-_SPEC = importlib.util.spec_from_file_location("skill_delta", ROOT / "skill" / "scripts" / "delta.py")
+_SPEC = importlib.util.spec_from_file_location("skill_delta", ROOT / "skills" / "hammerola-kicad" / "scripts" / "delta.py")
 delta = importlib.util.module_from_spec(_SPEC)
-# no skill/scripts/__pycache__: the hub packs every file under skill/ into the archive
+# no skills/*/scripts/__pycache__: the hub packs every file under skills/ into the archive
 _bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
 _SPEC.loader.exec_module(delta)
 sys.dont_write_bytecode = _bytecode
