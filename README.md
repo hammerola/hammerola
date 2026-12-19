@@ -128,7 +128,7 @@ mkdir -p ~/.local/bin
 curl -fsSL <hub>/start/hammerola -o ~/.local/bin/hammerola && chmod +x ~/.local/bin/hammerola
 hammerola login <hub>   # once per machine; the personal token is prompted for (the hub's
                         # page, account menu, Personal token), then the agent
-                        # instructions go into ~/.claude/skills/hammerola/
+                        # instructions go into ~/.claude/skills/hammerola*/
 ```
 
 The instructions are a directory — a short `SKILL.md` an agent keeps in front of
@@ -563,8 +563,8 @@ the hub cannot draw, a missing sheet or one outside the project, a `.glb`
 committed beside a board of its name — each is a 422 naming the entry, and
 nothing is skipped in silence. The complete rules, with the `kicad-cli` lines
 for the Gerbers and the frame `kicadboard` places a board in, are written for the
-agent that lays a project out: `skill/references/documents.md` and
-`skill/references/boards.md`.
+agent that lays a project out: `skills/hammerola/references/documents.md` and
+`skills/hammerola/references/boards.md`.
 
 ## Running a hub
 

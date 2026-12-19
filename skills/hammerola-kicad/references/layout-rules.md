@@ -356,7 +356,7 @@ Fix by moving vias and parts first; add bends only where nothing can move.
 - Routing a net by hand, rerouting one, or making room for one: the MCP server `pns`
   (`scripts/pns_mcp.py`), KiCad 10.0.7's interactive router on a copy of the saved board in
   docker. It is registered once per machine with
-  `claude mcp add --scope user pns -- python3 ~/.claude/skills/hammerola/scripts/pns_mcp.py`;
+  `claude mcp add --scope user pns -- python3 ~/.claude/skills/hammerola-kicad/scripts/pns_mcp.py`;
   the first `open_board` builds its image on the docker host (about half an hour), and a
   changed `pns_bridge.py` rebuilds in under a minute.
   - Order: save the board in KiCad → `open_board` on the saved `.kicad_pcb` → `delete_net_routing`
@@ -490,7 +490,7 @@ A board with pours is not routed until these checks are measured on the saved bo
 These replace kicad-pcb rules 1, 5 and 10 and add rules 11 and 12.
 
 1. **Never edit .kicad_pcb directly** — all changes go through MCP tools (Channel 4 in
-   `references/kicad.md`, `scripts/put.py` included, is not a direct edit)
+   `SKILL.md`, `scripts/put.py` included, is not a direct edit)
 5. **Check DRC before finishing** — run `run_drc()` and resolve all errors; DRC is
    necessary, not sufficient: finish against "Layout definition of done"
 10. **Signal-layer pours last** — plane layers and spec-required pours are declared before

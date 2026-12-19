@@ -34,7 +34,7 @@ from ci.smoke import (BROTLI_MARK, BROTLI_NODE, BROTLI_PROBE_SOURCE, BROTLI_SCRI
                       BUILD_MARK, BUILD_PROBE_SOURCE, BUILD_TARGETS, CAD_SENTINEL,
                       COMPRESS_MARK, COMPRESS_PROBE_SOURCE, EXPECTED_TARGETS, GIT_HOOK,
                       GIT_MARK, GIT_POST_HOOK, GIT_PROBE_SOURCE, GIT_TARGETS, GIT_URL,
-                      OTP_PATTERN, SMOKE_ADMIN, SMOKE_PASSWORD,
+                      OTP_PATTERN, REQUIRED_PATHS, SMOKE_ADMIN, SMOKE_PASSWORD,
                       SKILL_ARCHIVE_KEY, SKILL_ENTRY, SKILL_URL,
                       START_MARK, START_ORIGIN, START_PROBE_SOURCE,
                       START_ROUTES, TOKEN_HEADER, VIEWGLB_MARK, VIEWGLB_PROBE_SOURCE,
@@ -233,7 +233,31 @@ def test_the_gate_opens_the_skill_archive_by_the_hubs_own_names():
     reports a healthy image's skill as broken (a wrong path or entry name).
     """
     assert SKILL_URL == onboarding.SKILL_URL
-    assert SKILL_ENTRY == onboarding.SKILL_ENTRY
+    assert SKILL_ENTRY == f"hammerola/{onboarding.SKILL_ENTRY}"
+
+
+def test_the_gate_requires_the_entry_of_every_skill_the_hub_serves():
+    """An image that lost one skill serves an archive without it, and every
+    client then removes that skill as withdrawn: check (g) names each entry."""
+    required = {path for path in REQUIRED_PATHS
+                if path.startswith("/app/skills/")
+                and path.endswith(f"/{onboarding.SKILL_ENTRY}")}
+    assert required == {f"/app/skills/{directory.name}/{onboarding.SKILL_ENTRY}"
+                        for directory in onboarding.SKILLS_DIR.iterdir()
+                        if directory.is_dir()}
+
+
+def test_the_gate_requires_every_pcl_binary_the_hub_serves():
+    """A binary dropped from `bin/`, or one the gate forgot, would otherwise
+    leave a scan skill with no `pcl` for some machine and every check green."""
+    scan = onboarding.SKILLS_DIR / "hammerola-scan" / "bin"
+    on_disk = {path.relative_to(scan).as_posix()
+               for path in scan.rglob("*")
+               if path.is_file() and path.name != "SOURCES.sha256"}
+    required = {path[len("/app/skills/hammerola-scan/bin/"):]
+                for path in REQUIRED_PATHS
+                if path.startswith("/app/skills/hammerola-scan/bin/")}
+    assert required == on_disk
 
 
 def test_the_onboarding_probe_reports_the_archive_row_the_gate_declares():

@@ -9,8 +9,8 @@ itself, and every other kind of file published beside the model, is in
 
 The schematic and the board are yours to draw, place and route, in KiCad 10
 through the Copperpour MCP server: its `mcp__copperpour__*` tools, every
-toolset loaded at start (`references/copperpour-gaps.md`). Load Copperpour's rules (the
-skill `konnect`) and read the owner's rules, `references/kicad.md`, together with the
+toolset loaded at start (`references/copperpour-gaps.md` of the skill `hammerola-kicad`). Load Copperpour's rules (the
+skill `konnect`) and read the owner's rules, the skill `hammerola-kicad`, together with the
 skill for the step:
 `kicad-schematic`, `kicad-pcb`, `kicad-library`, `kicad-review` or
 `kicad-manufacture`. The owner's agents take the long parts:

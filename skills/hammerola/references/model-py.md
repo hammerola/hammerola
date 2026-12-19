@@ -3,14 +3,20 @@
 Read when writing or changing `model.py`: what the hub requires of it, and
 which CadQuery operations fail quietly.
 
-Contents: CadQuery traps — hollowing, fillets, coincident faces, a shelf made
-by union, mirrored bounds, a mesh that is not watertight · the contract — `parts()`, the record types, `views`,
-`checks()`, what `checklib` offers, the artifacts a build leaves.
+Contents: CadQuery traps — hollowing, fillets, flush cuts, a shelf made by
+union, mirrored bounds, loft and taper, screw bosses, a mesh that is not
+watertight · the
+contract — `parts()`, the record types, `views`, `checks()`, what `checklib`
+offers, the artifacts a build leaves.
 
 ## CadQuery, where it bites
 
-**Hollow with a boolean, not with `.shell()`**, which fails on tapered bodies,
-lofts, unions of primitives and anything carrying many fillets:
+**Hollow with a boolean rather than `.shell()`.** On cadquery 2.8.0 `.shell()`
+failed on 28 of 32 lofts and on 5 of 6 tapered stars and irregular outlines,
+and on a box with every edge filleted it returned an invalid, leaking body
+without raising. A plain box, a box with rounded vertical edges, a union of a
+box with a cylinder or with two more boxes, and a tapered box it hollowed
+cleanly. The boolean does not depend on what the body is:
 
 ```python
 outer = (cq.Workplane("XY")
@@ -24,19 +30,20 @@ inner = (cq.Workplane("XY")
 body = outer.cut(inner)
 ```
 
-`.shell()` only on a single simple primitive with one wall thickness all round.
-
-**Fillet before you cut, largest radius first.** The same fillet that succeeds
-on a clean primitive fails on edges left by holes, slots and pockets. Chamfers
-too.
+**Fillet the largest radius first.** On a 40×30×8 plate the vertical edges
+took R5 and then the top edges R1 or R3; with the top edges filleted first, R5
+failed both times with `BRep_API: command not done`. Cutting before filleting
+did not hurt: corner holes or a pocket cut first, then a fillet over their rims,
+built 4 of 4.
 
 **Never wrap a fillet in a `try/except` that shrinks the radius until it
 works.** A failing fillet says the radius or the geometry is wrong, and the
 `except` publishes a radius nobody chose with a log saying the build passed.
 
-**Overshoot a cut meant to pass just through a face by 0.01 mm.** Coplanar
-faces make invalid, non-watertight bodies; the log shows it (`valid, volume …
-cm3, watertight, one body`). Fix the boolean.
+**A cut or a union flush with a face needs no overshoot.** A pocket flush with
+the top, a box and a hole cut exactly through the thickness, a notch flush with
+two faces and unions on a shared face or with coplanar tops all came out valid,
+watertight and of the exact volume, 7 of 7.
 
 **A shelf is cut, not unioned.** A union cannot lower material that is already
 there: a ledge unioned into a solid blank leaves the blank as it was and
@@ -57,15 +64,41 @@ the counterbore and the countersink.
 **A positive `taper` in `.extrude()` narrows the shape**, a negative one flares
 it — silently, either way.
 
-**`.loft()` is fragile.** For a profile and a scaled copy use
-`.extrude(taper=…)`; keep loft for genuinely different profiles.
+**`.loft()` holds: reach for it, `.sweep()` and splines wherever the shape is
+not a prism** — a funnel from a round inlet into a slot, a grip, a transition
+between two profiles. On cadquery 2.8.0 sixteen pairs of sections — circle into
+rectangle, hexagon into octagon, a star, a slot, a 60-point outline into 45
+points, an outline into its own offset — lofted smooth and ruled into 32 valid,
+watertight solids that each took a hole and a union; where the mid-height
+section was known in advance, the loft's matched it within 0.25 %. What does
+break:
 
-**A screw boss is pushed, drawn and extruded, then drilled**, so the hole is cut
-in the boss rather than through the wall under it:
+- **Two many-point outlines with different vertex counts**, such as a traced
+  silhouette and its offset: the kernel pairs the vertices itself, pairs them
+  wrong, and the wall folds through itself — `StdFail_NotDone`, or worse a
+  solid that passes `isValid()` with a section 10–19 % too large. Resample both
+  outlines to one point count before lofting, and section the result at
+  mid-height against the area you expect.
+- **`.shell()` on a loft** failed on 28 of those 32; hollow it with a boolean
+  (above).
+- **Time follows the point count**: an 876-point outline took 10 s, 1738
+  points 53 s. Simplify a traced outline first.
+
+**`.extrude(taper=…)` is no safer stand-in.** Where the draft would close the
+outline up before the top, it still returns a valid solid, of the wrong shape:
+a star of radii 16 and 7 mm drafted 20° over 20 mm came back with a 242 mm²
+top face and its mid-height section 9 % too large.
+
+**Drill a screw boss from its own top, to its own depth.** `.extrude()` leaves
+the workplane where it was, and `.hole()` bores down from the workplane: drilled
+straight after the extrude, the hole goes through the floor under the boss and
+leaves the boss solid. `.faces(">Z")` is no way up either: inside a box it
+lands on the rim of the walls. Lift the workplane by the boss's height:
 
 ```python
 .pushPoints(SEATS).circle(BOSS_OD / 2).extrude(BOSS_H)
-.pushPoints(SEATS).hole(SCREW_D + FIT_CLEARANCE)
+.workplane(offset=BOSS_H)
+.pushPoints(SEATS).hole(SCREW_D + FIT_CLEARANCE, BOSS_H)
 ```
 
 ## The contract with model.py

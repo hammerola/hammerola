@@ -213,7 +213,7 @@ rebuilt from the scan alone.
 - Threads on small holes: a striped wall, a fit with high σ. Size from the
   crest diameter: a crest of 5.1–5.2 rules out M5, so it is M6×1.
 
-Every number goes into the model with its provenance (`SKILL.md`): a fitted
+Every number goes into the model with its provenance (the skill `hammerola`, `SKILL.md`): a fitted
 value is a line in `ref/measurements.md` — what was fitted, on which file, the
 value, σ and the number of points — cited by `checklib.measured`. A reading
 that turned out wrong stays in that file, marked wrong, with what showed it: a
@@ -273,7 +273,7 @@ not a report written at the end. After every group of features:
    form, a spot is a feature missing.
 3. Fix the design there — the profile, the radius, the missing feature — not
    the symptom. Then leave a check in `checks()` that would have caught it,
-   measuring the built solid (`references/checks.md`): probe down a column
+   measuring the built solid (`references/checks.md` of the skill `hammerola`): probe down a column
    with `checklib.material_at` and compare where material starts with the
    fitted plane; sweep across an opening at several positions and require
    clear air; probe just inside and just outside a wall at the height that
