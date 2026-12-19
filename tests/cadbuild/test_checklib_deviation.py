@@ -451,15 +451,19 @@ def test_a_scan_wound_inside_out_reads_as_one_wound_right():
     """Turned whole, its normals are turned back; turned in a patch, it is wound
     alike first. Nothing else in the report moves either way.
 
-    The patch is a quarter of the bottom face, which is one piece joined by
-    shared edges: wound alike, a piece keeps the winding most of it has.
+    The patch is a square of the bottom face, one piece joined by shared
+    edges, round the piece's first face, where its walk starts: wound alike
+    from there the piece would come out as the patch is, and it keeps the
+    winding most of its faces have instead.
     """
     cq, numpy, trimesh = _cq(), _numpy(), _trimesh()
     model, scan, _ = _wall(cq, 0.6)
     whole = trimesh.Trimesh(scan.vertices, scan.faces[:, [0, 2, 1]], process=False)
     patched = numpy.array(scan.faces)
     centre = scan.vertices[patched].mean(axis=1)
-    patch = (centre[:, 2] < -0.49) & (centre[:, 0] < -5)
+    bottom = centre[:, 2] < -0.49
+    start = centre[numpy.flatnonzero(bottom)[0], :2]
+    patch = bottom & (numpy.abs(centre[:, :2] - start).max(axis=1) < 5)
     patched[patch] = patched[patch][:, [0, 2, 1]]
 
     def read(mesh):
@@ -508,33 +512,100 @@ def test_what_the_model_lacks_altogether_is_beyond_on_its_side():
         plain.within[0.1] * scan.area / (scan.area - out["area"] - into["area"]))
 
 
+def test_the_side_beyond_is_the_winding_and_not_the_nearest_face():
+    """Deep in a box, nearest the floor of a second body that overlaps it.
+
+    That floor lies inside the box's material and the points are below it, so
+    read by the nearest face they are outside, +3 mm; they are in the box, as
+    the winding and the kernel both say.
+    """
+    cq, numpy, trimesh = _cq(), _numpy(), _trimesh()
+    box = cq.Workplane("XY").box(40, 30, 10)
+    model = cq.Compound.makeCompound(
+        [box.val(), cq.Workplane("XY").box(4, 4, 4).translate((0, 0, 5)).val()])
+    patch = trimesh.Trimesh([[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]],
+                            [[0, 1, 2], [0, 2, 3]], process=False)
+
+    _, report = checklib.deviation(trimesh.util.concatenate([_mesh(box), patch]),
+                                   model, 0.1, search_mm=2.0)
+
+    assert (report.beyond["in_model"]["count"],
+            report.beyond["out_of_model"]["count"]) == (4, 0)
+    solid = checklib.material_at(model)
+    assert all(solid(*corner) for corner in patch.vertices)
+
+
+def _sheet(step, half, rise):
+    """A scan of the top of a 20 x 20 x 5 box: a grid `step` apart over
+    +-`half` mm, each point raised by `rise(x, y)` mm."""
+    numpy, trimesh = _numpy(), _trimesh()
+    grid = numpy.arange(-half, half + step / 2, step)
+    x, y = (axis.reshape(-1) for axis in numpy.meshgrid(grid, grid))
+    n = len(grid)
+    cell = (numpy.arange(n - 1)[:, None] * n + numpy.arange(n - 1)).reshape(-1)
+    faces = numpy.concatenate([numpy.stack([cell, cell + 1, cell + n], 1),
+                               numpy.stack([cell + 1, cell + n + 1, cell + n], 1)])
+    return trimesh.Trimesh(numpy.stack([x, y, 2.5 + rise(x, y)], 1), faces,
+                           process=False)
+
+
+def test_a_gap_narrower_than_the_bridge_does_not_split_a_spot():
+    """A 3 x 3 mm pad 0.5 mm proud, with a 0.2 mm strip of scan missing across it.
+
+    The default bridge, three median edges of the 0.1 mm grid, spans the strip:
+    one spot. At 0.01 mm the two halves share no edge and no bridge: two.
+    """
+    numpy = _numpy()
+    model = _cq().Workplane("XY").box(20, 20, 5)
+    sheet = _sheet(0.1, 2.0, lambda x, y: numpy.where(
+        (numpy.abs(x) <= 1.5) & (numpy.abs(y) <= 1.5), 0.5, 0.0))
+    kept = ~(numpy.abs(sheet.vertices[sheet.faces][:, :, 0]) < 0.05).any(axis=1)
+    scan = _trimesh().Trimesh(sheet.vertices, sheet.faces[kept], process=False)
+
+    _, joined = checklib.deviation(scan, model, 0.1)
+    _, apart = checklib.deviation(scan, model, 0.1, bridge_mm=0.01)
+
+    assert (joined.found, apart.found) == (1, 2)
+
+
+def test_a_wide_shallow_rise_is_texture_however_large():
+    """10 x 10 mm, 0.15 mm proud at T 0.1: the area and the vertices of a
+    feature, not the depth (twice the tolerance) -- and it takes all three."""
+    numpy = _numpy()
+    sheet = _sheet(0.25, 6.0, lambda x, y: numpy.where(
+        (numpy.abs(x) <= 5) & (numpy.abs(y) <= 5), 0.15, 0.0))
+
+    _, report = checklib.deviation(sheet, _cq().Workplane("XY").box(20, 20, 5), 0.1)
+
+    assert report.found == 1
+    spot = report.clusters[0]
+    assert spot["area"] > 4 and spot["vertices"] > 25
+    assert (spot["nature"], report.feature_share) == ("texture", 0.0)
+
+
 def test_bumps_under_a_fifth_of_a_millimetre_are_texture():
     """Bumps +-0.15 mm high and 0.3 mm across, a hundred of them: no feature.
 
     Each is its own small spot, too shallow (depth under twice the tolerance)
     and too small to be anything but the surface's texture.
     """
-    cq, numpy, trimesh = _cq(), _numpy(), _trimesh()
-    model = cq.Workplane("XY").box(20, 20, 5)
+    numpy = _numpy()
     rng = numpy.random.default_rng(3)
-    grid = numpy.arange(-3.0, 3.0001, 0.025)
-    x, y = (axis.reshape(-1) for axis in numpy.meshgrid(grid, grid))
     centres = numpy.stack(numpy.meshgrid(numpy.arange(-2.7, 2.8, 0.6),
                                          numpy.arange(-2.7, 2.8, 0.6)), -1).reshape(-1, 2)
     centres += rng.uniform(-0.1, 0.1, centres.shape)
     heights = rng.choice([-0.15, 0.15], len(centres))
-    r = numpy.linalg.norm(numpy.stack([x, y], 1)[:, None] - centres[None], axis=2)
-    z = 2.5 + (heights * numpy.where(r < 0.15, numpy.cos(numpy.pi * r / 0.3) ** 2,
-                                     0.0)).sum(axis=1)
-    n = len(grid)
-    cell = (numpy.arange(n - 1)[:, None] * n + numpy.arange(n - 1)).reshape(-1)
-    faces = numpy.concatenate([numpy.stack([cell, cell + 1, cell + n], 1),
-                               numpy.stack([cell + 1, cell + n + 1, cell + n], 1)])
-    scan = trimesh.Trimesh(numpy.stack([x, y, z], 1), faces, process=False)
 
-    _, report = checklib.deviation(scan, model, 0.1, clusters=1000)
+    def bumps(x, y):
+        r = numpy.linalg.norm(numpy.stack([x, y], 1)[:, None] - centres[None], axis=2)
+        return (heights * numpy.where(r < 0.15, numpy.cos(numpy.pi * r / 0.3) ** 2,
+                                      0.0)).sum(axis=1)
 
-    assert report.found >= 50
+    _, report = checklib.deviation(_sheet(0.025, 3.0, bumps),
+                                   _cq().Workplane("XY").box(20, 20, 5), 0.1,
+                                   clusters=1000)
+
+    assert (report.found, report.dropped) == (100, 0)
     assert {spot["nature"] for spot in report.clusters} == {"texture"}
     assert report.feature_share == 0.0
 
