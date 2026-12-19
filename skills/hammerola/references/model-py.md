@@ -4,8 +4,9 @@ Read when writing or changing `model.py`: what the hub requires of it, and
 which CadQuery operations fail quietly.
 
 Contents: CadQuery traps — hollowing, fillets, coincident faces, a shelf made
-by union, mirrored bounds, a mesh that is not watertight · the contract — `parts()`, the record types, `views`,
-`checks()`, what `checklib` offers, the artifacts a build leaves.
+by union, mirrored bounds, loft and taper, a mesh that is not watertight · the
+contract — `parts()`, the record types, `views`, `checks()`, what `checklib`
+offers, the artifacts a build leaves.
 
 ## CadQuery, where it bites
 
@@ -57,8 +58,30 @@ the counterbore and the countersink.
 **A positive `taper` in `.extrude()` narrows the shape**, a negative one flares
 it — silently, either way.
 
-**`.loft()` is fragile.** For a profile and a scaled copy use
-`.extrude(taper=…)`; keep loft for genuinely different profiles.
+**`.loft()` holds: reach for it, `.sweep()` and splines wherever the shape is
+not a prism** — a funnel from a round inlet into a slot, a grip, a transition
+between two profiles. On cadquery 2.8.0 sixteen pairs of sections — circle into
+rectangle, hexagon into octagon, a star, a slot, a 60-point outline into 45
+points, an outline into its own offset — lofted smooth and ruled into 32 valid,
+watertight solids that each took a hole and a union; where the mid-height
+section was known in advance, the loft's matched it within 0.25 %. What does
+break:
+
+- **Two many-point outlines with different vertex counts**, such as a traced
+  silhouette and its offset: the kernel pairs the vertices itself, pairs them
+  wrong, and the wall folds through itself — `StdFail_NotDone`, or worse a
+  solid that passes `isValid()` with a section 10–19 % too large. Resample both
+  outlines to one point count before lofting, and section the result at
+  mid-height against the area you expect.
+- **`.shell()` on a loft** failed on 28 of those 32; hollow it with a boolean
+  (above).
+- **Time follows the point count**: an 876-point outline took 10 s, 1738
+  points 53 s. Simplify a traced outline first.
+
+**`.extrude(taper=…)` is no safer stand-in.** Where the draft would close the
+outline up before the top, it still returns a valid solid, of the wrong shape:
+a star of radii 16 and 7 mm drafted 20° over 20 mm came back with a 242 mm²
+top face and its mid-height section 9 % too large.
 
 **A screw boss is pushed, drawn and extruded, then drilled**, so the hole is cut
 in the boss rather than through the wall under it:
