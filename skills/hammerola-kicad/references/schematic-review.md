@@ -4,7 +4,7 @@ The electrical review of a revision: does every stage work at its operating poin
 edges of the envelope the spec declares, in every state of every pin, with the firmware
 that drives it — and what changed since the previous revision. It is the half of a review
 that `lens-checklist.md` does not cover (those lenses are layout). Run it on «проверь
-схему», before the block review with the owner closes (`kicad.md`), and on every revision
+схему», before the block review with the owner closes (`SKILL.md`), and on every revision
 of a board that has one. The helper is `scripts/sch.py` (`parts`, `nets`, `net`, `around`,
 `texts`, `rails`, `diff`); it reads the whole sheet hierarchy and the kicadxml netlist,
 never the board.
@@ -199,7 +199,7 @@ clamp; MOSFET — square law with datasheet V_GS(th) / R_DS(on); diode — V_F +
 dynamic R. Sweep: component spread (V_GS(th) min/typ/max, R_DS(on) typ/max, divider
 tolerance), temperature over the spec's range, the external thing it meets (a foreign
 PSU's current limit anywhere in its allowed range), the rail voltage. Report a pass /
-fail table over that space, not one point. Dissipation of each part: `analysis.md`.
+fail table over that space, not one point. Dissipation of each part: `references/analysis.md` of the skill `hammerola`.
 
 **Temperature extremes** — the range the spec declares (−40 … +85 °C only when it says
 so). For every notable part take the numbers at both ends, not at 25 °C:
@@ -233,7 +233,7 @@ an extreme of the declared range is not qualified for it — a finding.
 
 ### 6d. Changelog
 
-The revision's commit body and subject are its changelog (`SKILL.md`: the subject is what
+The revision's commit body and subject are its changelog (the skill `hammerola`: the subject is what
 a person picks a revision by). Cross-check both ways against the step-3 diff: every real
 change — a part added, removed, re-valued, a net, a footprint, a placement — has its
 line and its *why* («R103 15k → 27k чтобы поднять порог»; «поменял R103» is not); no stale
@@ -242,7 +242,7 @@ line names a part or value that is not there. A silent change is a finding.
 ### 6e. Version marking
 
 The silkscreen's name and revision (`layout-rules.md`, Silkscreen) match the project's
-version (`version.py`, `SKILL.md`), were incremented from the previous revision, and name
+version (`version.py`, the skill `hammerola`), were incremented from the previous revision, and name
 this product, not the board it was copied from. Read them from the board file
 (`inv.py` lists silk texts).
 

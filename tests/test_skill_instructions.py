@@ -1,4 +1,4 @@
-"""`skill/scripts/instructions.py`: the IKEA-style assembly-instructions PDF of a project.
+"""`skills/hammerola/scripts/instructions.py`: the IKEA-style assembly-instructions PDF of a project.
 
 Pinned here, on a tiny model whose bodies are numbered base 0, lid 1, screw 2-3, pins 4-7,
 pair 8-9 and bag 10-12 in `bodies`:
@@ -34,9 +34,9 @@ cq = pytest.importorskip("cadquery")
 
 ROOT = Path(__file__).resolve().parents[1]
 _SPEC = importlib.util.spec_from_file_location(
-    "skill_instructions", ROOT / "skill" / "scripts" / "instructions.py")
+    "skill_instructions", ROOT / "skills" / "hammerola" / "scripts" / "instructions.py")
 instructions = importlib.util.module_from_spec(_SPEC)
-# no skill/scripts/__pycache__: the hub packs every file under skill/ into the archive
+# no skills/*/scripts/__pycache__: the hub packs every file under skills/ into the archive
 _bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
 _SPEC.loader.exec_module(instructions)
 sys.dont_write_bytecode = _bytecode

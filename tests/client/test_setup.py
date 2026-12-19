@@ -73,7 +73,7 @@ def test_login_stores_both_settings_in_a_file_only_this_account_can_read(
     assert str(len(TOKEN)) in out
 
 
-def test_login_installs_the_skill_the_hub_serves(hub, env_file, answers,
+def test_login_installs_the_skills_the_hub_serves(hub, env_file, answers,
                                                  capsys):
     """The setup block on the hub's page ends at `login`: no separate
     `skill update` follows it, so this is where the agent's instructions land."""
@@ -266,7 +266,7 @@ def test_a_skill_login_cannot_install_leaves_the_login_saved_and_says_so(
         hub, env_file, answers, capsys):
     """The refusal comes after the settings are written: the reader is told
     to run `skill update`, not to log in and type the password again."""
-    installed = Path(skill.DEFAULT_PATH).expanduser()
+    installed = Path(skill.DEFAULT_PATH).expanduser() / "hammerola"
     installed.mkdir(parents=True)
     (installed / "notes.txt").write_text("mine\n", encoding="utf-8")
 

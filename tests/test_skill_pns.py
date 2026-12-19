@@ -1,4 +1,4 @@
-"""`skill/scripts/pns_mcp.py` and `pns_bridge.py`: the MCP server an agent drives KiCad's interactive router
+"""`skills/hammerola-kicad/scripts/pns_mcp.py` and `pns_bridge.py`: the MCP server an agent drives KiCad's interactive router
 through, and the bridge it speaks to inside the container.
 
 Pinned here:
@@ -33,7 +33,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / "skill" / "scripts"
+SCRIPTS = ROOT / "skills" / "hammerola-kicad" / "scripts"
 SERVER = SCRIPTS / "pns_mcp.py"
 TOOLS = {"open_board", "get_net", "query_area", "start_route", "line_to", "finish", "cancel_route",
          "undo_segment", "delete", "delete_net_routing", "drag", "tune", "drc", "checkpoint", "restore", "save"}
@@ -173,7 +173,7 @@ def load(name, **modules):
     spec = importlib.util.spec_from_file_location("skill_" + name, SCRIPTS / (name + ".py"))
     module = importlib.util.module_from_spec(spec)
     saved = {k: sys.modules.get(k) for k in modules}
-    # no skill/scripts/__pycache__: the hub packs every file under skill/ into the archive
+    # no skills/*/scripts/__pycache__: the hub packs every file under skills/ into the archive
     bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
     sys.modules.update(modules)
     try:

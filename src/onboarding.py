@@ -1,4 +1,4 @@
-"""What the hub hands somebody who has just found it: the skill, the tool, the
+"""What the hub hands somebody who has just found it: the skills, the tool, the
 template — and whether there is anything here yet.
 
 Everything else on this service assumes `hammerola` on PATH, a model directory
@@ -6,9 +6,10 @@ and the secret. A first run has none of them, so the hub serves the three
 things it needs, and one document that names them.
 
     GET /start                    the manifest: the three paths, the digest of
-                                  the skill, the version of the client, and
+                                  the skills, the version of the client, and
                                   `empty`
-    GET /start/skill.tar.gz       the agent instructions: `SKILL.md` and the
+    GET /start/skill.tar.gz       the agent instructions: one directory per
+                                  skill, each with its `SKILL.md` and the
                                   `references/` it sends its reader to
     GET /start/hammerola          the client, one executable file
     GET /start/template.tar.gz    a model directory that builds as it stands
@@ -90,13 +91,14 @@ SKILL_DIGEST_KEY = "skill_digest"
 # a `build` may go ahead.
 CLIENT_VERSION_KEY = "client_version"
 
-# The whole skill is served, not only its entry document: `SKILL.md` names the
+# Every skill is served whole, not only its entry document: `SKILL.md` names the
 # files under `references/` and a reader that had only the entry would follow
-# those names to files it has not got.
-SKILL_DIR = ROOT / "skill"
-# The entry document of that directory: the client looks for it under this same
-# name after unpacking (`hammerola/skill.py`, which spells its own copy; a test
-# compares the two).
+# those names to files it has not got. One subdirectory per skill, and the
+# archive carries each under its own name.
+SKILLS_DIR = ROOT / "skills"
+# The entry document of each skill directory: the client looks for it under this
+# same name after unpacking (`hammerola/skill.py`, which spells its own copy; a
+# test compares the two).
 SKILL_ENTRY = "SKILL.md"
 # `model_template/`, not `template/`: one letter from `templates/` (the page
 # templates), which is copied into the image next to it.
@@ -197,11 +199,11 @@ def manifest(*, empty: bool, google: bool) -> dict:
 
 @lru_cache(maxsize=1)
 def skill_bytes() -> bytes:
-    """The agent instructions, as the .tar.gz the client unpacks into a directory.
+    """The agent instructions, as the .tar.gz the client unpacks into `~/.claude/skills`.
 
-    The whole of `skill/` under the paths the reader's own directory has to
-    carry — `SKILL.md`, `references/<name>.md` — because the entry document
-    points at its references by relative path.
+    The whole of `skills/` under the paths the reader's own directory has to
+    carry — `<skill>/SKILL.md`, `<skill>/references/<name>.md` — because each
+    entry document points at its references by relative path.
 
     Built like `template_bytes` and held to the same rules, minus the hidden
     file: an archive the client would refuse to unpack fails here instead.
@@ -210,41 +212,42 @@ def skill_bytes() -> bytes:
     immutable inside the image, so rebuilding it per request would buy nothing.
     """
     members = skill_members()
-    _refuse_unservable(members, SKILL_DIR)
+    _refuse_unservable(members, SKILLS_DIR)
     return _archive(members)
 
 
 def skill_members() -> list:
-    """(member path, path on disk) for the skill, sorted, files only.
+    """(member path, path on disk) for every skill, sorted, files only.
 
-    Globbed rather than listed, like `client_members`: a reference added to the
-    directory is part of the skill by definition, and a list would be one more
-    place to forget. Directory entries are left out exactly as
+    Member paths are `<skill>/<path inside it>`. Globbed rather than listed,
+    like `client_members`: a reference added to a skill directory, or a whole
+    skill added beside the others, is part of the instructions by definition,
+    and a list would be one more place to forget. Directory entries are left out exactly as
     `template_members` leaves them out.
     """
     members = []
-    for path in sorted(SKILL_DIR.rglob("*")):
+    for path in sorted(SKILLS_DIR.rglob("*")):
         if not path.is_file() or path.is_symlink():
             continue
-        members.append((path.relative_to(SKILL_DIR).as_posix(), path))
+        members.append((path.relative_to(SKILLS_DIR).as_posix(), path))
     return sorted(members)
 
 
 @lru_cache(maxsize=1)
 def skill_digest() -> str:
-    """The digest of the instructions this image ships: `tree_digest(SKILL_DIR)`.
+    """The digest of the instructions this image ships: `tree_digest(SKILLS_DIR)`.
 
     A stale skill fails silently: it keeps teaching renamed commands and old
     ceilings. The manifest states this digest and `hammerola skill` computes
-    the same one over the installed copy, with the same function, so any change
-    to any file of the skill reads as a different skill on every laptop.
+    the same one over the installed copies, with the same function, so any change
+    to any file of any skill reads as a different set on every laptop.
 
     It covers the files `skill_members` packs, hidden ones and `__pycache__`
     aside: the first `skill_bytes` refuses to serve, the second the image never
     carries (`.dockerignore`); a test holds the two together. Cached; the files
     cannot change while the process runs.
     """
-    return tree_digest(SKILL_DIR)
+    return tree_digest(SKILLS_DIR)
 
 
 @lru_cache(maxsize=1)
@@ -553,7 +556,7 @@ def _refuse_unservable(members, directory, hidden_leaves: bool = False) -> None:
     disagreeing, so a bad directory fails here rather than on the laptop.
 
     `hidden_leaves` picks the client's `TEMPLATE_RULES`, which allow the one
-    hidden file the template carries; the skill is held to `PUSH_RULES`, the
+    hidden file the template carries; the skills are held to `PUSH_RULES`, the
     member alphabet with no exception at all.
 
     It calls the client's own check rather than repeating it. The one ceiling
