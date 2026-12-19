@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Export every printable catalogue entry, gating its geometry.
+"""Export every printable catalogue entry, gating its geometry, and the STEP of
+every hardware entry flagged `"export": True`.
 
 A solid goes out as STEP/STL/3MF, a mesh as STL/3MF. What a part is is decided
 by the catalogue (parts.py); this reads the entries whose kind says they go on
-a bed.
+a bed. A flagged hardware part is bought, not printed, so it gets its STEP and
+nothing else: no gates, no metrics, no preview.
 """
 
 import collections
@@ -14,7 +16,7 @@ from .artifacts import (ASSEMBLED_STEM, PREVIEW_SUFFIX, PRINT_VIEW_ID,
 from .checklib import minimum_feature
 from .errors import BuildError
 from .geometry import as_shape, drop_mesh
-from .parts import check_stem, printable_keys
+from .parts import check_stem, exported_hardware_keys, printable_keys
 from .threemf import write_3mf
 
 # A part's own 3MF holds it where the model drew it: one build item, no move.
@@ -261,6 +263,26 @@ def export_printables(catalogue, out_dir):
             files[name] = {ext: f"{name}.{ext}" for ext in MESH_EXPORT_FORMATS}
 
     return files, metrics
+
+
+def export_hardware(catalogue, out_dir):
+    """Write `<key>.step` for every hardware part flagged `"export": True`.
+
+    Returns `{key: {"step": filename}}`, the shape `export_printables` answers
+    its files in. The STEP is written the way a printable's is: every body on
+    the Workplane's stack goes in, which is what a device made of several
+    separate bodies needs.
+    """
+    import cadquery as cq
+
+    files = {}
+    for name in exported_hardware_keys(catalogue):
+        step_path = out_dir / f"{name}.step"
+        cq.Assembly(catalogue[name]["shape"], name=name).export(
+            str(step_path), exportType="STEP")
+        files[name] = {"step": step_path.name}
+        print(f"  {name}: hardware, STEP written")
+    return files
 
 
 def _export_solid(name, obj, out_dir):

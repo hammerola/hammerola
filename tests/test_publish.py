@@ -633,21 +633,37 @@ def test_a_part_that_ships_nothing_may_not_declare_files(hub):
     """The two halves of such a record say different things, so neither is read.
 
     `kind` is what the browser reads to decide whether a download belongs under
-    a part at all, so a bought screw carrying an STL is a record no reader can be
-    right about: honour `kind` and the file is dead weight nobody can reach,
-    honour `files` and the page offers to print a part that was bought.
+    a part at all, so a mock carrying an STL is a record no reader can be right
+    about: honour `kind` and the file is dead weight nobody can reach, honour
+    `files` and the page offers to download scenery.
     """
     body = tar_gz({
         "meta.json": meta_bytes(
-            parts={"screw": {"kind": "hardware",
-                             "files": {"stl": "model.stl"}}},
+            parts={"wall": {"kind": "mock",
+                            "files": {"stl": "model.stl"}}},
             views=[{"id": "assembled", "name": "assembled",
-                    "file": "assembled.json", "parts": ["screw"]}]),
+                    "file": "assembled.json", "parts": ["wall"]}]),
         "assembled.json": view_bytes(),
         "model.stl": b"solid demo"})
     r = hub.publish("proj1", "abc123", body)
     assert r.status_code == 422, r.text
-    assert "only 'printable' is exported" in r.json()["error"], r.text
+    assert "only 'printable' and 'hardware' are exported" in r.json()["error"], r.text
+
+
+def test_a_hardware_part_may_declare_its_step(hub):
+    """A bought device's STEP is what a build writes for a part flagged
+    `"export"`, and the hub serves it under the record."""
+    body = tar_gz({
+        "meta.json": meta_bytes(
+            parts={"device": {"kind": "hardware",
+                              "files": {"step": "device.step"}}},
+            views=[{"id": "assembled", "name": "assembled",
+                    "file": "assembled.json", "parts": ["device"]}]),
+        "assembled.json": view_bytes(keys=("device",)),
+        "device.step": b"ISO-10303-21;"})
+    assert hub.publish("proj1", "abc123", body).status_code == 201
+    meta = hub.get("/project/proj1/abc123/meta.json").json()
+    assert meta["parts"]["device"]["files"] == {"step": "device.step"}
 
 
 def test_a_printable_that_declares_no_files_is_refused(hub):

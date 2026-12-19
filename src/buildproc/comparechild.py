@@ -22,11 +22,13 @@ names the directory and renames it into the comparison cache
 checking: no model runs in this process, only hub code reading two revisions
 the hub published.
 
-The part set is the `*.step` files of the two build directories, unioned by
-stem (the build writes one per printable solid and none for a printable mesh,
-`src/cadbuild/printables.py`, so a mesh is not compared). A stem in both is
-compared; a stem on one side is named with the volume from its own revision's
-metrics.json, no kernel needed.
+The part set is the printable solids' `*.step` files of the two build
+directories, unioned by stem (the build writes one per printable solid and
+none for a printable mesh, `src/cadbuild/printables.py`, so a mesh is not
+compared; a hardware part flagged `"export"` has one too, and the build's
+meta.json, which says which parts are printables, keeps it out of the walk). A
+stem in both is compared; a stem on one side is named with the volume from its
+own revision's metrics.json, no kernel needed.
 
 A failure is the run not happening: bad invocation, uncappable thread pool, a
 crash. A part the kernel cannot measure gets its reason on its own line and the
@@ -53,6 +55,7 @@ from src.buildproc.child import (
 # `shapediff` imports its OCP names inside functions, so the module costs 3 MB.
 # The 271 MB arrives in `_run`, with the thread-pool cap.
 from src.cadbuild import shapediff
+from src.cadbuild.artifacts import printable_step_files
 
 
 _OPTIONS = {
@@ -185,8 +188,8 @@ def _compare(shapediff, old_dir, new_dir, keep_shapes=False):
 
     Returns `(diffs, refused, covered)` for the artefact. Which parts an
     artefact covers is decided by the view documents in `_write_artefacts`;
-    this walk covers every part both builds exported, as the printed report
-    needs.
+    this walk covers every printable solid both builds exported, as the
+    printed report needs.
 
     All three are keyed by STEP file stem, the catalogue key the model declared
     (`cadbuild.printables`). `diffs` holds only parts called changed, with the
@@ -196,16 +199,17 @@ def _compare(shapediff, old_dir, new_dir, keep_shapes=False):
     kept apart so a refusal is never reported as "unchanged".
 
     `covered` is the set of stems actually compared (by digest or fuse). A view
-    also shows `hardware` and `mock` entries, which have no STEP and are never
-    walked, and `new`/`removed` stems were not fused; without this set
+    also shows `hardware` and `mock` entries, which are never walked (a flagged
+    hardware part has a STEP, but it is a download and not compared), and
+    `new`/`removed` stems were not fused; without this set
     `comparescene.report` would call those "unchanged". In the document a key
     in `refused` reads `not measured`, a key outside `covered` `not compared`.
 
     `keep_shapes` makes the engine return the solids so pieces are drawable;
     without it only numbers come back.
     """
-    old_parts = _step_files(old_dir)
-    new_parts = _step_files(new_dir)
+    old_parts = printable_step_files(old_dir)
+    new_parts = printable_step_files(new_dir)
     stems = sorted(set(old_parts) | set(new_parts))
 
     print(f"comparing {old_dir.name} -> {new_dir.name}, {len(stems)} parts",
@@ -308,11 +312,6 @@ def _recorded_volume(build_dir, stem):
     except (OSError, ValueError, TypeError, KeyError, IndexError):
         return None
     return volume if isinstance(volume, (int, float)) else None
-
-
-def _step_files(build_dir):
-    """{stem: path} for the build's parts, which are its `*.step` files."""
-    return {path.stem: path for path in sorted(build_dir.glob("*.step"))}
 
 
 def _parse(args):

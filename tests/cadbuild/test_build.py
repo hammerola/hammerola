@@ -115,6 +115,11 @@ def driven(monkeypatch):
         ("export_printables", lambda cat, out_dir: (
             {"base": {"step": "base.step", "stl": "base.stl",
                       "3mf": "base.3mf"}}, {})),
+        # Answers FROM the catalogue, as the real one does: a flagged hardware
+        # part is the one that gets a STEP.
+        ("export_hardware", lambda cat, out_dir: {
+            key: {"step": f"{key}.step"} for key, record in cat.items()
+            if record["kind"] == "hardware" and record["export"]}),
         ("run_checks", lambda model, out_dir: (0, 0)),
         # `(parts, bbox)`, in the shape the real one hands back: the count the
         # preview needs, and the box that becomes `assembly.bbox_mm`. The box
@@ -705,6 +710,17 @@ def test_a_part_carries_its_own_files_and_nothing_else_does(
     assert "files" not in meta["parts"]["wall"]
     assert meta["parts"]["screw"]["kind"] == "hardware"
     assert meta["parts"]["wall"]["kind"] == "mock"
+
+
+def test_a_hardware_part_flagged_for_export_carries_its_step(
+        with_a_plate, out_dir):
+    with_a_plate.catalogue = catalogue(
+        base="printable", device="hardware", screw="hardware",
+        exported=("device",))
+    _pid, meta, _files = build(out_dir)
+
+    assert meta["parts"]["device"]["files"] == {"step": "device.step"}
+    assert "files" not in meta["parts"]["screw"]
 
 
 def test_the_whole_catalogue_reaches_meta_json(with_a_plate, out_dir):

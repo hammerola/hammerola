@@ -96,12 +96,24 @@ def measurement(added=0.0, removed=0.0, reason=None, sliver=False):
     }
 
 
-def build_dir(root, name, parts, volumes=None):
-    """A published build directory: its STEP files and its metrics.json."""
+def build_dir(root, name, parts, volumes=None, hardware=None):
+    """A published build directory: its STEP files, meta.json, metrics.json.
+
+    `parts` are the printable solids' STEP files; `hardware` those of hardware
+    parts flagged for export, which the build writes as well.
+    """
     directory = root / name
     directory.mkdir()
+    kinds = {}
     for stem, body in parts.items():
         (directory / f"{stem}.step").write_bytes(body)
+        kinds[stem] = "printable"
+    for stem, body in (hardware or {}).items():
+        (directory / f"{stem}.step").write_bytes(body)
+        kinds[stem] = "hardware"
+    (directory / "meta.json").write_text(json.dumps({"parts": {
+        stem: {"kind": kind} for stem, kind in kinds.items()}}),
+        encoding="utf-8")
     if volumes is not None:
         (directory / "metrics.json").write_text(json.dumps({
             "parts": {stem: {"volume_mm3": value}
@@ -293,10 +305,11 @@ def test_a_part_whose_file_cannot_be_read_is_a_line_and_not_a_crash(tmp_path,
     measured and end the job as a crash with no report at all.
     """
     engine = Engine({"pin": measurement(added=5.0)})
-    old = build_dir(tmp_path, "old", {"pin": STEP_A})
-    new = build_dir(tmp_path, "new", {"pin": STEP_B})
-    (old / "lid.step").mkdir()
-    (new / "lid.step").mkdir()
+    old = build_dir(tmp_path, "old", {"pin": STEP_A, "lid": b""})
+    new = build_dir(tmp_path, "new", {"pin": STEP_B, "lid": b""})
+    for directory in (old, new):
+        (directory / "lid.step").unlink()
+        (directory / "lid.step").mkdir()
 
     comparechild._compare(engine, old, new)
 
@@ -632,8 +645,9 @@ def test_a_part_no_build_exports_is_not_compared_in_the_document(
     assert lines["reference_spacer"] == {
         "key": "reference_spacer", "status": "not compared",
         "added_mm3": 0.0, "removed_mm3": 0.0,
-        "reason": "the two builds did not both export it as STEP, so nothing "
-                  "was fused -- hardware and mocks most often"}
+        "reason": "the two builds do not both have it as a printable "
+                  "solid, so nothing was fused -- hardware and mocks most "
+                  "often"}
     # The part that WAS measured reads as it always did, and the totals count
     # only what was measured.
     assert lines["lid"]["status"] == "changed"
@@ -644,6 +658,24 @@ def test_a_part_no_build_exports_is_not_compared_in_the_document(
     assert "reference_spacer" not in printed
     assert "comparing old -> new, 1 parts" in printed
     assert "1 changed" in printed
+
+
+def test_a_flagged_hardware_step_is_a_download_and_is_not_compared(
+        tmp_path, capsys):
+    """A flagged hardware part's STEP sits in both builds, and may hold several
+    bodies the kernel gate would refuse: the part must stay `not compared`, the
+    routine word, and not become `not measured`, the alarm."""
+    engine = Engine({"lid": measurement(added=80.0)})
+    old = build_dir(tmp_path, "old", {"lid": STEP_A},
+                    hardware={"device": STEP_A})
+    new = build_dir(tmp_path, "new", {"lid": STEP_B},
+                    hardware={"device": STEP_B})
+
+    diffs, refused, covered = comparechild._compare(engine, old, new)
+
+    assert engine.measured == ["lid"]
+    assert refused == {} and covered == {"lid"}
+    assert "device" not in report(capsys)
 
 
 def test_a_part_that_changed_kind_is_not_compared_either_and_says_why(
@@ -678,9 +710,9 @@ def test_a_part_that_changed_kind_is_not_compared_either_and_says_why(
     assert covered == {"lid"} and refused == {}
     line = {row["key"]: row for row in made["parts"]}["bushing"]
     assert line["status"] == "not compared"
-    assert line["reason"] == ("the two builds did not both export it as STEP, "
-                              "so nothing was fused -- hardware and mocks most "
-                              "often")
+    assert line["reason"] == ("the two builds do not both have it as a "
+                              "printable solid, so nothing was fused -- "
+                              "hardware and mocks most often")
     # And the printed half says what the files said, which is a different word
     # about the same part and not a contradiction.
     assert "  bushing: gone since old, volume was 4.000 mm3" in report(capsys)

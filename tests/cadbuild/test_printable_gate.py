@@ -32,8 +32,8 @@ import trimesh
 from fakes import catalogue
 from src.cadbuild.checklib import minimum_feature
 from src.cadbuild.errors import BuildError
-from src.cadbuild.printables import (export_printables, first_layer_area,
-                                     overhang_area)
+from src.cadbuild.printables import (export_hardware, export_printables,
+                                     first_layer_area, overhang_area)
 from src.cadbuild.threemf import CORE_NAMESPACE, MODEL_PATH
 
 
@@ -353,3 +353,19 @@ def test_every_gate_that_refuses_a_solid_only_warns_about_a_mesh(
     assert f"warning: printable 'scan' (a mesh) {said}" in capsys.readouterr().out
     assert set(files["scan"]) == {"stl", "3mf"}
     assert (out_dir / "scan.3mf").is_file()
+
+
+def test_a_flagged_hardware_part_of_two_bodies_is_written_to_one_step(out_dir):
+    """Every body on the stack goes in: a device is rarely one solid."""
+    cq = _cq()
+    device = (cq.Workplane("XY").box(10, 10, 10)
+              .add(cq.Workplane("XY").box(10, 10, 10).translate((30, 0, 0))))
+    read = catalogue(device=("hardware", device), screw="hardware",
+                     exported=("device",))
+
+    files = export_hardware(read, out_dir)
+
+    assert files == {"device": {"step": "device.step"}}
+    assert not (out_dir / "screw.step").exists()
+    loaded = cq.importers.importStep(str(out_dir / "device.step"))
+    assert len(loaded.solids().vals()) == 2

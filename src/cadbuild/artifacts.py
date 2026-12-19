@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """What a build writes next to the geometry, and how finely it is meshed."""
 
+import json
+from pathlib import Path
+
 
 # The pictures and the glued-together assembly the build leaves in _out/.
 ASSEMBLED_STEM = "assembled"
@@ -30,6 +33,24 @@ ASSEMBLED_VIEW_ID = "assembled"
 # (`assembly.export_plate_3mfs`), because a slicer reads no beds out of a 3MF
 # it did not write: bed 1 is `print.3mf`, bed N `print-N.3mf`.
 FIRST_PLATE = 1
+
+
+def printable_step_files(build_dir):
+    """`{key: path}` of the STEP files of a build's printable solids.
+
+    Which `<key>.step` is a printable's is what the build's own meta.json says
+    (`parts[key]["kind"]`). A hardware part flagged `"export"` has a STEP in
+    the build too, but that file is a download: it may hold several bodies, and
+    nothing compares or measures on it. A printable mesh has no STEP, so it is
+    left out too.
+    """
+    build_dir = Path(build_dir)
+    meta = json.loads((build_dir / "meta.json").read_text(encoding="utf-8"))
+    paths = {key: build_dir / f"{key}.step"
+             for key, record in meta.get("parts", {}).items()
+             if record["kind"] == "printable"}
+    return {key: path for key, path in sorted(paths.items())
+            if path.exists()}
 
 
 def plate_file(number):

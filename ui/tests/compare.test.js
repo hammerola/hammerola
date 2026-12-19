@@ -342,7 +342,7 @@ describe('compareRows', () => {
 
   it('sorts `not compared` with the rows nothing happened to', () => {
     // THE ROUTINE SILENCE, AND IT IS NOT THE ONE ABOVE. A `hardware` leaf or a
-    // `mock` has no geometry of ours, so no build exports a STEP for it and
+    // `mock` is not a printable solid, so no walk compares it and
     // nothing was ever going to be compared — which is a property of the part
     // and not an event in this revision. Most models carry several, so sorted
     // with the refusals it is a stack of rows saying nothing happened and
@@ -350,7 +350,7 @@ describe('compareRows', () => {
     // changed.
     const rows = compareRows({ parts: [
       { key: 'reference_spacer', status: 'not compared',
-        reason: 'the two builds did not both export it as STEP' },
+        reason: 'the two builds do not both have it as a printable solid' },
       { key: 'plate', status: 'unchanged' },
       { key: 'post', status: 'changed' },
     ] })
@@ -358,7 +358,7 @@ describe('compareRows', () => {
     expect(rows.map((row) => row.key)).toEqual(['post', 'reference_spacer', 'plate'])
     // The sentence still comes with it: quiet is where the row sits, not
     // whether it says why nobody looked.
-    expect(rows[1].reason).toBe('the two builds did not both export it as STEP')
+    expect(rows[1].reason).toBe('the two builds do not both have it as a printable solid')
   })
 
   it('keeps the two silences apart, one at each end of the list', () => {
@@ -850,7 +850,7 @@ describe('the affected parts list', () => {
       { key: 'post', status: 'unchanged', added_mm3: 0, removed_mm3: 0 },
       { key: 'reference_spacer', status: 'not compared', added_mm3: 0,
         removed_mm3: 0,
-        reason: 'the two builds did not both export it as STEP' },
+        reason: 'the two builds do not both have it as a printable solid' },
     ] } }).computed()
     const byKey = Object.fromEntries(v.cmpRows.map((row) => [row.key, row]))
 
@@ -882,8 +882,8 @@ describe('the affected parts list', () => {
         reason: 'the two solids could not be fused: the boolean did not close' },
       { key: 'reference_spacer', status: 'not compared', added_mm3: 0,
         removed_mm3: 0,
-        reason: 'the two builds did not both export it as STEP, so nothing was '
-                + 'fused -- hardware and mocks most often' },
+        reason: 'the two builds do not both have it as a printable solid, so '
+                + 'nothing was fused -- hardware and mocks most often' },
     ] } }).computed()
     const byKey = Object.fromEntries(v.cmpRows.map((row) => [row.key, row]))
 
@@ -910,17 +910,18 @@ describe('the affected parts list', () => {
     expect(v.legendNotComparedStyle).not.toContain('var(--warn)')
   })
 
-  it('explains the word by the missing STEP pair, hardware as the example', () => {
+  it('explains the word by the missing printable pair, hardware as the example', () => {
     // WHAT IS TRUE OF THE WHOLE CATEGORY IS THE DEFINITION, and hardware is not
     // it. The same row is given to a part that was `printable` in one revision
     // and hardware — or a mock — in the other: the walk called it `new` or
     // `removed`, left it out of `covered`, and one build DID export a STEP for
     // it. "Hardware and mocks have no geometry of ours to compare" is then a
-    // false sentence printed under a true word. What holds everywhere is that no
-    // pair of files came from the two builds, so nothing was fused.
+    // false sentence printed under a true word. What holds everywhere is that
+    // the two builds do not both have the part as a printable solid, so nothing
+    // was fused.
     const why = comparing().computed().legendNotComparedWhy
 
-    expect(why).toContain('did not both export it as STEP')
+    expect(why).toContain('do not both have it as a printable solid')
     expect(why).toContain('nothing was fused')
     expect(why).not.toContain('no geometry of ours')
     // The example follows the definition and is marked as the usual case rather
