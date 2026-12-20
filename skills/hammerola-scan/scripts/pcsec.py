@@ -1,5 +1,6 @@
 """pcsec — sections of a scan as numbers: the chains a plane cuts from a cloud or a mesh, a profile as
-lines and arcs, and a stack of slices with the taper and tilt of each feature through it.
+lines and arcs, a stack of slices with the taper and tilt of each feature through it, and the outline
+of a face or a view as one circle or as lines and arcs with the corners they round.
 
     import sys; sys.path.insert(0, r"<skill>/scripts"); import pcv, pcsec
     P, N, T = pcv.read_ply("part.ply")
@@ -10,6 +11,8 @@ lines and arcs, and a stack of slices with the taper and tilt of each feature th
     pr = pcsec.primitives(ch["uv"], closed=ch["closed"], plane=res["plane"])   # lines, arcs, corners, fillets
     st = pcsec.slices(P, N, axis=2, offsets=range(4, 13), primitives="brief")  # features and their trends
     pcsec.picture("sec.png", res, P)                            # the chains, their pieces, labelled
+    mask, grid = pcsec.view_mask(P, N, axis=2, side=-1, band=(1.3, 1.9))   # the cells the view occupies
+    res = pcsec.contour(mask, grid)                             # its loops: a circle, or lines, arcs, fillets
 
 A section lives in its plane's coordinates (u, v): axis=k takes the other two axes in order, as
 pcv.section_png draws them; plane=(origin, normal) takes u= projected on the plane, or a fixed one,
@@ -22,6 +25,7 @@ import os
 import sys
 
 import numpy as np
+from scipy import ndimage
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components, dijkstra, minimum_spanning_tree
 from scipy.spatial import cKDTree
@@ -667,14 +671,22 @@ class _Solver:
             i = 0
         return pieces
 
+    def way(self, P):
+        """A line piece's direction t turned to run from its first point to its last."""
+        Y = self.pts(P["a"], P["b"])
+        return P["t"] if (Y[-1] - Y[0]) @ P["t"] >= 0 else -P["t"]
+
     def merge(self, pieces):
-        """Neighbouring lines less than MERGE_DEG apart become one line."""
+        """Neighbouring lines less than MERGE_DEG apart and running the same way along the chain become
+        one line. pcfit._angle takes |cos|, so it also puts lines running opposite ways under MERGE_DEG
+        apart: the long sides of a narrow closed loop, which joined are one line through its middle."""
         merged = True
         while merged and len(pieces) > 1:
             merged = False
             for i, j in self.pairs(pieces):
                 A, B = pieces[i], pieces[j]
-                if A["kind"] == B["kind"] == "line" and pcfit._angle(np.r_[A["t"], 0], np.r_[B["t"], 0]) < MERGE_DEG:
+                if A["kind"] == B["kind"] == "line" and self.way(A) @ self.way(B) > 0 and \
+                        pcfit._angle(np.r_[A["t"], 0], np.r_[B["t"], 0]) < MERGE_DEG:
                     self.put(pieces, i, j, "line", self.join(pieces, i, j, "line"))
                     merged = True
                     break
@@ -785,21 +797,26 @@ def _touch(ln, ar, foot, line_end, arc_start):
                "angle_deg": float(abs(np.degrees(sw)))})
 
 
-def _joints(pieces, closed, tol):
-    """Corners between lines. Where a line meets an arc: the line is tangent when its distance from the
-    arc's centre is within tol of r; the breakpoint between them is known only to the noise, so a
-    tangent joint is moved to where the line touches the circle, the line's and the arc's ends with
-    it; the kink is the angle between the line and the arc's tangent at the joint, and `off` the
-    line's distance from the centre less r. Fillets: an arc tangent to the lines either side of it,
-    with the corner it rounds, unless the lines are within MERGE_DEG of parallel (a half circle)."""
+def _joints(pieces, closed, tol, size):
+    """Corners between lines, unless they turn back the way they came within MERGE_DEG (the two long
+    sides of a narrow loop): those cross far off or nowhere. Lines running on the same way keep their
+    corner however small the kink: merge saw the directions before refine moved the joints. Where
+    a line meets an arc: the line is tangent when its distance from the arc's centre is within tol of
+    r; the breakpoint between them is known only to the noise, so a tangent joint is moved to where
+    the line touches the circle, the line's and the arc's ends with it; the kink is the angle between
+    the line and the arc's tangent at the joint, and `off` the line's distance from the centre less
+    r. Fillets: an arc tangent to the lines either side of it, with the corner it rounds, unless the
+    lines are near parallel: within MERGE_DEG, or so close to it that their crossing is farther from
+    the arc's centre than `size`, the chain's own extent (a half circle, a slot's end)."""
     k = len(pieces)
     corners, fillets, joints = [], [], []
     for i, j in [(i, (i + 1) % k) for i in range(k if closed and k > 1 else k - 1)]:
         A, B = pieces[i], pieces[j]
         if A["kind"] == B["kind"] == "line":
             a, b = A["direction"], B["direction"]
-            corners.append({"at": _cross(A["centre"], a, B["centre"], b), "pieces": [i, j],
-                            "turn_deg": float(np.degrees(np.arctan2(a[0] * b[1] - a[1] * b[0], a @ b)))})
+            if a @ b > -np.cos(np.radians(MERGE_DEG)):          # directions run along the chain (_report)
+                corners.append({"at": _cross(A["centre"], a, B["centre"], b), "pieces": [i, j],
+                                "turn_deg": float(np.degrees(np.arctan2(a[0] * b[1] - a[1] * b[0], a @ b)))})
         elif A["kind"] != B["kind"]:
             ln, ar = (A, B) if A["kind"] == "line" else (B, A)
             c, d = ar["centre"], ln["direction"]
@@ -818,11 +835,12 @@ def _joints(pieces, closed, tol):
             continue
         foot = [L["centre"] + ((C["centre"] - L["centre"]) @ L["direction"]) * L["direction"] for L in (A, B)]
         if all(abs(np.linalg.norm(C["centre"] - f) - C["r"]) <= tol for f in foot):
+            at = _cross(A["centre"], A["direction"], B["centre"], B["direction"])
             par = min(pcfit._angle(np.r_[A["direction"], 0], np.r_[B["direction"], 0]),
-                      pcfit._angle(np.r_[A["direction"], 0], -np.r_[B["direction"], 0])) < MERGE_DEG
+                      pcfit._angle(np.r_[A["direction"], 0], -np.r_[B["direction"], 0])) < MERGE_DEG \
+                or np.linalg.norm(at - C["centre"]) > size
             fillets.append({"r": C["r"], "centre": C["centre"], "tangent_points": foot, "pieces": [(i - 1) % k, i,
-                            (i + 1) % k], "corner": None if par else _cross(A["centre"], A["direction"], B["centre"],
-                                                                             B["direction"])})
+                            (i + 1) % k], "corner": None if par else at})
     return corners, fillets, joints
 
 
@@ -896,14 +914,16 @@ def primitives(chain_uv, closed=None, tol=None, detail=0.5, plane=None):
     and when it turns 15 degrees or bows 5 tol (both thresholds times 2·(1 - detail)). closed=None:
     closed when the ends are within 3 median steps. plane: the answer's "plane" of a slice, to give
     ends and centres in 3D. A piece of under 5 points joins a neighbour it fits with; neighbouring
-    lines under 3 degrees apart are merged; a breakpoint between a line and an arc moves to where their
-    sum of squares is least; lines meet at corners; a line whose distance from an arc's centre is
-    within tol of r is tangent to it, and their joint moves to where it touches; an arc between two
-    lines tangent to it is a fillet. Per piece: kind, start, end (projected on the piece), length,
-    centre and direction or r, centre, angle_deg and mid (where the arc bows), rms, max, n, range
-    (first and last index in the chain; on a closed chain it may wrap). Then corners, fillets (corner
-    None between parallel lines), joints (kink_deg, off, tangent), tol, chain_noise and the chain's
-    largest deviation from its pieces, max_dev at max_at."""
+    lines under 3 degrees apart that run the same way are merged; a breakpoint between a line and an
+    arc moves to where their sum of squares is least; lines meet at corners, but for two that turn
+    back the way they came (under 3 degrees from parallel); a line whose distance
+    from an arc's centre is within tol of r is tangent to it, and their joint moves to where it
+    touches; an arc between two lines tangent to it is a fillet. Per piece: kind, start, end
+    (projected on the piece), length, centre and direction or r, centre, angle_deg and mid (where
+    the arc bows), rms, max, n, range (first and last index in the chain; on a closed chain it may
+    wrap). Then corners, fillets (corner None between lines near parallel: under 3 degrees apart, or
+    crossing farther from the arc's centre than the chain is across), joints (kink_deg, off,
+    tangent), tol, chain_noise and the chain's largest deviation from its pieces, max_dev at max_at."""
     X = np.asarray(chain_uv, float)
     if X.ndim != 2 or X.shape[1] != 2 or len(X) < 2:
         raise FitError("primitives: an n x 2 chain of at least 2 points is needed, got shape %s" % (X.shape,))
@@ -914,7 +934,7 @@ def primitives(chain_uv, closed=None, tol=None, detail=0.5, plane=None):
     noise, stride = _noise(X, closed)
     tol = max(TOL_NOISE * noise, TOL_MIN) if tol is None else float(tol)
     pieces = _solve(X, closed, tol, detail, noise, stride)
-    corners, fillets, joints = _joints(pieces, closed, tol)
+    corners, fillets, joints = _joints(pieces, closed, tol, float(np.linalg.norm(np.ptp(X, 0))))
     dev = np.zeros(len(X))
     for p in pieces:
         dev[p["idx"]] = np.maximum(dev[p["idx"]], np.abs(p["res"]))
@@ -947,7 +967,7 @@ def primitives(chain_uv, closed=None, tol=None, detail=0.5, plane=None):
                                                                 c["turn_deg"]) for c in corners]
     text += ["fillet P%d R %.3f, centre (%.3f, %.3f), %s" % (
         f["pieces"][1] + 1, f["r"], *f["centre"], "corner (%.3f, %.3f)" % tuple(f["corner"]) if f["corner"] is not None
-        else "between parallel lines") for f in fillets]
+        else "no corner: the lines are near parallel") for f in fillets]
     text += ["P%d/P%d meet at (%.3f, %.3f), kink %.2f deg, line %+.3f off the circle%s" % (
         j["pieces"][0] + 1, j["pieces"][1] + 1, *j["at"], j["kink_deg"], j["off"], ", tangent" if j["tangent"] else "")
         for j in joints]
@@ -1186,6 +1206,253 @@ def slices(P=None, N=None, V=None, F=None, axis=None, plane=None, offsets=(), wi
             c.pop("_pr", None)
     res = {"plane": _plane_out(fr), "offsets": t, "levels": levels, "features": feats,
            "text": text + [f.pop("text") for f in feats]}
+    return _py(res)
+
+
+# ------------------------------------------------------------------ contours of a mask
+
+TRACE_TOL_CELLS, TRACE_TOL_MIN = 3.0, 0.1   # contour's tolerance: max(3 cells, 0.1 mm) unless given
+TRACE_POINTS = 300              # a loop of up to this many vertices goes to the splitter whole, a longer one as
+                                # means of runs of ceil(n / TRACE_POINTS) vertices, at most TRACE_RUN
+TRACE_RUN = 8                   # the cap on that k (runs are k or k + 1 long): at 10 a 3.3 mm fillet at 0.1 mm
+                                # cells reads r 0.12 off
+STEPS = np.array([[1, 0], [0, 1], [-1, 0], [0, -1]])   # E, N, W, S in (x, y) of the cells' corners
+
+
+def view_mask(P, N=None, axis=None, side=1, view=None, pix=0.1, box=None, band=None):
+    """The cells a view of the cloud P occupies: a `pix` mm cell holds True when one point or more
+    falls in it. The view and the grid are face_map's: axis (0/1/2) with side ±1, or view =
+    (origin, normal, u) looking against `normal`, (u, v, h) with h growing towards the viewer; with
+    N, the points whose normal faces away from the viewer are dropped, and a steep wall facing it
+    stays, so a hole's or a recess's opening ends at its walls; box = (u0, u1, v0, v1)
+    crops, without it the grid spans the points kept plus 1 mm; band = (lo, hi) keeps the points
+    with lo <= h < hi. Returns the mask (rows along v, columns along u) and the grid: u0, v0 (the
+    corner of cell [0, 0]), pix, the points it had and kept (n_in, n_used, dropped_share; dropped:
+    facing_away, outside_box, outside_band, each point counted once, under the first), and with
+    view the frame (origin, u, v, normal) that takes (u, v, h) back to P's."""
+    if view is None and axis is None:
+        raise FitError("view_mask: give axis (0, 1, 2) with side, or view=(origin, normal, u)")
+    P = np.asarray(P, float)
+    o, R, _, _, S, keep = pcv._view(P, None, axis, side, view)
+    if N is not None:
+        keep = np.asarray(N, float) @ R[2] >= 0
+    dropped = {"facing_away": int((~keep).sum()), "outside_box": 0, "outside_band": 0}
+    if box is not None:
+        inside = pcv._in_box(S, box)
+        dropped["outside_box"] = int((keep & ~inside).sum())
+        keep &= inside
+    if band is not None:
+        inside = (S[:, 2] >= band[0]) & (S[:, 2] < band[1])
+        dropped["outside_band"] = int((keep & ~inside).sum())
+        keep &= inside
+    if not keep.any():
+        raise FitError("view_mask: none of the %d points is left (%s): widen box= or band=, or check the view"
+                       % (len(P), ", ".join("%d %s" % (v, k.replace("_", " ")) for k, v in dropped.items() if v)))
+    (u0, _, v0, _, nu, nv), iu, iv = pcv._cells(S[keep], box, pix)
+    mask = np.zeros((nv, nu), bool)
+    mask[iv, iu] = True
+    n_used = int(keep.sum())
+    grid = {"u0": u0, "v0": v0, "pix": float(pix), "n_in": len(P), "n_used": n_used,
+            "dropped_share": 1.0 - n_used / len(P), "dropped": dropped}
+    if view is not None:
+        grid["frame"] = {"origin": o, "u": R[0], "v": R[1], "normal": R[2]}
+    return mask, _py(grid)
+
+
+def _borders(M):
+    """The loops between the occupied and the empty cells of the mask M, padded with empty cells all
+    round. Each crack (a side shared by an occupied and an empty cell) is directed with its occupied
+    cell on the left and goes in the lattice of the cells' corners (x along the columns, y along the
+    rows). At the corner a crack ends at, its loop turns left when the cell ahead on the left is
+    empty, goes on when the one ahead on the right is, and turns right otherwise: where two occupied
+    cells meet only at a corner, the loop turns round the one it follows, so occupied cells join
+    across their sides only (4-connected) and empty ones across their corners too (8-connected), the
+    consistent pair of digital topology [Kong & Rosenfeld 1989]. Each loop then parts one component of
+    occupied cells from one of empty cells: it is that occupied component's outer border, counter-
+    clockwise, or the border of a hole in it, clockwise [Suzuki & Abe 1985]. A loop's vertices are its
+    cracks' midpoints, halfway between the centres of the cells the crack parts, as marching squares
+    puts them, the two-dimensional case of [Lorensen & Cline 1987]. Returns the midpoints (x, y), each
+    crack's next one, its loop, the occupied component on its left, and each loop's signed area in
+    cells."""
+    Mp = np.pad(np.asarray(M, bool), 1)
+    up, dn, rt, lf = Mp[1:], Mp[:-1], Mp[:, 1:], Mp[:, :-1]
+    xy, cells, d = [], [], []
+    for k, (r, c) in enumerate((np.nonzero(up & ~dn), np.nonzero(lf & ~rt), np.nonzero(dn & ~up),
+                                np.nonzero(rt & ~lf))):
+        # E along y = r + 1 above cell (r + 1, c); N along x = c + 1 right of cell (r, c); W along
+        # y = r + 1 below cell (r, c); S along x = c + 1 left of cell (r, c + 1)
+        start, cell = [(np.c_[c, r + 1], np.c_[r + 1, c]), (np.c_[c + 1, r], np.c_[r, c]),
+                       (np.c_[c + 1, r + 1], np.c_[r, c]), (np.c_[c + 1, r + 1], np.c_[r, c + 1])][k]
+        xy.append(start)
+        cells.append(cell)
+        d.append(np.full(len(r), k))
+    xy, cells, d = np.concatenate(xy), np.concatenate(cells), np.concatenate(d)
+    end, ahead, left = xy + STEPS[d], STEPS[d], STEPS[(d + 1) % 4]
+
+    def cell_at(q):
+        """The cell in quadrant q (±1, ±1) of each crack's end corner."""
+        return Mp[end[:, 1] + (q[:, 1] - 1) // 2, end[:, 0] + (q[:, 0] - 1) // 2]
+    nd = np.where(~cell_at(ahead + left), (d + 1) % 4, np.where(~cell_at(ahead - left), d, (d + 3) % 4))
+    ids = np.full((4,) + tuple(np.add(Mp.shape, 1)), -1)
+    ids[d, xy[:, 1], xy[:, 0]] = np.arange(len(d))
+    nxt = ids[nd, end[:, 1], end[:, 0]]
+    mid = xy + STEPS[d] / 2
+    n = len(d)
+    _, loop = connected_components(coo_matrix((np.ones(n), (np.arange(n), nxt)), (n, n)), directed=False)
+    area = np.bincount(loop, mid[:, 0] * mid[nxt, 1] - mid[nxt, 0] * mid[:, 1]) / 2
+    comp = ndimage.label(Mp)[0][cells[:, 0], cells[:, 1]]
+    return mid, nxt, loop, comp, area
+
+
+def _corners(pr):
+    """A loop's corners in its order: each sharp corner between two lines, and each fillet, an arc
+    tangent to the lines either side of it (within tol) that are not near parallel, at the corner it
+    rounds (primitives' fillets that have a corner); and the indices of the arcs that are no fillet."""
+    k = len(pr["pieces"])
+    out = [(c["pieces"][0] + 0.5, {"at": c["at"], "fillet": None}) for c in pr["corners"]]
+    out += [(f["pieces"][1], {"at": f["corner"], "fillet": {
+        "r": f["r"], "centre": f["centre"], "from": f["tangent_points"][0], "to": f["tangent_points"][1]}})
+            for f in pr["fillets"] if f["corner"] is not None]
+    filleted = {f["pieces"][1] for f in pr["fillets"] if f["corner"] is not None}
+    free = [i for i in range(k) if pr["pieces"][i]["kind"] == "arc" and i not in filleted]
+    return [c for _, c in sorted(out, key=lambda t: t[0])], free
+
+
+def _trace_dev(X, b, pieces):
+    """Each vertex of the loop X's distance from the piece its run went into, the nearer one for a run
+    two pieces share at their breakpoint (b: each run's first vertex; a piece holds n runs from the
+    one at range[0], round the loop): from a line, across it; from an arc, off its circle."""
+    dev, B = np.full(len(X), np.inf), np.r_[b, b + len(X), 2 * len(X)]
+    for p in pieces:
+        idx = np.arange(B[p["range"][0]], B[p["range"][0] + p["n"]]) % len(X)
+        D = X[idx] - p["centre"]
+        e = np.abs(D @ np.array([-p["direction"][1], p["direction"][0]])) if p["kind"] == "line" else \
+            np.abs(np.linalg.norm(D, axis=1) - p["r"])
+        dev[idx] = np.minimum(dev[idx], e)
+    return dev
+
+
+def _loop_text(i, lp, free, tol):
+    head = "C%d %s, area %.3f mm2, u %.3f..%.3f, v %.3f..%.3f%s: " % (
+        i + 1, "hole in C%d" % (lp["parent"] + 1) if lp["hole"] else "outer", lp["area"], *lp["bbox"],
+        ", its %d vertices read as %d means of runs of %d or %d" % (lp["n"], lp["read"], lp["run"], lp["run"] + 1)
+        if lp["run"] > 1 else "")
+    if lp["circle"]:
+        c = lp["circle"]
+        body = "circle d %.3f (r %.3f), centre (%.3f, %.3f), rms %.3f" % (2 * c["r"], c["r"], *c["centre"], c["rms"])
+    else:
+        pc = lp["primitives"]
+        body = "%d lines (%s), %d arcs; corners: %s; free arcs: %s" % (
+            sum(p["kind"] == "line" for p in pc), ", ".join("%.3f" % p["length"] for p in pc if p["kind"] == "line"),
+            sum(p["kind"] == "arc" for p in pc),
+            ", ".join("(%.3f, %.3f) %s" % (*c["at"], "R %.3f" % c["fillet"]["r"] if c["fillet"] else "sharp")
+                      for c in lp["corners"]) or "none",
+            ", ".join("R %.3f %.2f deg via (%.3f, %.3f)" % (pc[j]["r"], pc[j]["angle_deg"], *pc[j]["mid"])
+                      for j in free) or "none")
+    return head + body + "; largest deviation %.3f at (%.3f, %.3f)%s" % (
+        lp["max_dev"], *lp["max_dev_at"], ", over tol %.3f: the shape misses the trace there" % tol
+        if lp["max_dev"] > tol else "")
+
+
+def contour(mask, grid, tol=None, loops=4, min_area=None):
+    """The loops of a mask of cells (view_mask's, or a face_map region's or hole's) read as shapes.
+    grid: u0, v0 (the corner of cell [0, 0]) and pix; rows go along v, columns along u. The loops are
+    the borders between occupied and empty cells (_borders: occupied cells 4-connected, empty ones
+    8-connected, so two regions that touch at a corner are two loops), their vertices at the middles
+    of the cells' shared sides; a loop is an outer border or a hole in the outer border around it,
+    one level deep: an outer border inside a hole has no parent. Loops holding under min_area mm² of
+    cells (face_map's, 2; the polygon through the sides' middles is half a cell less) are dropped,
+    and of the rest the `loops` largest are read; both cuts are counted (n_in, n_used,
+    dropped_share; dropped: small, past_limit). A loop is one circle when pcfit's circle through its
+    vertices keeps them within tol (max) and tol/2 (rms), so a polygon whose corners stay that close
+    to a circle is one (at pix 0.1, tol 0.3: a square 2 x 2 is a circle d 2.295, a hexagon 5 across
+    flats one d 5.268, a square 2.2 turned 10 degrees 2 arcs; at pix 0.05 all three are lines with
+    sharp corners). Otherwise it is pcsec.primitives' lines and arcs at that tol, by default
+    max(3·pix, 0.1): the trace steps by about pix/2, a scan's mask adds a cell or so of ragged edge,
+    and each piece is fitted to all of its points, so it is placed finer than a cell. The splitter
+    reads a loop of up to TRACE_POINTS (300) vertices whole, and a longer one as means of runs of k =
+    ceil(n/300) vertices, at most TRACE_RUN (8): 150 to 300 means up to 2400 vertices, n/8 past
+    that; the runs are k or k + 1 long. Its time grows with the square of the points it reads on a
+    ragged or rounded loop. Within tol fewer pieces win: an arc carried along a short side strays
+    from it by less than tol, so a slot whose sides are a dozen cells or fewer mostly reads as arcs
+    alone.
+    Per loop, largest first: hole, parent (the index of the loop it is a hole in, or None), area
+    (mm², the polygon's), bbox (u0, u1, v0, v1), n (vertices), read and run (the points the shape
+    was fitted to and the vertices per point: n and 1 when read whole, the text says when not),
+    circle (centre, r, rms, max) or None, primitives (the pieces as primitives gives them: lines
+    with start, end, length, centre, direction; arcs with centre, r, angle_deg and mid, the arc's
+    middle, which shows the side it bows to; their n, range, rms and max are of the points read),
+    corners in the loop's order (at: where the lines meet; fillet: r, centre, and from and to, where
+    it touches the lines, or None for a sharp corner), and max_dev, the largest distance of the
+    trace's own vertices from its circle or from its pieces (_trace_dev), at max_dev_at; the text
+    says when that is over tol. Two lines that turn back the way they came (under 3 degrees from
+    parallel: a narrow strip's long sides) meet at no corner. An arc tangent to two lines is a
+    fillet with the corner it rounds unless the lines are near parallel (primitives' rule: under 3
+    degrees apart, or crossing farther from the arc's centre than the loop is across); any other arc
+    (a slot's end, a half circle) is a free arc."""
+    M = np.asarray(mask, bool)
+    if M.ndim != 2:
+        raise FitError("contour: a 2-D mask of cells is needed (rows along v, columns along u), got shape %s"
+                       % (M.shape,))
+    pix, uv0 = float(grid["pix"]), np.array([grid["u0"], grid["v0"]], float)
+    tol = max(TRACE_TOL_CELLS * pix, TRACE_TOL_MIN) if tol is None else float(tol)
+    min_area = pcv.MIN_AREA if min_area is None else float(min_area)
+    res = {"loops": [], "tol": tol, "n_in": 0, "n_used": 0, "dropped_share": 0.0,
+           "dropped": {"small": 0, "past_limit": 0}}
+    frees = []                                           # per loop, the indices of its free arcs
+    if M.any():
+        mid, nxt, of, comp, area = _borders(M)
+        # the polygon through the sides' middles cuts an eighth of a cell at each convex corner and adds
+        # one at each concave one, four more convex than concave: half a cell under the cells it encloses
+        cells = np.abs(area) + 0.5
+        area = area * pix * pix
+        order = np.lexsort((mid[:, 0], mid[:, 1]))
+        start = order[np.unique(of[order], return_index=True)[1]]   # each loop's vertex lowest in v, then u
+        rank = np.lexsort((mid[start, 0], mid[start, 1], -np.abs(area)))
+        big = [L for L in rank if cells[L] * pix * pix >= min_area]   # face_map's cut: cells x cell area
+        took = big[:loops]
+        res.update(n_in=len(area), n_used=len(took), dropped_share=1.0 - len(took) / len(area),
+                   dropped={"small": len(area) - len(big), "past_limit": len(big) - len(took)})
+        outer = {}
+        for L in took:
+            seq, i = [start[L]], nxt[start[L]]
+            while i != start[L]:
+                seq.append(i)
+                i = nxt[i]
+            X = uv0 + (mid[seq] - 1) * pix
+            hole = bool(area[L] < 0)
+            if not hole:
+                outer[comp[start[L]]] = len(res["loops"])
+            lp = {"hole": hole, "parent": outer[comp[start[L]]] if hole else None, "area": float(abs(area[L])),
+                  "bbox": [X[:, 0].min(), X[:, 0].max(), X[:, 1].min(), X[:, 1].max()], "n": len(X),
+                  "read": len(X), "run": 1, "circle": None, "primitives": [], "corners": []}
+            try:
+                f = pcfit.circle(X, k=0)
+            except FitError:
+                f = None
+            e = None if f is None else np.linalg.norm(X - f["centre"], axis=1) - f["r"]
+            if f is not None and np.abs(e).max() <= tol and f["sigma"] <= tol / 2:
+                w = int(np.argmax(np.abs(e)))
+                lp.update(circle={"centre": f["centre"], "r": f["r"], "rms": f["sigma"], "max": float(abs(e[w]))},
+                          max_dev=float(abs(e[w])), max_dev_at=X[w])
+                free = []
+            else:
+                run = min(TRACE_RUN, -(-len(X) // TRACE_POINTS))
+                b = np.round(np.linspace(0, len(X), len(X) // run + 1)[:-1]).astype(int)   # each run's first vertex
+                Y = np.add.reduceat(X, b, 0) / np.diff(np.r_[b, len(X)])[:, None]
+                pr = primitives(Y, closed=True, tol=tol)
+                lp["corners"], free = _corners(pr)
+                dev = _trace_dev(X, b, pr["pieces"])
+                w = int(np.argmax(dev))
+                lp.update(read=len(Y), run=int(run), primitives=pr["pieces"], max_dev=float(dev[w]), max_dev_at=X[w])
+            frees.append(free)
+            res["loops"].append(lp)
+    res["text"] = ["contour of a %d x %d mask at pix %.3f, tol %.3f: %d loops (%d outer, %d holes) of %d; dropped %d "
+                   "under %.3f mm2, %d past the largest %d" % (
+                       M.shape[1], M.shape[0], pix, tol, res["n_used"], sum(not lp["hole"] for lp in res["loops"]),
+                       sum(lp["hole"] for lp in res["loops"]), res["n_in"], res["dropped"]["small"], min_area,
+                       res["dropped"]["past_limit"], loops)]
+    res["text"] += [_loop_text(i, lp, free, tol) for i, (lp, free) in enumerate(zip(res["loops"], frees))]
     return _py(res)
 
 

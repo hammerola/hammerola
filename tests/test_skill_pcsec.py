@@ -18,7 +18,8 @@ Pinned here, on synthetic shapes of known size with 0.01 mm of noise:
   * a stack of sections of a cone boss (half-angle 2 degrees, axis tilted 1 degree, a fillet at its foot) gives the
     half-angle and the tilt to 0.05 degrees, drops the level in the fillet from every trend and places the axis; a
     level off a trend by less than the chain noise stays; a knurled tube 0.0062 r out of round is round; a side a
-    lug breaks in two gives its slope as one line;
+    lug breaks in two gives its slope as one line; lines kinked 2.5 degrees keep their corner unless they turn
+    back the way they came;
   * plane= with u= and xyz= give the cut in the plane's own coordinates; primitives(plane=), primitives="brief" and
     closed_only do what they say; the same input gives the same answer to the bit; a wrong input is a FitError; the
     rounded rectangle's contours in a stack are not round; the pictures are drawn.
@@ -458,6 +459,22 @@ def test_the_same_input_gives_the_same_answer_to_the_bit():
     one, two = ([cut, pcsec.primitives(cut["chains"][0]["uv"]), pcsec.slices(P, N, axis=2, offsets=[-0.5, 0, 0.5])]
                 for cut in (pcsec.slice_cloud(P, N, axis=2, value=0.2) for _ in range(2)))
     assert json.dumps(one, sort_keys=True) == json.dumps(two, sort_keys=True)
+
+
+@pytest.mark.parametrize("back", [False, True])
+def test_lines_kinked_2_5_degrees_keep_their_corner_unless_they_turn_back(back):
+    # two lines as _report gives them, each direction running along the chain: on the same way a kink under
+    # 3 degrees is still a corner; turning back (a narrow loop's two long sides) it is none
+    t = np.radians(2.5)
+    b = np.array([np.cos(t), np.sin(t)])
+    A = {"kind": "line", "centre": np.array([-10.0, 0.0]), "direction": np.array([1.0, 0.0])}
+    B = {"kind": "line", "centre": np.array([-10.0, 0.4]) if back else 10 * b, "direction": -b if back else b}
+    corners, _, _ = pcsec._joints([A, B], False, 0.1, 40.0)
+    if back:
+        assert corners == []
+    else:
+        (c,) = corners
+        assert abs(c["turn_deg"] - 2.5) < 1e-9 and np.allclose(c["at"], 0.0, atol=1e-9)
 
 
 def test_a_wrong_input_is_a_fit_error():
