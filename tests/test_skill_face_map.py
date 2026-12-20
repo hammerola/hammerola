@@ -9,7 +9,8 @@ Pinned here, on synthetic faces with 0.005 mm of noise along h on every point:
     with tol=0.2 the level step is 0.2 and they are one level too;
   * a pad 1 × 1 at 0.1 on a field at 0 beside a block at 1.0 is a level of its own under
     min_area=0.5, though it has a fiftieth of the block's cells and empty heights on both sides,
-    and under the default 2 it joins the field, the nearer by height;
+    and under the default 2 it joins the field, the nearer by height; a pad 1.5 × 1.5 at 0.07 between
+    a field at 0 and a block at 0.14 is one level and one region, all of its 16 × 16 cells;
   * a 30-degree ramp sampled sparser than the cells is still steep over 0.7 of the map (an empty cell
     takes the slope of the seen cell its height came from), and bands=[(0, 3), (3, 6)] put every cell
     of it, steep or not, in two levels, with no form;
@@ -104,6 +105,19 @@ def test_a_pad_between_two_faces_is_a_level_and_under_min_area_joins_the_nearer_
     assert pad["area"] == pytest.approx(1.0, abs=0.15) and pad["height"] == pytest.approx(0.1, abs=0.01)
     block, field = pcv.face_map(str(tmp_path / "b.png"), P, N, axis=2)["levels"]
     assert block["range"][0] > 0.9 and field["range"][1] > 0.08
+
+
+def test_a_pad_halfway_up_a_shallow_step_is_one_level_and_one_region(tmp_path):
+    # a field at 0, a pad 1.5 × 1.5 at 0.07 and a block at 0.14: the density dips on both sides of the
+    # pad, a little differently, and neither cut runs into it. The pad's edges run through the middle
+    # of cells, and a cell keeps its highest point: the pad reads 16 × 16 cells of 0.1
+    P, N = cloud(np.random.default_rng(7), -10, 10, -5, 5, 0.05,
+                 lambda u, v: np.where(u > 5, 0.14, np.where((abs(u + 5) < 0.75) & (abs(v) < 0.75), 0.07, 0.0)))
+    res = pcv.face_map(str(tmp_path / "a.png"), P, N, axis=2)
+    block, pad, field = res["levels"]
+    assert pad["area"] == pytest.approx(2.56, abs=0.1)
+    (region,) = [s for s in res["regions"] if s["level"] == 1]
+    assert region["size"] == pytest.approx((1.6, 1.6), abs=0.1 + 1e-9)
 
 
 def test_a_ramp_sampled_sparser_than_the_cells_is_steep_and_bands_cut_all_of_it_into_levels(tmp_path):

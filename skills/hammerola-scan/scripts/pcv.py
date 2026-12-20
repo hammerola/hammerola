@@ -450,10 +450,11 @@ def face_map(out, P, N, axis=None, side=1, view=None, pix=0.1, box=None, bands=N
         # heights between the levels: where the density of h [Silverman 1986] dips below 10 % of
         # the smaller of the peaks around the dip, in the middle of that stretch; then a level
         # under min_area joins the nearer of its neighbours by height (one-dimensional
-        # clustering by density, [Ester et al. 1996]). The peak on each side of a dip is the
-        # highest point reached from it before a point no higher than the dip, beyond the dip's
-        # own flat run: the small bumps of a few stray cells between two faces do not hide the
-        # gap, and a small level between two stretches of empty heights keeps its own peak
+        # clustering by density, [Ester et al. 1996]). The peaks around a dip are the highest
+        # ones reached from it without passing a lower point (its prominence as a peak of −c),
+        # so the small bumps of a few stray cells between two faces do not hide the gap; the
+        # stretch ends at the nearest maximum on either side of the dip, so it does not run on
+        # across a small level between two dips and cut it
         hs = np.sort(h)
         if not len(hs):
             return []
@@ -461,15 +462,17 @@ def face_map(out, P, N, axis=None, side=1, view=None, pix=0.1, box=None, bands=N
         e0 = hs[0] - 5 * bw
         c = ndimage.gaussian_filter1d(np.bincount(((hs - e0) / step).astype(int)).astype(float),
                                       bw / step, mode="constant")
+        tops = np.flatnonzero((c[1:-1] > c[:-2]) & (c[1:-1] >= c[2:])) + 1  # the density's maxima
         cuts = set()
-        for i in np.nonzero((c[1:-1] <= c[:-2]) & (c[1:-1] < c[2:]))[0] + 1:   # a dip, by the right end of its flat run
-            other = np.flatnonzero(c[:i] != c[i])
-            run = other[-1] + 1 if len(other) else 0                          # the flat run is c[run:i + 1]
-            left, right = np.flatnonzero(c[:run] <= c[i]), i + 1 + np.flatnonzero(c[i + 1:] <= c[i])
-            peak = min(c[left[-1] + 1 if len(left) else 0:i + 1].max(), c[i + 1:right[0] if len(right) else None].max())
+        for i in np.nonzero((c[1:-1] <= c[:-2]) & (c[1:-1] < c[2:]))[0] + 1:   # a flat dip by its right end
+            left, right = np.flatnonzero(c[:i] < c[i]), np.flatnonzero(c[i + 1:] < c[i])
+            peak = min(c[left[-1] + 1 if len(left) else 0:i].max(), c[i + 1:i + 1 + right[0] if len(right) else None].max())
             if c[i] < 0.1 * peak:
                 low = c < 0.1 * peak
                 lo, hi = i - np.argmin(low[i::-1]) + 1, i + np.argmin(low[i:]) - 1
+                below, above = tops[tops < i], tops[tops > i]
+                lo = max(lo, below[-1] + 1) if len(below) else lo
+                hi = min(hi, above[0] - 1) if len(above) else hi
                 cuts.add(e0 + ((lo + hi) / 2 + 0.5) * step)
         cuts = sorted(cuts)
         while cuts:
