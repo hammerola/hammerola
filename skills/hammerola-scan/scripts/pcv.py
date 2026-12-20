@@ -7,9 +7,13 @@
     pcv.section_png("sec.png", P, axis=0, value=10.0, width=0.15, tag=T, box=(y0,y1,z0,z1))
     pcv.annotate("ask.png", "view.png", marks=[(x,y,"A"),...])  # see references/pointcloud.md: asking the owner
     res = pcv.face_map("face.png", P, N, axis=2, side=-1)  # one face: levels, regions, holes, measured
+    res = pcv.face_map(None, P, N, axis=2, side=-1, contours=True)  # no picture; each region's "shape"
 
-Everything is numpy; Pillow for pictures; scipy for face_map.
+Everything is numpy; Pillow for pictures; scipy for face_map; contours=True takes pcsec.py beside it.
 """
+import os
+import sys
+
 import numpy as np
 
 PALETTE = np.array([
@@ -321,12 +325,55 @@ def origin_from_planes(planes3):
 
 LEVEL_COLOURS = [(0, 0, 0), (0, 140, 0), (235, 125, 0), (150, 80, 0), (0, 130, 140), (110, 110, 0)]
 EMPTY_COLOUR = (230, 0, 230)
+MIN_AREA = 2.0                  # mm²: the smallest level, region and empty place of a face map, and loop of a contour
+
+
+def _view(P, N, axis, side, view):
+    """A view's frame and the cloud in it: (o, R, names, zsign, S, facing). R's rows are u, v and the
+    normal towards the viewer; S = (P - o) @ R.T has the columns u, v, h; `facing` marks the points
+    whose normal is within 45° of the viewer's direction (all of them without N). axis (0/1/2) with
+    side ±1: h = side·P[:, axis], u and v the other two axes in increasing index order; view =
+    (origin, normal, u): u made square to the normal, v = normal × u."""
+    if view is None:                                     # an axis: u, v and h are P's own coordinates
+        a, b = [k for k in range(3) if k != axis]
+        o, R = np.zeros(3), np.eye(3)[[a, b, axis]] * [[1], [1], [side]]
+        names, zsign = ("xyz"[a], "xyz"[b], "xyz"[axis]), side
+    else:
+        o, n, u = (np.asarray(x, float) for x in view)
+        n = n / np.linalg.norm(n)
+        u = u - (u @ n) * n
+        u = u / np.linalg.norm(u)
+        R = np.stack([u, np.cross(n, u), n])
+        names, zsign = ("u", "v", "h"), 1
+    S = (P - o) @ R.T                                    # columns u, v, h
+    facing = np.ones(len(P), bool) if N is None else N @ R[2] > np.cos(np.radians(45.0))
+    return o, R, names, zsign, S, facing
+
+
+def _in_box(S, box):
+    u0, u1, v0, v1 = box
+    return (S[:, 0] >= u0) & (S[:, 0] < u1) & (S[:, 1] >= v0) & (S[:, 1] < v1)
+
+
+def _cells(Q, box, pix):
+    """The grid of `pix` cells over the (u, v) of the points Q: over box = (u0, u1, v0, v1), or Q's
+    extent plus 1 mm. Returns (u0, u1, v0, v1, nu, nv) and each point's column iu and row iv."""
+    if box is None:
+        u0, v0 = Q[:, :2].min(0) - 1.0
+        u1, v1 = Q[:, :2].max(0) + 1.0
+    else:
+        u0, u1, v0, v1 = box
+    nu, nv = int(np.ceil((u1 - u0) / pix)), int(np.ceil((v1 - v0) / pix))
+    iu = np.clip(((Q[:, 0] - u0) / pix).astype(int), 0, nu - 1)
+    iv = np.clip(((Q[:, 1] - v0) / pix).astype(int), 0, nv - 1)
+    return (u0, u1, v0, v1, nu, nv), iu, iv
 
 
 def face_map(out, P, N, axis=None, side=1, view=None, pix=0.1, box=None, bands=None, tol=None,
-             steep_deg=10.0, form="auto", min_area=2.0, grid=5.0):
+             steep_deg=10.0, form="auto", min_area=MIN_AREA, grid=5.0, contours=False):
     """2.5D height map of one face: its levels, each with its plane, the flat regions of each level
-    and the empty places in it, measured, and a picture `out`. P, N in the part frame; N may be None.
+    and the empty places in it, measured, and a picture `out` (none when out is None). P, N in the
+    part frame; N may be None.
     The map's frame is (u, v, h), h growing towards the viewer. view = (origin, normal, u) looks
     against `normal` (the face's outward normal) along any direction: u is made square to it and
     v = normal × u, so the picture is never mirrored, and `frame` in the answer (origin, u, v,
@@ -378,41 +425,26 @@ def face_map(out, P, N, axis=None, side=1, view=None, pix=0.1, box=None, bands=N
     (equivalent diameter, 2·√(area / π)).
     Whatever the scanner saw through a hole (a table, parts behind the face) fills it: cut those
     points off P by height first.
+    contours=True: each region and hole gets "shape", pcsec.contour of its cells (its loops as one
+    circle, or as lines and arcs with the corners and their fillets), after its own text line the
+    contour's, each headed "<id> shape:" (a heading line: the mask, tol, the loops read and dropped;
+    then one per loop), and the shapes drawn over the picture.
     Returns {"levels", "regions", "holes", "cell_noise", "level_step", "steep", "form", "text"},
     and "frame" with view: heights in h, u/v in mm, ids L0.., r0.., h0.. as in the picture; text
     one line for the noise, one for the form, two per level (its heights, its plane) and one per
-    region and hole."""
-    from PIL import Image, ImageDraw
+    region and hole, with contours=True followed by its contour's."""
     from scipy import ndimage
     from scipy.spatial import cKDTree
     from scipy.special import fdtrc                      # the F distribution's upper tail
     if view is None and axis is None:
         raise ValueError("face_map: give axis (0, 1, 2) with side, or view=(origin, normal, u)")
-    if view is None:                                     # an axis: u, v and h are P's own coordinates
-        a, b = [k for k in range(3) if k != axis]
-        o, R = np.zeros(3), np.eye(3)[[a, b, axis]] * [[1], [1], [side]]
-        names, zsign = ("xyz"[a], "xyz"[b], "xyz"[axis]), side
-    else:
-        o, n, u = (np.asarray(x, float) for x in view)
-        n = n / np.linalg.norm(n)
-        u = u - (u @ n) * n
-        u = u / np.linalg.norm(u)
-        R = np.stack([u, np.cross(n, u), n])
-        names, zsign = ("u", "v", "h"), 1
-    S = (P - o) @ R.T                                    # columns u, v, h
-    keep = np.ones(len(P), bool) if N is None else N @ R[2] > np.cos(np.radians(45.0))
+    o, R, names, zsign, S, keep = _view(P, N, axis, side, view)
     if box is not None:
-        u0, u1, v0, v1 = box
-        keep &= (S[:, 0] >= u0) & (S[:, 0] < u1) & (S[:, 1] >= v0) & (S[:, 1] < v1)
+        keep &= _in_box(S, box)
     Q = S[keep]
     if len(Q) == 0:
         raise ValueError("face_map: no point faces the viewer inside the box")
-    if box is None:
-        u0, v0 = Q[:, :2].min(0) - 1.0
-        u1, v1 = Q[:, :2].max(0) + 1.0
-    nu, nv = int(np.ceil((u1 - u0) / pix)), int(np.ceil((v1 - v0) / pix))
-    iu = np.clip(((Q[:, 0] - u0) / pix).astype(int), 0, nu - 1)
-    iv = np.clip(((Q[:, 1] - v0) / pix).astype(int), 0, nv - 1)
+    (u0, u1, v0, v1, nu, nv), iu, iv = _cells(Q, box, pix)
     H = np.full((nv, nu), -np.inf)                       # row = v, column = u
     np.maximum.at(H, (iv, iu), Q[:, 2])
     seen = np.isfinite(H)
@@ -635,6 +667,15 @@ def face_map(out, P, N, axis=None, side=1, view=None, pix=0.1, box=None, bands=N
         s["id"] = "r%d" % i
     for i, s in enumerate(holes):
         s["id"] = "h%d" % i
+    if contours:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import pcsec
+        for s in regions + holes:
+            sl = s["_sl"]
+            s["shape"] = pcsec.contour(s["_m"], {"u0": u0 + sl[1].start * pix, "v0": v0 + sl[0].start * pix,
+                                                 "pix": pix}, min_area=min_area)
 
     # text: heights as the axis coordinate, h beside it when the face looks down the axis
     def hz(h, f="%.2f"):
@@ -661,15 +702,32 @@ def face_map(out, P, N, axis=None, side=1, view=None, pix=0.1, box=None, bands=N
                         "point (%.3f, %.3f, %.3f), normal (%.4f, %.4f, %.4f)" % (
                             L["id"], p["slope_deg"], *p["slope_dir"], names[0], names[1], p["rms"], *p["point"], *p["normal"]))
     corners = "%s0%s0 %s1%s0 %s1%s1 %s0%s1" % ((names[0], names[1]) * 4)
-    text += ["%s %s: %s, %s, slope %.1f deg, fill %.2f, corner r %.1f %.1f %.1f %.1f (%s)" % (
-        s["id"], levels[s["level"]]["id"], uv(s), hz(s["height"]), s["slope"], s["fill"], *s["corner_r"], corners)
-        for s in regions]
-    text += ["%s empty (nothing seen from this side): %s, fill %.2f, eq. dia %.2f" % (s["id"], uv(s), s["fill"], s["dia"])
-             for s in holes]
+    for s in regions + holes:
+        if "level" in s:
+            text.append("%s %s: %s, %s, slope %.1f deg, fill %.2f, corner r %.1f %.1f %.1f %.1f (%s)" % (
+                s["id"], levels[s["level"]]["id"], uv(s), hz(s["height"]), s["slope"], s["fill"], *s["corner_r"],
+                corners))
+        else:
+            text.append("%s empty (nothing seen from this side): %s, fill %.2f, eq. dia %.2f" % (
+                s["id"], uv(s), s["fill"], s["dia"]))
+        if contours:
+            text += ["%s shape: %s" % (s["id"], t) for t in s["shape"]["text"]]
+    res = {"levels": levels, "regions": regions, "holes": holes, "cell_noise": noise, "level_step": lstep,
+           "steep": {"share": float(steep.sum() / surf.sum()), "cells": int(steep.sum())}, "form": fm, "text": text}
+    if view is not None:
+        res["frame"] = {"origin": o.tolist(), "u": R[0].tolist(), "v": R[1].tolist(), "normal": R[2].tolist()}
+
+    def done():
+        for s in regions + holes:
+            del s["_sl"], s["_m"]
+        return res
+    if out is None:
+        return done()
 
     # picture: the map, v up, `k` image pixels per cell, margins for ids, ticks and the colour bar.
     # As seen by the viewer: where (u, v, h) is left-handed (an axis view from −X, +Y or −Z), u
     # grows to the left. Steep cells are grey, hatched along the image's diagonals.
+    from PIL import Image, ImageDraw
     flip = np.linalg.det(R) < 0
     k = max(1, int(round(1400 / max(nu, nv))))
     F, Fs = _font(15), _font(13)
@@ -707,6 +765,29 @@ def face_map(out, P, N, axis=None, side=1, view=None, pix=0.1, box=None, bands=N
         dr.text((L0 - 4 - dr.textlength(t, font=Fs), Y(g) - 7), t, fill=(0, 0, 0), font=Fs)
     im.paste(Image.alpha_composite(im.convert("RGBA"), ov).convert("RGB"))
     dr = ImageDraw.Draw(im)
+
+    # the shapes: lines black, arcs and circles orange with their R at the arc's middle, corners green;
+    # each over a white stroke, so it shows on any colour of the map
+    loops = [lp for s in regions + holes for lp in s["shape"]["loops"]] if contours else []
+    for lp in loops:
+        if lp["circle"]:
+            c, r = np.asarray(lp["circle"]["centre"]), lp["circle"]["r"]
+            t = np.linspace(0, 2 * np.pi, 97)
+            arcs, segs = [(c + r * np.c_[np.cos(t), np.sin(t)], c + (0, r), r)], []
+        else:
+            arcs = [(pcsec._arc_points(p), p["mid"], p["r"]) for p in lp["primitives"] if p["kind"] == "arc"]
+            segs = [(p["start"], p["end"]) for p in lp["primitives"] if p["kind"] == "line"]
+        for w, col in ((5, "white"), (2, None)):
+            for p, q in segs:
+                dr.line([(X(p[0]), Y(p[1])), (X(q[0]), Y(q[1]))], fill=col or (0, 0, 0), width=w)
+            for A, _, _ in arcs:
+                dr.line([(X(x), Y(y)) for x, y in A], fill=col or (235, 125, 0), width=w)
+        for cn in lp["corners"]:
+            x, y = X(cn["at"][0]), Y(cn["at"][1])
+            dr.ellipse([x - 4, y - 4, x + 4, y + 4], fill="white", outline=(0, 140, 0), width=2)
+        for _, m, r in arcs:
+            dr.text((X(m[0]) + 4, Y(m[1]) - 8), "R%.2f" % r, fill=(235, 125, 0), font=Fs, stroke_width=2,
+                    stroke_fill="white")
 
     # outlines just outside each bbox, so the region's own edge stays visible
     items = [(s, LEVEL_COLOURS[s["level"] % len(LEVEL_COLOURS)]) for s in regions] + [(s, EMPTY_COLOUR) for s in holes]
@@ -786,14 +867,10 @@ def face_map(out, P, N, axis=None, side=1, view=None, pix=0.1, box=None, bands=N
                  "%s%s" % ("+-"[side < 0], names[2]) if view is None else
                  "(%.3f, %.3f, %.3f) at (%.2f, %.2f, %.2f), u (%.3f, %.3f, %.3f)" % (*R[2], *o, *R[0]),
                  names[2], names[0], "left" if flip else "right", names[1], pix, grid, steep_deg))
+    if contours:
+        title += " Shapes: lines black, arcs and circles orange with R, corners green."
     _titled(im, title, size=16).save(out)
-    for s in regions + holes:
-        del s["_sl"], s["_m"]
-    res = {"levels": levels, "regions": regions, "holes": holes, "cell_noise": noise, "level_step": lstep,
-           "steep": {"share": float(steep.sum() / surf.sum()), "cells": int(steep.sum())}, "form": fm, "text": text}
-    if view is not None:
-        res["frame"] = {"origin": o.tolist(), "u": R[0].tolist(), "v": R[1].tolist(), "normal": R[2].tolist()}
-    return res
+    return done()
 
 
 # ------------------------------------------------------- requests to the owner

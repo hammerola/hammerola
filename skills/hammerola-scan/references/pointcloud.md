@@ -18,7 +18,8 @@ the session's frames and keeps the edges (see the Creality Scan section).
 <skill>/bin/<target>/           `pcl` built for macOS on Apple silicon, Linux x86_64, Windows x86_64
 <skill>/scripts/pcv.py           Python: read PLY and meshes, render, sections, frames, annotate, face maps
 <skill>/scripts/pcfit.py         Python: fit a plane, circle, sphere, cylinder, cone; circles in slices
-<skill>/scripts/pcsec.py         Python: sections as chains, lines and arcs; stacks of sections and their trends
+<skill>/scripts/pcsec.py         Python: sections as chains, lines and arcs; stacks of sections and their trends;
+                                 outlines of a face or a view as a circle or lines, arcs and fillets (view_mask, contour)
 <skill>/scripts/pcqa.py          Python: check a scan in one call: scatter, CAD or scan, open edges, skew of faces
 <skill>/scripts/crealityscan.py  Python: session clouds out of Creality Scan project folders
 <skill>/scripts/crealityfuse.py  Python: Creality Scan's own Fusion on a copy of a project (macOS, Windows)
@@ -350,8 +351,15 @@ python <skill>/scripts/crealityscan.py export "My scan" OUT # OUT/<project>_s<i>
      empty places (a hole or a shadow) with bbox centre, fill (area / bbox area: 0.79 for
      a round hole, low for a ring; with the size it tells a slot or a ring from a round
      hole) and equivalent diameter; one text line each in `res["text"]`, and a picture
-     with their ids. Heights and bands in `res` are in h = side·P[:, axis]; the text gives
-     the axis coordinate. Points the scanner saw through a hole (the table, parts behind
+     with their ids (`out=None`: no picture). A bbox and the corner radius read off its
+     diagonal (in steps of 3.4·`pix`) are no outline: `contours=True` gives each region and
+     empty place its `shape`, the `pcsec.contour` of its cells (below, after the sections),
+     after its own text line the contour's, each headed `<id> shape:` (one for the mask and
+     the loops read and dropped, then one per loop), and the shapes drawn over the picture.
+     It costs time on ragged and rounded regions of a few hundred cells' sides: on a laptop
+     the box's −Z face took 0.7 s without it and 8.6 s with it (+Z: 0.7 and 6.7 s).
+     Heights and bands in `res` are in h = side·P[:, axis]; the text gives the axis
+     coordinate. Points the scanner saw through a hole (the table, parts behind
      the face) fill it: cut them off by height first (without the cut, one of four holes
      of a camera module was lost). A face steeper than `steep_deg` is in no level: give it
      `bands=[(lo, hi)]` in h, your own thresholds over all the cells, steep ones too (no
@@ -445,11 +453,14 @@ python <skill>/scripts/crealityscan.py export "My scan" OUT # OUT/<project>_s<i>
      tol (`detail=` 0…1 scales both; at 1 it only has to fit significantly better than a
      line), so a wall that bows 0.05 over 40 mm stays one line; where no line fits, a
      gentle arc is an arc. Per piece: ends, length or R, centre, the arc's middle (the
-     side it bows to), rms, max and the chain's indices; then the corners between lines,
-     the fillets (an arc tangent to the lines either side, with the corner it rounds;
-     none between parallel lines), where a line meets an arc (`tangent` when the line is
-     within `tol` of touching the circle, and then both end where it touches; otherwise
-     the kink) and the chain's largest deviation from its pieces. On the y = 0 cut of a
+     side it bows to), rms, max and the chain's indices; then the corners between lines
+     (none where two turn back the way they came, under 3° from parallel; two that run on
+     the same way keep their corner however small the kink), the fillets (an arc tangent
+     to the lines either side, with the corner it rounds; no corner between lines under 3°
+     apart, or crossing farther from the arc's centre than the chain is across), where a
+     line meets an arc (`tangent` when the line is within `tol` of touching the circle, and
+     then both end where it touches; otherwise the kink) and the chain's largest
+     deviation from its pieces. On the y = 0 cut of a
      panel's glass edge (the calls above: a mesh, 0.12 mm between section points) the
      glass is a line to x 41.33, then, from where the line touches it, arcs R 1.86, 1.04
      (the lip, concave) and 1.28 down the bevel, all within 0.009. `slices` cuts at up
@@ -469,6 +480,64 @@ python <skill>/scripts/crealityscan.py export "My scan" OUT # OUT/<project>_s<i>
      of the part: the `slices` call above gives 206 features on a panel, and with
      `box=(41, 46, -30, 30)` round its +X wall 24, two of them over 5 levels or more,
      one per shell: −1.96° and −2.10° by lines. Read those side by side.
+   - Outlines as numbers (`pcsec`): the edge of a face map's region or empty place, or of
+     what a view sees, as one circle or as lines and arcs with the corners they round.
+
+         res = pcv.face_map(None, P, N, axis=2, side=-1, contours=True)  # each region's "shape"
+         mask, grid = pcsec.view_mask(P, N, axis=2, side=-1, band=(1.3, 1.9))  # or view=, box=
+         res = pcsec.contour(mask, grid)                    # tol=, loops=4, min_area=2
+
+     `view_mask` marks the `pix` cells (0.1) one point or more falls in, in face_map's view
+     (`axis`/`side` or `view`): with N it drops the points facing away from the viewer and
+     keeps the steep walls facing it, `band=(lo, hi)` keeps lo ≤ h < hi, `box` crops; `grid`
+     holds u0, v0, pix and the points dropped by reason. In the band of a face the opening
+     of a hole or a recess is where its walls are. `contour` follows the borders between
+     occupied and empty cells, a vertex at the middle of each side they share; occupied
+     cells join across sides, empty ones across corners too, so two regions that touch at a
+     corner are two loops, and each loop is an outer border or a hole in one (`hole`,
+     `parent`), one level deep: an outer border inside a hole has no parent. Loops holding
+     under `min_area` mm² of cells are dropped (their `area`, the polygon's through the
+     sides' middles, is half a cell less), of the rest the `loops` largest read, and both
+     are counted. A loop is a circle when pcfit's circle keeps its vertices within `tol`
+     and their rms within tol/2, so a polygon whose corners stay that close to a circle is
+     one: at pix 0.1 (tol 0.3) a square 2 × 2 is a circle d 2.295, a hexagon 5 across flats
+     one d 5.268 and a square 2.2 turned 10° 2 arcs, at 0.05 all three are lines with sharp
+     corners; read such a window at a finer pix where the points are dense enough.
+     Otherwise it is `primitives` at that tol, 3 cells (at least 0.1) unless given: a
+     scan's mask is ragged by a cell or two, and at 2 cells the 4 mm holes of the box's +Z
+     face read as arcs. The splitter reads a loop of up to 300 vertices whole and a longer
+     one as the means of runs of k = ⌈n/300⌉ vertices, at most 8 (runs k or k + 1 long):
+     150 to 300 means up to 2400 vertices, n/8 past that; `read` and `run` give the points
+     and k (n and 1 when whole), and the loop's text line says when it was thinned. Its
+     time grows with the square of the points on a ragged or rounded loop.
+     `corners` are where the lines meet (none where two turn back the way they came, as the
+     long sides of a narrow strip do), each with its fillet (r, centre, the points it
+     touches the lines at) or none; an arc between lines under 3° apart, or crossing farther
+     from its centre than the loop is across, rounds no corner (a slot's end) and shows its
+     middle; `max_dev` is the largest distance of the trace's own vertices from the shape,
+     and the text says when it is over tol. Within tol fewer pieces win, and an arc carried
+     along a short side strays from it by less than tol: to tell a slot's sides from its
+     ends the cell and tol must be well under its width. A slot 2.31 × 3.42 drawn into
+     cells reads as arcs alone at 0.1 (sides of 11 cells) in 11 of 14 turns, and as 2 lines
+     and 2 half circles at `pix=0.03` with `tol=0.05` (at the default 0.1 in 11 of 14 turns).
+     A cell finer than the points' spacing leaves the mask in specks: the camera board's
+     cloud has its points 0.055 apart, and its four slots of that size give no loop at 0.03,
+     a dozen pieces or none at 0.05, and 2 arcs or a circle at 0.1, their plated walls
+     scattered by about ±0.2 (max_dev 0.15–0.29), whether the band is a face's or the
+     walls'. So a slot under ~5 mm reads as a slot only where the points are dense — a
+     mesh sampled densely, as the lid below — at pix 0.03, tol 0.05 and a `box`; in a
+     scanner's cloud fit each end's circle to its wall points (`pcfit.select` with a `box`,
+     `pcfit.circle`). To sample a mesh, put points on each triangle in proportion to its
+     area, about one per 0.0025 mm², each with its triangle's normal. A rounded rectangle
+     46.3 × 27.1 with fillets R 3.3, turned to the grid by 0…45° in steps of 3°, keeps its
+     sides within 0.04 of their place and its sizes across within 0.06; its fillets read
+     within 0.23 of R at every turn but 39°, where one reads R 4.22, and at 21…36° two of
+     its arcs are free arcs, with no corner. The two oval recesses of a panel's lid seen
+     from −Z (its mesh sampled a point per 0.0025 mm², band h 11.0…12.6) are 2 lines and 2
+     half circles at 0.1, 7.12 × 13.20 and 6.91 × 12.98. On the box's −Z face the window
+     floor (`r4`) is 4 lines and 4 fillets R 2.78–3.08; the region ends where the floor's
+     own fillet into the walls gets steep, so it is smaller than the window; the 4 mm holes
+     h1 and h3 of +Z are circles d 4.10 and 4.05.
    - Planes of the whole part: `planes_f.json` offsets, with rms as the face's noise.
 6. **Hand the hub a mesh.** `pcl mesh scan.stl s0.ply:T0.txt s1.ply:T1.txt --T frame.txt --voxel 0.3`
    takes the sessions as exported (STL or PLY meshes; a PLY needs its face list),
