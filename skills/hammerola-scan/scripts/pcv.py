@@ -323,59 +323,98 @@ LEVEL_COLOURS = [(0, 0, 0), (0, 140, 0), (235, 125, 0), (150, 80, 0), (0, 130, 1
 EMPTY_COLOUR = (230, 0, 230)
 
 
-def face_map(out, P, N, axis, side=1, pix=0.1, box=None, bands=None, tol=0.2, min_area=2.0, grid=5.0):
-    """2.5D height map of the face seen from side·axis (axis 0/1/2, side ±1): its flat regions
+def face_map(out, P, N, axis=None, side=1, view=None, pix=0.1, box=None, bands=None, tol=None,
+             steep_deg=10.0, form="auto", min_area=2.0, grid=5.0):
+    """2.5D height map of one face: its levels, each with its plane, the flat regions of each level
     and the empty places in it, measured, and a picture `out`. P, N in the part frame; N may be None.
-    Height h = side·P[:, axis] (larger = nearer the viewer); the map's u, v are the other two axes
-    in increasing index order. The picture shows the face as seen from that side: v up, u to the
-    right, but to the left in the views from −X, +Y and −Z, where u to the right would mirror
-    it (the title says which way u grows). With N, only points whose normal faces
-    the viewer (within 45°) count, so side walls and the far face of a thin part drop out.
+    The map's frame is (u, v, h), h growing towards the viewer. view = (origin, normal, u) looks
+    against `normal` (the face's outward normal) along any direction: u is made square to it and
+    v = normal × u, so the picture is never mirrored, and `frame` in the answer (origin, u, v,
+    normal) takes (u, v, h) back to P's frame as origin + u·u + v·v + h·normal. axis (0/1/2) and
+    side ±1 are the short form for an axis: h = side·P[:, axis], u and v the other two axes in
+    increasing index order, and the text gives those coordinates; the picture shows u to the
+    left in the views from −X, +Y and −Z, where u to the right would mirror it (the title says
+    which way u grows). With N, only points whose normal faces the viewer (within 45°) count, so
+    side walls and the far face of a thin part drop out.
     box = (u0, u1, v0, v1) crops; without it the map is the face's extent plus 1 mm.
     A `pix` mm cell holds the largest h in it; gaps under the cloud's sampling are closed and take
     the height of the nearest seen cell.
-    Levels: peaks of the cells' height histogram, each the highest within ±tol and covering at
-    least min_area mm²; a cell goes to the nearest level within tol. bands = [(lo, hi), ...] in h
-    replaces them with the caller's own thresholds.
-    Regions: per band, its cells after a small opening, connected, at least min_area mm²: bbox
+    Noise: cell_noise = 1.4826·median|Δh| / √2 over the pairs of seen cells next to each other
+    along u and along v; the level step g (level_step) is max(3·cell_noise, 0.02 mm), or `tol`.
+    Steep cells: a cell's slope along u (and v) is the smaller of its two one-sided differences,
+    so a step leaves the cells on both sides of it flat while a slope marks its own cells; cells
+    steeper than steep_deg take no part in the levels and the regions (`steep`: share of the
+    map's cells and count; hatched grey in the picture).
+    Levels: the density of the other cells' heights, with a Gaussian kernel of σ g/3, is cut
+    where it falls below 10 % of the smaller of the two peaks around the dip, and a level under
+    min_area mm² joins the nearer of its neighbours: a tilted or domed face is one level, faces
+    a step apart are two. bands = [(lo, hi), ...] in h replaces the levels with the caller's own
+    thresholds over all the cells, steep ones included, and no form is taken off.
+    Form: form="auto" fits h = c0 + c1·u + c2·v + c3·u² + c4·u·v + c5·v² to the seen cells of the
+    largest level, dropping cells beyond 3 robust σ until the set holds, and takes it off every
+    cell (giving back its median height) when it is gentle (no steeper than 5° over the map),
+    explains those cells better than a plane (F-test of the extra sum of squares, α 0.001) and
+    bends (its range less the best plane's, over those cells) by at least g; the levels are then
+    found again. form="quadric" or "plane" takes that surface off always, None never. `form`:
+    coef (c0..c5, or c0..c2 for a plane), range (over the map), bend, mode (what was taken off,
+    None if nothing), levels_before.
+    Each level: id, height (the median of its cells' own h), band (its interval of h), range (its
+    lowest and highest h) and sigma (1.4826·median absolute deviation), these three in h with the
+    form taken off, area, share (of the map's cells); and plane, the least-squares plane through
+    its seen cells' own heights: point (over the cells' centroid) and normal (towards the viewer)
+    in P's frame, slope_deg (from the line of sight), slope_dir (the unit (u, v) direction it
+    rises in), rms. The largest level's plane is a datum face for frame_from_axes.
+    Regions: per level, its cells after a small opening, connected, at least min_area mm²: bbox
     (u0, u1, v0, v1), size, centre (of the bbox, u, v), centroid (mean of its cells; in the dict
-    only), area, height (median h), fill = area / bbox area,
+    only), area, height (median of its cells' own h), fill = area / bbox area,
     corner_r = (u0v0, u1v0, u1v1, u0v1): at each bbox corner, d along the 45° diagonal to the
     region's first cell and r = d / (√2 − 1), the radius of a rounded rectangle's corner; it
     moves in steps of √2·pix / (√2 − 1) ≈ 3.4·pix, and values up to two steps mean a sharp corner;
     slope = median over its cells of its slope in degrees (the gradient of its height averaged
-    over about 0.5 mm of its own cells); level (index into levels). A level is meant to be a flat face:
-    a region of an automatic level sloping more than 10° is a band across a slope (a fillet, a
-    cone) and is left out, with a text line per level that lost some. Regions of the caller's
-    bands are all kept.
+    over about 0.5 mm of its own cells); level (index into levels).
     Holes, the empty places (nothing seen from this side: a hole or a shadow) not touching the
     map's border, at least min_area mm²: bbox, size, centre, centroid, area, fill (0.79 for a round
     hole, low for a ring; with the size it tells a slot or a ring from a round hole), dia
     (equivalent diameter, 2·√(area / π)).
     Whatever the scanner saw through a hole (a table, parts behind the face) fills it: cut those
     points off P by height first.
-    Returns {"levels", "regions", "holes", "text"}: heights in h, u/v in mm, ids L0.., r0.., h0..
-    as in the picture, text one line per level, region and hole."""
+    Returns {"levels", "regions", "holes", "cell_noise", "level_step", "steep", "form", "text"},
+    and "frame" with view: heights in h, u/v in mm, ids L0.., r0.., h0.. as in the picture; text
+    one line for the noise, one for the form, two per level (its heights, its plane) and one per
+    region and hole."""
     from PIL import Image, ImageDraw
     from scipy import ndimage
     from scipy.spatial import cKDTree
-    ax = "xyz"
-    a, b = [k for k in range(3) if k != axis]
-    keep = np.ones(len(P), bool) if N is None else side * N[:, axis] > np.cos(np.radians(45.0))
+    from scipy.special import fdtrc                      # the F distribution's upper tail
+    if view is None and axis is None:
+        raise ValueError("face_map: give axis (0, 1, 2) with side, or view=(origin, normal, u)")
+    if view is None:                                     # an axis: u, v and h are P's own coordinates
+        a, b = [k for k in range(3) if k != axis]
+        o, R = np.zeros(3), np.eye(3)[[a, b, axis]] * [[1], [1], [side]]
+        names, zsign = ("xyz"[a], "xyz"[b], "xyz"[axis]), side
+    else:
+        o, n, u = (np.asarray(x, float) for x in view)
+        n = n / np.linalg.norm(n)
+        u = u - (u @ n) * n
+        u = u / np.linalg.norm(u)
+        R = np.stack([u, np.cross(n, u), n])
+        names, zsign = ("u", "v", "h"), 1
+    S = (P - o) @ R.T                                    # columns u, v, h
+    keep = np.ones(len(P), bool) if N is None else N @ R[2] > np.cos(np.radians(45.0))
     if box is not None:
         u0, u1, v0, v1 = box
-        keep &= (P[:, a] >= u0) & (P[:, a] < u1) & (P[:, b] >= v0) & (P[:, b] < v1)
-    Q = P[keep]
+        keep &= (S[:, 0] >= u0) & (S[:, 0] < u1) & (S[:, 1] >= v0) & (S[:, 1] < v1)
+    Q = S[keep]
     if len(Q) == 0:
         raise ValueError("face_map: no point faces the viewer inside the box")
     if box is None:
-        u0, v0 = Q[:, [a, b]].min(0) - 1.0
-        u1, v1 = Q[:, [a, b]].max(0) + 1.0
+        u0, v0 = Q[:, :2].min(0) - 1.0
+        u1, v1 = Q[:, :2].max(0) + 1.0
     nu, nv = int(np.ceil((u1 - u0) / pix)), int(np.ceil((v1 - v0) / pix))
-    iu = np.clip(((Q[:, a] - u0) / pix).astype(int), 0, nu - 1)
-    iv = np.clip(((Q[:, b] - v0) / pix).astype(int), 0, nv - 1)
+    iu = np.clip(((Q[:, 0] - u0) / pix).astype(int), 0, nu - 1)
+    iv = np.clip(((Q[:, 1] - v0) / pix).astype(int), 0, nv - 1)
     H = np.full((nv, nu), -np.inf)                       # row = v, column = u
-    np.maximum.at(H, (iv, iu), side * Q[:, axis])
+    np.maximum.at(H, (iv, iu), Q[:, 2])
     seen = np.isfinite(H)
 
     # close the gaps between samples: radius from the cloud's point spacing
@@ -388,37 +427,144 @@ def face_map(out, P, N, axis, side=1, pix=0.1, box=None, bands=None, tol=0.2, mi
     Hf = np.where(surf, H[near[0], near[1]], np.nan)
     cell = pix * pix
     srt = np.sort(Hf[surf])
+    Ug, Vg = np.meshgrid(u0 + (np.arange(nu) + 0.5) * pix, v0 + (np.arange(nv) + 0.5) * pix)
 
-    def area_in(lo, hi):
-        return (np.searchsorted(srt, hi) - np.searchsorted(srt, lo)) * cell
+    # the cells' noise from the first differences of seen neighbours [Rice 1984] on the median
+    # scale [Hampel 1974], [Rousseeuw & Croux 1993], which the few large differences across
+    # steps do not move
+    Hs = np.where(seen, H, np.nan)
+    d = np.abs(np.r_[np.diff(Hs, axis=1).ravel(), np.diff(Hs, axis=0).ravel()])
+    noise = float(1.4826 * np.median(d[np.isfinite(d)]) / np.sqrt(2))
+    lstep = max(3 * noise, 0.02) if tol is None else float(tol)
 
-    if bands is None:
-        bw = tol / 10
-        e = np.arange(srt[0], srt[-1] + 2 * bw, bw)
-        c = ndimage.gaussian_filter1d(np.histogram(srt, e)[0].astype(float), 1.0)
-        pk = np.nonzero((c == ndimage.maximum_filter1d(c, 2 * int(round(tol / bw)) + 1, mode="constant"))
-                        & (c > 0))[0]
-        hs = []
-        for i in pk[np.argsort(-c[pk])]:
-            if all(abs(e[i] + bw / 2 - g) > tol for g in hs):
-                hs.append(e[i] + bw / 2)
-        while hs:                                        # drop the smallest level until all reach min_area
-            hs.sort(reverse=True)
-            bl = [(max(p - tol, (p + hs[k + 1]) / 2) if k + 1 < len(hs) else p - tol,
-                   min(p + tol, (p + hs[k - 1]) / 2) if k else p + tol) for k, p in enumerate(hs)]
-            ar = [area_in(lo, hi) for lo, hi in bl]
-            if min(ar) >= min_area:
+    # a cell's slope along u and along v is the smaller of its two one-sided differences: a step
+    # leaves the cells on both sides of it flat, a slope marks its own cells [Harten et al. 1987];
+    # a gap cell takes the slope of the seen cell its height came from
+    def least(k):
+        return np.fmin(np.abs(np.diff(Hs, axis=k, prepend=np.nan)), np.abs(np.diff(Hs, axis=k, append=np.nan)))
+    st = np.hypot(np.nan_to_num(least(1)), np.nan_to_num(least(0))) > np.tan(np.radians(steep_deg)) * pix
+    steep = surf & st[near[0], near[1]]
+    pool = surf if bands is not None else surf & ~steep  # the cells the levels are made of
+
+    def find_cuts(h):
+        # heights between the levels: where the density of h [Silverman 1986] dips below 10 % of
+        # the smaller of the peaks around the dip, in the middle of that stretch; then a level
+        # under min_area joins the nearer of its neighbours by height (one-dimensional
+        # clustering by density, [Ester et al. 1996]). The peaks around a dip are the highest
+        # ones reached from it without passing a lower point (its prominence as a peak of −c),
+        # so the small bumps of a few stray cells between two faces do not hide the gap; the
+        # stretch ends at the nearest maximum on either side of the dip, so it does not run on
+        # across a small level between two dips and cut it
+        hs = np.sort(h)
+        if not len(hs):
+            return []
+        bw, step = lstep / 3, lstep / 12
+        e0 = hs[0] - 5 * bw
+        c = ndimage.gaussian_filter1d(np.bincount(((hs - e0) / step).astype(int)).astype(float),
+                                      bw / step, mode="constant")
+        tops = np.flatnonzero((c[1:-1] > c[:-2]) & (c[1:-1] >= c[2:])) + 1  # the density's maxima
+        cuts = set()
+        for i in np.nonzero((c[1:-1] <= c[:-2]) & (c[1:-1] < c[2:]))[0] + 1:   # a flat dip by its right end
+            left, right = np.flatnonzero(c[:i] < c[i]), np.flatnonzero(c[i + 1:] < c[i])
+            peak = min(c[left[-1] + 1 if len(left) else 0:i].max(), c[i + 1:i + 1 + right[0] if len(right) else None].max())
+            if c[i] < 0.1 * peak:
+                low = c < 0.1 * peak
+                lo, hi = i - np.argmin(low[i::-1]) + 1, i + np.argmin(low[i:]) - 1
+                below, above = tops[tops < i], tops[tops > i]
+                lo = max(lo, below[-1] + 1) if len(below) else lo
+                hi = min(hi, above[0] - 1) if len(above) else hi
+                cuts.add(e0 + ((lo + hi) / 2 + 0.5) * step)
+        cuts = sorted(cuts)
+        while cuts:
+            ends = np.r_[0, np.searchsorted(hs, cuts), len(hs)]
+            cnt = np.diff(ends)
+            k = int(np.argmin(cnt))
+            if cnt[k] * cell >= min_area:
                 break
-            hs.pop(int(np.argmin(ar)))
-        if not hs:
-            bl = []
+            med = hs[np.minimum((ends[:-1] + ends[1:]) // 2, len(hs) - 1)]
+            if k == len(cnt) - 1 or (k and med[k] - med[k - 1] <= med[k + 1] - med[k]):
+                k -= 1
+            del cuts[k]
+        return cuts
+
+    def poly(uu, vv, quad):
+        return np.stack([np.ones_like(uu), uu, vv] + ([uu * uu, uu * vv, vv * vv] if quad else []), 1)
+
+    def surface(c, uu, vv):
+        z = c[0] + c[1] * uu + c[2] * vv
+        return z + c[3] * uu * uu + c[4] * uu * vv + c[5] * vv * vv if len(c) == 6 else z
+
+    # the form: a quadric (or a plane) fitted to the largest level, cells beyond 3 robust σ dropped
+    # until the set holds [Rousseeuw & Leroy 1987], taken off as the F-operation of [ISO 25178-2],
+    # [ISO 16610-1]; "auto" takes a quadric off only where it is a gentle warp the level step can
+    # see and a plane does not explain (extra sum of squares, [Draper & Smith 1998])
+    Hc, fm, why = Hf, None, []
+    if bands is None:
+        cuts = find_cuts(Hf[pool])
+        if form is not None and pool.any():
+            lev = np.searchsorted(cuts, Hf, side="right")
+            on = pool & seen & (lev == np.argmax(np.bincount(lev[pool])))
+            A, hh = poly(Ug[on], Vg[on], form != "plane"), H[on]
+            use = np.ones(len(hh), bool)
+            for _ in range(50):                          # a set that keeps changing stops here
+                c = np.linalg.lstsq(A[use], hh[use], rcond=None)[0]
+                e = hh - A @ c
+                dev = np.abs(e - np.median(e))
+                new = dev <= 3 * 1.4826 * np.median(dev)
+                if (new == use).all():
+                    break
+                use = new
+            fm = {"coef": c.tolist(), "range": float(np.ptp(surface(c, Ug[surf], Vg[surf]))), "bend": None,
+                  "mode": form, "levels_before": len(cuts) + 1}
+            if form != "plane":
+                pl = np.linalg.lstsq(A[use, :3], hh[use], rcond=None)[0]
+                fm["bend"] = float(np.ptp(A[use] @ c - A[use, :3] @ pl))
+            if form == "auto":
+                rq, rp = hh[use] - A[use] @ c, hh[use] - A[use, :3] @ pl
+                F = (rp @ rp - rq @ rq) / 3 / (rq @ rq / (use.sum() - 6))
+                uu, vv = Ug[surf], Vg[surf]
+                tilt = np.hypot(c[1] + 2 * c[3] * uu + c[4] * vv, c[2] + c[4] * uu + 2 * c[5] * vv)
+                why = ([] if tilt.max() <= np.tan(np.radians(5.0)) else ["steeper than 5 deg over the map"]) + \
+                      ([] if fdtrc(3, use.sum() - 6, F) < 0.001 else ["no better than a plane (F-test)"]) + \
+                      ([] if fm["bend"] >= lstep else ["bent less than the level step"])
+                fm["mode"] = None if why else "quadric"
+            if fm["mode"]:
+                Hc = Hf - surface(c, Ug, Vg) + np.median(A[use] @ c)
+                cuts = find_cuts(Hc[pool])
+        bounds = np.r_[-np.inf, cuts, np.inf]
+        bl = [(bounds[k], bounds[k + 1]) for k in range(len(cuts), -1, -1)] if pool.any() else []
     else:
         bl = [(float(lo), float(hi)) for lo, hi in bands]
-    levels = []
+
+    def plane(m):
+        # least-squares plane through the seen cells m at their own heights, about their centroid
+        if m.sum() < 3:
+            return None
+        uu, vv, hh = Ug[m], Vg[m], H[m]
+        cu, cv = uu.mean(), vv.mean()
+        A = np.stack([np.ones_like(uu), uu - cu, vv - cv], 1)
+        p = np.linalg.lstsq(A, hh, rcond=None)[0]
+        t = float(np.hypot(p[1], p[2]))
+        return {"point": (o + R.T @ [cu, cv, p[0]]).tolist(),
+                "normal": (R.T @ (np.array([-p[1], -p[2], 1.0]) / np.sqrt(1 + t * t))).tolist(),
+                "slope_deg": float(np.degrees(np.arctan(t))),
+                "slope_dir": (float(p[1] / t), float(p[2] / t)) if t > 0 else (0.0, 0.0),
+                "rms": float(np.sqrt(np.mean((hh - A @ p) ** 2)))}
+
+    levels, masks = [], []
     for k, (lo, hi) in enumerate(bl):
-        i0, i1 = np.searchsorted(srt, lo), np.searchsorted(srt, hi)
-        levels.append({"id": "L%d" % k, "height": float(srt[(i0 + i1) // 2]) if i1 > i0 else float("nan"),
-                       "band": (float(lo), float(hi)), "area": float((i1 - i0) * cell)})
+        mk = pool & (Hc >= lo) & (Hc < hi)
+        # the level is cut and its spread read on the map with the form taken off; its height is
+        # its cells' own, so a level away from the largest one does not move with the warp
+        hk = np.sort(Hc[mk])
+        med = float(np.median(hk)) if len(hk) else float("nan")
+        levels.append({"id": "L%d" % k, "height": float(np.median(Hf[mk])) if len(hk) else float("nan"),
+                       "band": (float(lo) if np.isfinite(lo) else float(hk[0]),
+                                float(hi) if np.isfinite(hi) else float(hk[-1])),
+                       "range": (float(hk[0]), float(hk[-1])) if len(hk) else (float("nan"),) * 2,
+                       "sigma": float(1.4826 * np.median(np.abs(hk - med))) if len(hk) else float("nan"),
+                       "area": float(len(hk) * cell), "share": float(len(hk) / surf.sum()), "plane": plane(mk & seen)})
+        masks.append(mk)
 
     def stats(rm, sl):
         jv, ju = np.nonzero(rm)
@@ -442,7 +588,6 @@ def face_map(out, P, N, axis, side=1, pix=0.1, box=None, bands=None, tol=0.2, mi
         return tuple(out)
 
     m = max(3, int(round(0.5 / pix)) | 1)
-    flat = np.tan(np.radians(10.0))
 
     def slope_of(rm, sl):
         # median slope, mm/mm, within the region: its gap-filled height averaged over about
@@ -458,11 +603,11 @@ def face_map(out, P, N, axis, side=1, pix=0.1, box=None, bands=None, tol=0.2, mi
         use = rm & (w[1:-1, 1:-1] >= 0.5)
         return float(np.nanmedian(g[use if use.any() else rm]))
 
-    regions, dropped = [], [0] * len(bl)
-    for k, (lo, hi) in enumerate(bl):
-        # the band's own seen cells, their sampling gaps closed: a band does not grow into an
-        # unseen strip along a wall that separates it from another band
-        mk = seen & (H >= lo) & (H < hi)
+    regions = []
+    for k, mk in enumerate(masks):
+        # the level's own seen cells, their sampling gaps closed: a level does not grow into an
+        # unseen strip along a wall that separates it from another level
+        mk = mk & seen
         mk = ndimage.binary_opening(ndimage.binary_closing(mk, disc) | mk, np.ones((3, 3), bool), iterations=1)
         lab, n = ndimage.label(mk)
         cnt = np.bincount(lab.ravel(), minlength=n + 1)
@@ -470,13 +615,9 @@ def face_map(out, P, N, axis, side=1, pix=0.1, box=None, bands=None, tol=0.2, mi
             if cnt[j] * cell < min_area:
                 continue
             rm = lab[sl] == j
-            sv = slope_of(rm, sl)
-            if bands is None and sv > flat:                 # a level is a flat face: this is a band
-                dropped[k] += 1                              # across a slope (a fillet, a cone)
-                continue
             s = stats(rm, sl)
-            s.update(level=k, band=bl[k], height=float(np.median(H[sl][rm & seen[sl]])),
-                     corner_r=corner_r(rm), slope=float(np.degrees(np.arctan(sv))))
+            s.update(level=k, band=levels[k]["band"], height=float(np.median(H[sl][rm & seen[sl]])),
+                     corner_r=corner_r(rm), slope=float(np.degrees(np.arctan(slope_of(rm, sl)))))
             regions.append(s)
     regions.sort(key=lambda s: (s["level"], -s["area"]))
     lab, n = ndimage.label(~surf)
@@ -496,19 +637,30 @@ def face_map(out, P, N, axis, side=1, pix=0.1, box=None, bands=None, tol=0.2, mi
         s["id"] = "h%d" % i
 
     # text: heights as the axis coordinate, h beside it when the face looks down the axis
-    def hz(h):
-        return "%s %.2f" % (ax[axis], side * h) + ("" if side > 0 else " (h %.2f)" % h)
+    def hz(h, f="%.2f"):
+        return ("%s " + f) % (names[2], zsign * h) + ("" if zsign > 0 else (" (h " + f + ")") % h)
 
     def uv(s):
         (p0, p1, q0, q1), (du, dv), (cu, cv) = s["bbox"], s["size"], s["centre"]
         return "%s %.2f..%.2f (%.2f), %s %.2f..%.2f (%.2f), centre (%.2f, %.2f), area %.2f mm2" % (
-            ax[a], p0, p1, du, ax[b], q0, q1, dv, cu, cv, s["area"])
-    text = []
-    for k, L in enumerate(levels):
-        text.append("%s: %s, band h %.2f..%.2f, area %.2f mm2" % (L["id"], hz(L["height"]), *L["band"], L["area"]))
-        if dropped[k]:
-            text.append("%s: %d bands across slopes dropped" % (L["id"], dropped[k]))
-    corners = "%s0%s0 %s1%s0 %s1%s1 %s0%s1" % (ax[a], ax[b], ax[a], ax[b], ax[a], ax[b], ax[a], ax[b])
+            names[0], p0, p1, du, names[1], q0, q1, dv, cu, cv, s["area"])
+    text = ["cell noise %.4f mm, level step %.3f mm (%s); steep (over %g deg): %d cells, %.2f %% of the map%s" % (
+        noise, lstep, "tol" if tol is not None else "3 x cell noise, at least 0.02", steep_deg, steep.sum(),
+        100 * steep.sum() / surf.sum(), ", left out of the levels and regions" if bands is None else "")]
+    if fm is not None:
+        text.append("form: the %s of the largest level, range %.3f mm over the map%s, %s; %d levels before" % (
+            "quadric" if len(fm["coef"]) == 6 else "plane", fm["range"],
+            ", bend %.3f mm" % fm["bend"] if fm["bend"] is not None else "",
+            "taken off" if fm["mode"] else "left on: " + ", ".join(why), fm["levels_before"]))
+    for L in levels:
+        text.append("%s: %s, band h %.3f..%.3f, range h %.3f..%.3f, sigma %.3f, area %.2f mm2, %.1f %% of the map" % (
+            L["id"], hz(L["height"], "%.3f"), *L["band"], *L["range"], L["sigma"], L["area"], 100 * L["share"]))
+        p = L["plane"]
+        if p is not None:
+            text.append("%s plane: slope %.2f deg rising towards (%.3f, %.3f) in (%s, %s), rms %.3f; "
+                        "point (%.3f, %.3f, %.3f), normal (%.4f, %.4f, %.4f)" % (
+                            L["id"], p["slope_deg"], *p["slope_dir"], names[0], names[1], p["rms"], *p["point"], *p["normal"]))
+    corners = "%s0%s0 %s1%s0 %s1%s1 %s0%s1" % ((names[0], names[1]) * 4)
     text += ["%s %s: %s, %s, slope %.1f deg, fill %.2f, corner r %.1f %.1f %.1f %.1f (%s)" % (
         s["id"], levels[s["level"]]["id"], uv(s), hz(s["height"]), s["slope"], s["fill"], *s["corner_r"], corners)
         for s in regions]
@@ -516,9 +668,9 @@ def face_map(out, P, N, axis, side=1, pix=0.1, box=None, bands=None, tol=0.2, mi
              for s in holes]
 
     # picture: the map, v up, `k` image pixels per cell, margins for ids, ticks and the colour bar.
-    # As seen by the viewer: (u, v, axis) is right-handed for axis 0 and 2, left-handed for axis 1,
-    # and seen from the side where it turns the other way, u grows to the left.
-    flip = side * (-1 if axis == 1 else 1) < 0
+    # As seen by the viewer: where (u, v, h) is left-handed (an axis view from −X, +Y or −Z), u
+    # grows to the left. Steep cells are grey, hatched along the image's diagonals.
+    flip = np.linalg.det(R) < 0
     k = max(1, int(round(1400 / max(nu, nv))))
     F, Fs = _font(15), _font(13)
     L0, T0, W, Hm = 52, 24, nu * k, nv * k
@@ -526,10 +678,14 @@ def face_map(out, P, N, axis, side=1, pix=0.1, box=None, bands=None, tol=0.2, mi
     hi_c = max(hi_c, lo_c + 1e-6)
     rgb = np.full((nv, nu, 3), 200, np.uint8)
     rgb[surf] = np.clip(ramp(np.clip((Hf[surf] - lo_c) / (hi_c - lo_c), 0, 1)), 0, 255).astype(np.uint8)
+    rgb[steep] = (165, 165, 165)
     for s in holes:
         sub = rgb[s["_sl"]]
         sub[s["_m"]] = (250, 205, 250)
     img = np.repeat(np.repeat(rgb[::-1, ::-1] if flip else rgb[::-1], k, 0), k, 1)
+    hatch = np.repeat(np.repeat(steep[::-1, ::-1] if flip else steep[::-1], k, 0), k, 1)
+    yy, xx = np.indices(hatch.shape)
+    img[hatch & ((xx + yy) % 6 == 0)] = (95, 95, 95)
     im = Image.new("RGB", (L0 + W + 16, T0 + Hm + 70 + 15 * max(1, len(levels))), "white")
     im.paste(Image.fromarray(img), (L0, T0))
     ov = Image.new("RGBA", im.size, (0, 0, 0, 0))
@@ -604,8 +760,8 @@ def face_map(out, P, N, axis, side=1, pix=0.1, box=None, bands=None, tol=0.2, mi
     t = np.linspace(0, 1, W)
     bar = np.repeat(np.clip(ramp(t), 0, 255).astype(np.uint8)[None], 12, 0)
     im.paste(Image.fromarray(bar), (L0, yb))
-    dr.text((L0, yb + 14), "%s %.2f" % (ax[axis], side * lo_c), fill=(0, 0, 0), font=Fs)
-    t = "%s %.2f" % (ax[axis], side * hi_c)
+    dr.text((L0, yb + 14), "%s %.2f" % (names[2], zsign * lo_c), fill=(0, 0, 0), font=Fs)
+    t = "%s %.2f" % (names[2], zsign * hi_c)
     dr.text((L0 + W - dr.textlength(t, font=Fs), yb + 14), t, fill=(0, 0, 0), font=Fs)
     def xb(h):
         return L0 + float(np.clip((h - lo_c) / (hi_c - lo_c), 0, 1)) * (W - 1)
@@ -616,7 +772,7 @@ def face_map(out, P, N, axis, side=1, pix=0.1, box=None, bands=None, tol=0.2, mi
         dr.line([(xb(Lv["band"][0]), y), (xb(Lv["band"][1]), y)], fill=col, width=3)
         x = xb(Lv["height"] if np.isfinite(Lv["height"]) else sum(Lv["band"]) / 2)
         dr.line([(x, yb), (x, yb + 12)], fill=col, width=2)
-        marks.append((x, "%s %.2f" % (Lv["id"], side * Lv["height"]), col))
+        marks.append((x, "%s %.2f" % (Lv["id"], zsign * Lv["height"]), col))
     ends = []                                            # right end of the last label in each row
     for x, t, col in sorted(marks):
         tw = dr.textlength(t, font=Fs)
@@ -624,14 +780,20 @@ def face_map(out, P, N, axis, side=1, pix=0.1, box=None, bands=None, tol=0.2, mi
         row = next((j for j, e in enumerate(ends) if x > e + 6), len(ends))
         ends[row:row + 1] = [x + tw]
         dr.text((x, yb + 30 + 15 * row), t, fill=col, font=Fs)
-    title = ("Face seen from %s%s: colour = %s (red nearest the viewer); %s grows to the %s, %s up; cell %.2f mm, "
+    title = ("Face seen from %s: colour = %s (red nearest the viewer); %s grows to the %s, %s up; cell %.2f mm, "
              "grid %g mm. Boxes: regions r0.. per level L0.. (box colour = level); magenta: empty h0.. (nothing seen "
-             "from this side: a hole or a shadow)." % ("+-"[side < 0], ax[axis], ax[axis], ax[a],
-                                                       "left" if flip else "right", ax[b], pix, grid))
+             "from this side: a hole or a shadow); hatched grey: steeper than %g deg." % (
+                 "%s%s" % ("+-"[side < 0], names[2]) if view is None else
+                 "(%.3f, %.3f, %.3f) at (%.2f, %.2f, %.2f), u (%.3f, %.3f, %.3f)" % (*R[2], *o, *R[0]),
+                 names[2], names[0], "left" if flip else "right", names[1], pix, grid, steep_deg))
     _titled(im, title, size=16).save(out)
     for s in regions + holes:
         del s["_sl"], s["_m"]
-    return {"levels": levels, "regions": regions, "holes": holes, "text": text}
+    res = {"levels": levels, "regions": regions, "holes": holes, "cell_noise": noise, "level_step": lstep,
+           "steep": {"share": float(steep.sum() / surf.sum()), "cells": int(steep.sum())}, "form": fm, "text": text}
+    if view is not None:
+        res["frame"] = {"origin": o.tolist(), "u": R[0].tolist(), "v": R[1].tolist(), "normal": R[2].tolist()}
+    return res
 
 
 # ------------------------------------------------------- requests to the owner
