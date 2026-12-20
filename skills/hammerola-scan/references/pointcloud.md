@@ -303,19 +303,37 @@ python <skill>/scripts/crealityscan.py export "My scan" OUT # OUT/<project>_s<i>
      a slab of the cloud on a mm grid. The cloud has no "inside": a section shows
      only surfaces the scanner saw, which is exactly the honesty you want.
    - `res = pcv.face_map("face.png", P, N, axis=2, side=-1)` — one face as a height map
-     (here seen from −Z, and drawn as seen from there): its flat levels; per level the
-     regions with bbox, size, bbox centre, area, height, slope and corner radius (a region
-     of a level sloping more than 10° — a band across a fillet or a cone — is left out);
-     the empty places (a hole or a shadow) with bbox centre, fill (area / bbox area: 0.79
-     for a round hole, low for a ring; with the size it tells a slot or a ring from a round
-     hole) and equivalent diameter; one text line
-     each in `res["text"]`, and a picture with their ids. Heights and bands in `res` are in
-     h = side·P[:, axis]; the text gives the axis coordinate. Points the scanner saw
-     through a hole (the table, parts behind the face) fill it: cut them off by height
-     first (without the cut, one of four holes of a camera module was lost). An automatic
-     level is only the part of a face within ±tol of its height, so a tilted, drafted or
-     domed face comes out in pieces (a domed button 9.3 mm across came out 6.6 mm): give
-     it `bands=[(lo, hi)]` in h, your own thresholds, whose regions are all kept.
+     (here seen from −Z, and drawn as seen from there); `view=(origin, normal, u)` looks
+     against any normal instead, and `res["frame"]` takes its (u, v, h) back to the part.
+     The gap between levels comes from the scan: `res["cell_noise"]`, from neighbouring
+     cells, and `res["level_step"]`, three times it but at least 0.02 mm (`tol=` sets it;
+     0.005 and 0.02 on a box scanned at `pix=0.1`). The noise needs neighbouring cells: on
+     points sparser than `pix` it reads the slopes instead (a card's `scan.stl` has 0.29
+     mm between vertices on its flat faces and gave 0.082 at `pix=0.1`, 0.0034 at 0.3).
+     Cells steeper than `steep_deg` (10°), fillets, ramps and walls, are hatched grey and
+     take part in no level and no region; a step leaves the cells on both sides of it
+     flat. The other cells fall into levels where their heights thin out, so a tilted or
+     domed face is one level and two faces a step apart are two; a region ends where its
+     face gets steeper than 10° (a domed button 0.8 mm high on a box came out 8.3 mm
+     across, its foot hatched). A gentle warp of the largest level, a quadric no steeper
+     than 5° that bends by a level step or more, is taken off before the levels are found
+     (`res["form"]`; `form=None` leaves it on). The levels are cut, and their band, range
+     and sigma read, on the map without the warp; a level's height, its plane and its
+     regions are its cells' own heights, so a level away from the largest one keeps its
+     height (a panel on a domed box lid reads 20.46 with the dome's warp taken off). Per
+     level: height, band, range, sigma, share of the map and the plane through its cells'
+     own heights (tilt and the way it rises, rms, a point and the normal; the largest
+     level's plane is a datum face for `frame_from_axes`); per level
+     the regions with bbox, size, bbox centre, area, height, slope and corner radius; the
+     empty places (a hole or a shadow) with bbox centre, fill (area / bbox area: 0.79 for
+     a round hole, low for a ring; with the size it tells a slot or a ring from a round
+     hole) and equivalent diameter; one text line each in `res["text"]`, and a picture
+     with their ids. Heights and bands in `res` are in h = side·P[:, axis]; the text gives
+     the axis coordinate. Points the scanner saw through a hole (the table, parts behind
+     the face) fill it: cut them off by height first (without the cut, one of four holes
+     of a camera module was lost). A face steeper than `steep_deg` is in no level: give it
+     `bands=[(lo, hi)]` in h, your own thresholds over all the cells, steep ones too (no
+     form is taken off then).
    - Numbers come from fits (`import pcfit`, beside `pcv`). Pick the points, then fit:
 
          idx = pcfit.select(P, N, box=(x0, x1, y0, y1, z0, z1),        # any of these
