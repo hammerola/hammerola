@@ -178,13 +178,23 @@ rebuilt from the scan alone.
 
 ### 6. Measure
 
+- **Look at a feature before you measure it.** Draw it close up — its points
+  alone (`pcv.render` on the points in its box) and a section across it
+  (`pcv.section_png`) — and look at both pictures yourself before you fit it
+  or say what shape it is. Where the picture shows no surface you could
+  trace — holes, a lump, a thin wall's two faces run into one, a strip only
+  a few point spacings across — the scan does not hold that feature: slice
+  percentiles and face medians there print neat numbers that are noise. Say
+  so, model it as `estimated`, and ask for a caliper reading or a photo.
+  (A motor's 0.3 mm contact strip read as bent, then as tapering from 0.45
+  to 0.25 mm thick; the scan there was a holed lump.)
 - **Pictures say where; numbers come from fits, sections and rays.** Read the
   form off a depth map: the surface coloured by its height along the view
   axis, on a 10 mm grid (`trimesh.sample.sample_surface`, points binned to
   pixels, the highest kept in each). A step reads as a change of colour, and
-  its number then comes from a fit or a ray. A shaded render of a noisy scan
-  dithers into mush; it is for recognising what the object is, once, at the
-  start.
+  its number then comes from a fit or a ray. A shaded render of the whole
+  noisy scan dithers into mush: recognise the object from it once, at the
+  start, and look at each feature close up as above.
 - **One line across a face does not measure it.** A sweep along one line can
   read a clean, steady step 60 mm long that is all artefact — a patch the
   scanner had in shadow, looking exactly like a moulded feature. Sweep two or
