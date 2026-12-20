@@ -65,8 +65,11 @@ A remeshed or decimated export reads like a scan: treat it as one and say why.
   `clusters` is a `"lump"` (a feature missing or extra) or a `"layer"` (a face
   standing off), with its `volume`, `centroid` and `flagged` over 1 mm³; a
   difference thinner than `smallest` is not seen, so give a smaller `cell` and
-  a `box` round the zone. `checklib.deviation` at a tolerance of 0.01 mm shows
-  where.
+  a `box` round the zone. A mesh with any hole (`mesh_closed` false) — a scan,
+  or a CAD export with one crack — gets a grid of at most 400 000 cells
+  whatever `cell` asks, coarser than a closed mesh's: close a crack first, or
+  give a `box` round the zone for a finer cell.
+  `checklib.deviation` at a tolerance of 0.01 mm shows where.
 - **Scaled after export** (a slicer's scale, inch to mm): 45° chamfers read as
   other angles in one direction, and heights are round only after dividing by
   one factor. Rebuild with the factor and report it with the design values.

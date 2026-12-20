@@ -3,10 +3,12 @@
 The known case is a 40 x 30 x 10 box and things done to it whose volume is
 arithmetic: a hole of 3 mm by 5 mm deep the mesh does not have (35.3 mm3), a
 model 0.2 mm thicker over the 40 x 30 face (240 mm3), a mesh with a patch of
-its top face cut away. The box's faces are flat, so its triangulation is the
-box itself and every difference read is the grid's or the method's, never the
-tessellation's. The one round part, a cylinder, is there for the band its
-tessellation leaves.
+its top face cut away, two boxes overlapping as a part's bodies do. The box's
+faces are flat, so its triangulation is the box itself and every difference
+read is the grid's or the method's, never the tessellation's. The round
+parts are there for what flat faces cannot show: a cylinder for the band its
+tessellation leaves, a dome cut along a wavy rim for a hole whose fans are
+not flat.
 
 Two claims are held apart, the same way `test_checklib_deviation.py` does. THE
 FILL IS EXACT on the facets it is given -- a column through an edge or a
@@ -15,8 +17,8 @@ accident, so it is forced on a cube whose edges the columns run through. AND
 THE REPORT IS THE BODIES' -- the volumes, the kinds of cell and the clusters
 come out at the figures the geometry fixes.
 
-Everything but the refusal and the cube needs the CAD kernel and skips
-without it, as the deviation tests do. CI's test container has it.
+Everything but the refusal, the cube and the dome needs the CAD kernel and
+skips without it, as the deviation tests do. CI's test container has it.
 """
 
 import pytest
@@ -131,6 +133,27 @@ def test_a_box_against_its_own_mesh_differs_by_nothing():
     assert res.mesh_only["share"] < 0.0005 and res.model_only["share"] < 0.0005
     assert not [c for c in res.clusters if c["volume"] >= 1.0]
     assert res.warnings == []
+
+
+def test_bodies_that_overlap_are_material_once():
+    """Two 20 x 20 x 10 boxes sharing half of each, handed over as one Compound.
+
+    That is how a part's bodies come, overlapping where they are fitted into
+    each other (a screw in its boss). Counted by parity the 2000 mm3 they
+    share would read as empty -- material the mesh of their union has and the
+    model lacks -- and summed body by body the model would be 8000 mm3. Each
+    body wound outwards, the cells there are inside twice, which is inside,
+    and the model's volume is the union's.
+    """
+    cq = _cq()
+    a = cq.Workplane("XY").box(20, 20, 10)
+    b = cq.Workplane("XY").box(20, 20, 10).translate((10, 0, 0))
+    model = cq.Compound.makeCompound([a.val(), b.val()])
+    res = checklib.volume_difference(_mesh(a.union(b)), model, 0.01, cell=0.2)
+
+    assert res.model_volume == pytest.approx(6000.0)
+    assert res.mesh_only["volume"] == res.model_only["volume"] == 0.0
+    assert res.clusters == [] and res.warnings == []
 
 
 def test_a_grid_a_percent_off_both_bodies_is_not_warned_of():
@@ -258,11 +281,12 @@ def test_an_open_mesh_reads_by_its_winding_number_and_is_unsure_at_its_hole():
     model's nor the mesh's for certain -- rather than a difference.
 
     The box is split four ways five times over, so its facets share every edge
-    (the closed one is closed) and the cut leaves a hole of 64 of them.
+    (the closed one is closed) and the cut leaves a hole of 64 of them. Both
+    on one 0.35 mm grid, 389 620 cells, within what an open mesh is given.
     """
     model, closed = _holed(), _mesh(_box(), rounds=5)
-    shut = checklib.volume_difference(closed, model, 0.01)
-    cut = checklib.volume_difference(_patched(closed), model, 0.01)
+    shut = checklib.volume_difference(closed, model, 0.01, cell=0.35)
+    cut = checklib.volume_difference(_patched(closed), model, 0.01, cell=0.35)
 
     assert shut.mesh_closed and not cut.mesh_closed
     assert cut.mesh_volume is None and cut.grid_error["mesh"] is None
@@ -275,24 +299,54 @@ def test_an_open_mesh_reads_by_its_winding_number_and_is_unsure_at_its_hole():
     assert 1.0 < cut.unsure["volume"] < 2.0 / 3.0 * 3.1416 * 6 ** 3
 
 
-def test_the_fast_winding_number_is_the_one_every_facet_sums_to():
-    """`_wound` against the solid angles of all the facets, cell by cell.
-
-    The fans over the cut of the test above, and a grid round them: inside the
-    cut the winding number passes through every value from -0.5 to 0.5, which
-    is where the bands that decide in, out and unsure are drawn.
+def test_an_open_mesh_has_a_grid_of_its_own_size(monkeypatch):
+    """The open box of the test above on a 0.5 mm grid, 129 024 cells, with
+    room for 100 000: the winding number costs time per cell, so an open mesh's
+    cell grows to fit as a closed mesh's grows to the build's memory, and the
+    warning says why. The closed box keeps the cell it asked for.
     """
     numpy = _numpy()
-    mesh = _patched(_mesh(_box(), rounds=5))
-    fans = checklib._cap(numpy.asarray(mesh.vertices),
-                         numpy.asarray(mesh.faces, dtype=numpy.int64))
-    lo, size, shape = numpy.array([7.0, 3.0, 2.0]), 0.25, (40, 40, 24)
-    fast = checklib._wound(checklib._sliced(fans, 2 * size), lo, size, shape)
+    monkeypatch.setattr(checklib, "_OPEN_GRID_CELLS", 100_000)
+    model, closed = _holed(), _mesh(_box(), rounds=5)
+    shut = checklib.volume_difference(closed, model, 0.01, cell=0.5)
+    cut = checklib.volume_difference(_patched(closed), model, 0.01, cell=0.5)
 
-    centres = (lo + (numpy.indices(shape).reshape(3, -1).T + 0.5) * size)
-    every = numpy.repeat(centres, len(fans), axis=0)
-    exact = checklib._solid_angle(every, numpy.tile(fans, (len(centres), 1, 1))).reshape(
-        len(centres), -1).sum(axis=1).reshape(shape) / (4 * numpy.pi)
+    assert shut.cell == 0.5 and shut.warnings == []
+    assert cut.cell > 0.5
+    assert numpy.ceil(numpy.array([42.0, 32.0, 12.0]) / cut.cell).prod() <= 100_000
+    assert [w for w in cut.warnings if "over the 100000" in w and "winding number" in w]
 
-    assert exact.min() < -0.45 and exact.max() > 0.45
-    assert numpy.abs(fast - exact).max() < 0.02
+
+def test_the_fast_winding_number_is_the_one_every_facet_sums_to():
+    """`_fast_winding` against the solid angles of all the fans, cell by cell.
+
+    A dome as a scan leaves one: a 15 mm sphere with its top cut away along a
+    rim that rises and falls 4 mm three times round, so the hole runs round
+    the whole part and the fans over it are not flat. At a 0.1 mm cell its
+    256 fans are 38 000 slices, and each level of the tree a cell takes nodes
+    from adds to the error. Slabs of cells inside the dome, by its rim, in
+    the hole and outside see the cap from every side, and none is further
+    than 0.025 from the exact sum: the bands at 0.3 and 0.7 are eight times
+    that from the 0.5 a hole's mouth reads.
+    """
+    numpy, trimesh = _numpy(), _trimesh()
+    sphere = trimesh.creation.icosphere(subdivisions=5, radius=15.0)
+    centre = sphere.triangles_center
+    kept = centre[:, 2] < 4.0 * numpy.sin(3.0 * numpy.arctan2(centre[:, 1], centre[:, 0]))
+    fans = checklib._cap(numpy.asarray(sphere.vertices),
+                         numpy.asarray(sphere.faces[kept], dtype=numpy.int64))
+    size, shape = 0.1, (24, 24, 4)
+    pieces = checklib._sliced(fans, checklib._CAP_SLICE_CELLS * size)
+
+    seen = []
+    for at in ([0, 0, 0], [0, 0, -6], [8, 0, 2], [0, 10, -2], [0, 0, 10], [12, 6, 0]):
+        lo = numpy.array(at, dtype=float) - [1.2, 1.2, 0.2]
+        fast = checklib._fast_winding(pieces, lo, size, shape)
+        centres = lo + (numpy.indices(shape).reshape(3, -1).T + 0.5) * size
+        exact = checklib._solid_angle(
+            numpy.repeat(centres, len(fans), axis=0), numpy.tile(fans, (len(centres), 1, 1))
+        ).reshape(len(centres), -1).sum(axis=1).reshape(shape) / (4 * numpy.pi)
+        assert numpy.abs(fast - exact).max() < 0.025, at
+        seen += [exact.min(), exact.max()]
+    # The slabs reach across the bands: from one side of the cap to the other.
+    assert min(seen) < -0.45 and max(seen) > 0.45

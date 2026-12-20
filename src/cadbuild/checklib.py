@@ -2481,10 +2481,15 @@ def deviation(scan, model, tolerance, *, name="deviation", thresholds=None,
 # tolerances, a cell by default the larger of half the tolerance and the
 # model's longest side over this many, and at most this many cells, which is
 # what a build's memory allows; a cell too small for it is grown, and said so.
+# An open mesh's winding number costs time per cell -- 110 to 270 us on the CI
+# runner for four card scans, more the coarser the cell, as each cell then
+# meets more of a hole's fans -- so its grid holds at most the second many:
+# the scans then take 49 to 115 s of a build's 300.
 _GRID_MARGIN = 1.0
 _GRID_MARGIN_TOLERANCES = 10.0
 _CELLS_PER_SIDE = 250
 _GRID_CELLS = 8_000_000
+_OPEN_GRID_CELLS = 400_000
 
 # A winding number of the mesh from the first to the second, both included, is
 # neither inside it nor outside: the cell is "unsure".
@@ -2505,13 +2510,18 @@ _LAYER_CELLS = 2.0
 _LISTED_VOLUME = 0.25
 _FLAGGED_VOLUME = 1.0
 
-# The fast winding number: a node of the tree is taken whole, by its dipole,
-# from further than this many of its radii [Barill et al. 2018]; a leaf holds
-# at most this many facets; a fan over a mesh's hole is cut into slices this
-# many cells long (`_sliced`); the cells walk the tree in cubes of this many
-# on a side.
-_FAR_RADII = 2.0
-_LEAF_FACETS = 8
+# The fast winding number: a node of the tree is taken whole, by the first two
+# terms of its expansion, from further than this many of its radii [Barill et
+# al. 2018]; a leaf holds at most this many facets; a fan over a mesh's hole
+# is cut into slices this many cells long (`_sliced`); the cells walk the tree
+# in cubes of this many on a side. Against the exact sum over every fan, on
+# cells of four card scans, the dipole alone at two radii is up to 0.22 off,
+# a median 0.07 to 0.10 too high on three of them, and moves up to 18 % of the
+# cells round a hole's rim across 0.3 or 0.7; both terms at 2.5 radii stay
+# within 0.03. Leaves of two facets rather than eight cut the solid angles
+# summed facet by facet from 37-185 a cell to 10-54, for 10-25 % more nodes.
+_FAR_RADII = 2.5
+_LEAF_FACETS = 2
 _CAP_SLICE_CELLS = 2.0
 _BLOCK_CELLS = 4
 
@@ -2683,24 +2693,34 @@ def _solid_angle(points, triangles):
     """
     import numpy
 
-    a, b, c = (triangles[:, k] - points for k in range(3))
-    la, lb, lc = (numpy.linalg.norm(v, axis=1) for v in (a, b, c))
-    ab, ac, bc = (numpy.einsum("ij,ij->i", u, v) for u, v in ((a, b), (a, c), (b, c)))
-    return 2.0 * numpy.arctan2(numpy.einsum("ij,ij->i", a, numpy.cross(b, c)),
-                               la * lb * lc + ab * lc + ac * lb + bc * la)
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = (
+        tuple(triangles[:, k, j] - points[:, j] for j in range(3)) for k in range(3))
+    la = numpy.sqrt(ax * ax + ay * ay + az * az)
+    lb = numpy.sqrt(bx * bx + by * by + bz * bz)
+    lc = numpy.sqrt(cx * cx + cy * cy + cz * cz)
+    # Coordinate by coordinate: numpy.cross and norm over (n, 3) arrays take
+    # a quarter more on the CI runner (4 M pairs, 4.9 s against 3.9 s).
+    det = ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)
+    return 2.0 * numpy.arctan2(det, la * lb * lc + (ax * bx + ay * by + az * bz) * lc
+                               + (ax * cx + ay * cy + az * cz) * lb
+                               + (bx * cx + by * cy + bz * cz) * la)
 
 
 def _dipole_tree(soup):
-    """A binary tree over a soup's facets, level by level, for `_wound`.
+    """A binary tree over a soup's facets, level by level, for `_fast_winding`.
 
     `(soup, levels)`: the facets reordered, and per level, from the root,
-    `(start, centre, dipole, radius)` of its nodes: node `n` holds facets
-    `start[n]` to `start[n + 1]` and its children are `2n` and `2n + 1` one
-    level down, its two halves. Each node's facets are sorted along the widest
-    extent of their centres before it is halved, so a node is a median split
-    of its parent and stays compact. The centre is area-weighted, the dipole
-    the sum of the facets' vector areas, the radius how far the furthest corner
-    is from the centre. A leaf holds at most `_LEAF_FACETS`.
+    `(start, centre, dipole, radius, moment)` of its nodes: node `n` holds
+    facets `start[n]` to `start[n + 1]` and its children are `2n` and `2n + 1`
+    one level down, its two halves. Each node's facets are sorted along the
+    widest extent of their centres before it is halved, so a node is a median
+    split of its parent and stays compact. The centre is area-weighted, the
+    dipole the sum of the facets' vector areas a, the radius how far the
+    furthest corner is from the centre. The moment is M = sum of a (x) (p - c)
+    over the facets, p a facet's centroid and c the node's centre, as its six
+    terms xx, yy, zz, xy + yx, xz + zx, yz + zy: zero for a flat node, since c
+    is the facets' centroid, and what bends a fan over a hole that is not flat.
+    A leaf holds at most `_LEAF_FACETS`.
     """
     import numpy
 
@@ -2716,6 +2736,7 @@ def _dipole_tree(soup):
         soup, middle = soup[order], middle[order]
     vector = numpy.cross(soup[:, 1] - soup[:, 0], soup[:, 2] - soup[:, 0]) / 2.0
     area = numpy.linalg.norm(vector, axis=1)
+    spread = vector[:, :, None] * middle[:, None, :]
 
     levels = []
     for level in range(depth + 1):
@@ -2729,17 +2750,24 @@ def _dipole_tree(soup):
         node = numpy.repeat(numpy.arange(2 ** level), numpy.diff(start))
         radius = numpy.maximum.reduceat(numpy.linalg.norm(
             soup - centre[node][:, None, :], axis=2).max(axis=1), start[:-1])
-        levels.append((start, centre, numpy.add.reduceat(vector, start[:-1]), radius))
+        dipole = numpy.add.reduceat(vector, start[:-1])
+        moment = (numpy.add.reduceat(spread, start[:-1])
+                  - dipole[:, :, None] * centre[:, None, :])
+        levels.append((start, centre, dipole, radius, numpy.stack([
+            moment[:, 0, 0], moment[:, 1, 1], moment[:, 2, 2], moment[:, 0, 1] + moment[:, 1, 0],
+            moment[:, 0, 2] + moment[:, 2, 0], moment[:, 1, 2] + moment[:, 2, 1]], axis=1)))
     return soup, levels
 
 
-def _wound(soup, lo, size, shape):
+def _fast_winding(soup, lo, size, shape):
     """The generalized winding number of a soup at the centre of every cell.
 
     The sum of the solid angles its facets subtend, over 4 pi [Jacobson et al.
     2013], fast by [Barill et al. 2018]: a node of `_dipole_tree` further than
-    `_FAR_RADII` of its radii is taken whole, by its dipole at its centre (the
-    expansion's first term), and a leaf within reach facet by facet.
+    `_FAR_RADII` of its radii is taken whole, by the first two terms of the
+    expansion of its solid angle round its centre -- the dipole D.r / r^3 and
+    the moment's (tr M - 3 r.M.r / r^2) / r^3, r from the point to the centre
+    -- and a leaf within reach facet by facet.
 
     The cells walk the tree together, a block of `_BLOCK_CELLS` cubed at a
     time, a node far from the whole block taken for all its cells at once, and
@@ -2761,27 +2789,36 @@ def _wound(soup, lo, size, shape):
         numpy.arange(int(count.prod())), tuple(count)), axis=1) * side
     reach = side * size * math.sqrt(3.0) / 2.0
 
-    def dipoles(points, node, centre, dipole):
-        toward = centre[node] - points
-        return numpy.einsum("ij,ij->i", dipole[node], toward) / numpy.linalg.norm(
-            toward, axis=1) ** 3
+    def expansion(toward, dipole, moment):
+        # (D.r + tr M - 3 r.M.r / r^2) / r^3 at r, the node's centre less the
+        # point, coordinate by coordinate so a node's terms broadcast over the
+        # cells of a block.
+        x, y, z = toward[..., 0], toward[..., 1], toward[..., 2]
+        squared = x * x + y * y + z * z
+        xx, yy, zz, xy, xz, yz = (moment[..., k] for k in range(6))
+        bent = xx * x * x + yy * y * y + zz * z * z + xy * x * y + xz * x * z + yz * y * z
+        return (dipole[..., 0] * x + dipole[..., 1] * y + dipole[..., 2] * z
+                + xx + yy + zz - 3.0 * bent / squared) / (squared * numpy.sqrt(squared))
 
     batch = max(1, _DEVIATION_ROWS // (16 * inner))
     for first in range(0, len(corners), batch):
         corner = corners[first:first + batch]
         points = (lo + (corner[:, None, :] + offset + 0.5) * size).reshape(-1, 3)
         middle = lo + (corner + side / 2.0) * size
+        within = (offset + 0.5 - side / 2.0) * size
         total = numpy.zeros(len(points))
         block = numpy.arange(len(corner))
         bnode = numpy.zeros(len(corner), dtype=numpy.int64)
         cell = cnode = numpy.zeros(0, dtype=numpy.int64)
-        for level, (start, centre, dipole, radius) in enumerate(levels):
+        for level, (start, centre, dipole, radius, moment) in enumerate(levels):
             last = level + 1 == len(levels)
             far = (numpy.linalg.norm(centre[bnode] - middle[block], axis=1) - reach
                    > _FAR_RADII * radius[bnode])
+            node = bnode[far]
             whole = (block[far][:, None] * inner + numpy.arange(inner)).reshape(-1)
-            total += numpy.bincount(whole, weights=dipoles(
-                points[whole], numpy.repeat(bnode[far], inner), centre, dipole),
+            total += numpy.bincount(whole, weights=expansion(
+                (centre[node] - middle[block[far]])[:, None, :] - within,
+                dipole[node][:, None, :], moment[node][:, None, :]).reshape(-1),
                 minlength=len(points))
             split = ~far & ((radius[bnode] <= reach) | last)
             cell = numpy.concatenate([cell, (block[split][:, None] * inner
@@ -2791,8 +2828,10 @@ def _wound(soup, lo, size, shape):
 
             gap = numpy.linalg.norm(centre[cnode] - points[cell], axis=1)
             far = gap > _FAR_RADII * radius[cnode]
-            total += numpy.bincount(cell[far], weights=dipoles(
-                points[cell[far]], cnode[far], centre, dipole), minlength=len(points))
+            node = cnode[far]
+            total += numpy.bincount(cell[far], weights=expansion(
+                centre[node] - points[cell[far]], dipole[node], moment[node]),
+                minlength=len(points))
             cell, cnode = cell[~far], cnode[~far]
             if not last:
                 block, cell = numpy.repeat(block, 2), numpy.repeat(cell, 2)
@@ -2909,12 +2948,16 @@ def volume_difference(mesh, model, tolerance, *, cell=None, box=None, clusters=1
     `deviation` takes; `tolerance` (mm, no default) is how close to a surface
     a difference is that surface's noise.
 
-    Both bodies are filled into one grid of cubic cells. The model through its
-    closed triangulation, the one `deviation` measures against
-    (`_model_soup`), a column of cells at a time: a cell is inside when an
-    odd number of facets lies before its centre along the column [Nooruddin
-    & Turk 2003]. The mesh the same way when it is closed: every edge run once
-    each way by its faces, which says it has no hole and is wound alike. An
+    Both bodies are filled into one grid of cubic cells, a column of cells at
+    a time. The model through its closed triangulation, the one `deviation`
+    measures against (`_model_soup`, every body wound outwards): a cell is
+    inside when the facets before its centre along the column, +1 where the
+    column enters a body and -1 where it leaves one, come to one or more, so
+    bodies that overlap -- a screw in its boss -- are material once. The mesh,
+    when it is closed (every edge run once each way by its faces, which says
+    it has no hole and is wound alike), by parity: a cell is inside when an
+    odd number of its facets lies before its centre [Nooruddin & Turk 2003],
+    whatever way they are wound. An
     open mesh (a scan) is read by its generalized winding number [Jacobson et
     al. 2013]: fans over its holes make it a closed surface whose winding
     number is the crossings counted with their sign, and the fans' own winding
@@ -2925,14 +2968,16 @@ def volume_difference(mesh, model, tolerance, *, cell=None, box=None, clusters=1
     The cell is `cell`, or by default the larger of half the tolerance and the
     model's longest side over 250; the grid spans `box` (`[[x, y, z] min,
     [x, y, z] max]`), or by default both bodies with a margin of the larger of
-    1 mm and ten tolerances. Past 8 000 000 cells the cell grows to fit, and
-    a warning says so: give a `box` round the zone in question for a finer one.
+    1 mm and ten tolerances. Past 8 000 000 cells, or 400 000 for an open
+    mesh, whose winding number costs time per cell, the cell grows to fit,
+    and a warning says so: give a `box` round the zone in question for a finer
+    one.
 
     The report, a `types.SimpleNamespace`:
 
         cell            mm, the cell used
         smallest        mm, the thinnest difference the grid shows: two cells
-        model_volume    mm3, exact, from the kernel (`volume`)
+        model_volume    mm3, exact, from the kernel, of the bodies fused
         mesh_volume     mm3, exact for a closed mesh, by the divergence theorem
                         over its faces [Mirtich 1996]; None for an open one
         mesh_closed     whether the mesh was read as closed (parity) or open
@@ -2984,10 +3029,12 @@ def volume_difference(mesh, model, tolerance, *, cell=None, box=None, clusters=1
     Measured on the CI runner: the template's printables against the STLs the
     hub wrote of them (5 000 triangles, up to 5 M cells), 0.5-1.0 s and up to
     0.13 GiB over what the process held; with a hole cut into the model, 2.8 s.
-    An open scan of 377 000 faces whose holes have 24 000 edges, two of them
-    running round the whole outline, took 144 s and 0.47 GiB at 0.9 M cells,
-    most of it the winding number. A build has 300 s for everything
-    (`buildproc.limits`): a scan like that wants a coarser cell or a box.
+    Four scans of bought parts against their cards' bodies (380 000 to
+    660 000 faces, holes of 16 000 to 48 000 edges, some running round the
+    whole outline) at the 400 000 cells an open mesh is held to, a cell of
+    0.46 to 0.71 mm: 49 to 115 s and up to 1.3 GiB over the process, nearly
+    all of it the winding number. A build has 300 s for everything, the model
+    and `deviation` included (`buildproc.limits`).
     """
     where = "volume_difference"
     if tolerance <= 0:
@@ -3020,23 +3067,25 @@ def volume_difference(mesh, model, tolerance, *, cell=None, box=None, clusters=1
     size = float(cell) if cell is not None else max(
         tolerance / 2.0,
         float((corners.max(axis=0) - corners.min(axis=0)).max()) / _CELLS_PER_SIDE)
-    if numpy.ceil(extent / size).prod() > _GRID_CELLS:
+    limit, reason = ((_GRID_CELLS, "a build can hold") if closed else (
+        _OPEN_GRID_CELLS, "an open mesh's winding number can be summed over in "
+        "its share of a build's time"))
+    if numpy.ceil(extent / size).prod() > limit:
         asked = size
-        size = float((extent.prod() / _GRID_CELLS) ** (1.0 / 3.0))
-        while numpy.ceil(extent / size).prod() > _GRID_CELLS:
+        size = float((extent.prod() / limit) ** (1.0 / 3.0))
+        while numpy.ceil(extent / size).prod() > limit:
             size *= 1.001
         warnings.append(
             f"a {asked:.4g} mm cell would take {numpy.ceil(extent / asked).prod():.3g} "
-            f"cells, over the {_GRID_CELLS} a build can hold; the cell is "
-            f"{size:.4g} mm instead. Give a box round the zone in question for a "
-            "finer one.")
+            f"cells, over the {limit} {reason}; the cell is {size:.4g} mm "
+            "instead. Give a box round the zone in question for a finer one.")
     shape = tuple(int(n) for n in numpy.ceil(extent / size))
     unit = size ** 3
 
     def centres(index):
         return lo + (numpy.stack(numpy.unravel_index(index, shape), axis=1) + 0.5) * size
 
-    in_model = _filled(model_soup, lo, size, shape, signed=False)
+    in_model = _filled(model_soup, lo, size, shape, signed=True) > 0.5
     if closed:
         in_mesh = _filled(mesh_soup, lo, size, shape, signed=False)
         out_mesh = ~in_mesh
@@ -3046,12 +3095,13 @@ def volume_difference(mesh, model, tolerance, *, cell=None, box=None, clusters=1
     else:
         turns = _filled(numpy.concatenate([mesh_soup, cap]), lo, size, shape,
                         signed=True)
-        turns -= _wound(_sliced(cap, _CAP_SLICE_CELLS * size), lo, size, shape)
+        turns -= _fast_winding(_sliced(cap, _CAP_SLICE_CELLS * size), lo, size, shape)
         in_mesh, out_mesh = turns > _UNSURE[1], turns < _UNSURE[0]
         mesh_volume = None
     unsure = ~in_mesh & ~out_mesh
 
-    model_volume = volume(model)
+    solids = [solid for part in _shapes(model, where) for solid in part.Solids()]
+    model_volume = (solids[0].fuse(*solids[1:]) if len(solids) > 1 else solids[0]).Volume()
     grid_error = {}
     for body, inside, exact, ends in (
             ("model", in_model, model_volume, corners),
