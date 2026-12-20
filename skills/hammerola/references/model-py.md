@@ -4,7 +4,7 @@ Read when writing or changing `model.py`: what the hub requires of it, and
 which CadQuery operations fail quietly.
 
 Contents: CadQuery traps — hollowing, fillets, flush cuts, a shelf made by
-union, mirrored bounds, loft and taper, screw bosses, a mesh that is not
+union, mirrored bounds, loft and taper, curves, screw bosses, a mesh that is not
 watertight · the
 contract — `parts()`, the record types, `views`, `checks()`, what `checklib`
 offers, the artifacts a build leaves.
@@ -88,6 +88,16 @@ break:
 outline up before the top, it still returns a valid solid, of the wrong shape:
 a star of radii 16 and 7 mm drafted 20° over 20 mm came back with a 242 mm²
 top face and its mid-height section 9 % too large.
+
+**A curve goes in as a curve, never as a polyline through points on it.**
+Points sampled along a curve and closed with `.polyline()` make one flat face
+per segment, and the viewer draws an edge between every two: on a part you hold
+in one hand the facets show at a glance. An arc is `.threePointArc()`,
+`.radiusArc()` or `.sagittaArc()`; a curve with a formula is
+`.parametricCurve(f)`; a curve through computed points is `.spline(pts)`, with
+`tangents=` where it meets a line or an arc, and the two sides of a blade are
+two splines. `.polyline()` is for outlines whose corners are real: a hexagon, a
+chamfer, a wedge.
 
 **Drill a screw boss from its own top, to its own depth.** `.extrude()` leaves
 the workplane where it was, and `.hole()` bores down from the workplane: drilled

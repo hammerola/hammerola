@@ -84,6 +84,13 @@ did, and keep visible what is guessed.**
 
 ### 1. Check the scan before modelling
 
+`pcqa.check` (`<skill>/scripts/pcqa.py`, `references/pointcloud.md` step 1) makes the
+first three checks below and the CAD-or-scan call above in one go, on the mesh or on a
+cloud: `python <skill>/scripts/pcqa.py ref/scan.stl --axis z` prints the scatter, the
+source and by what, the open edges with the circles of the round ones and the skew of
+the faces across z, and writes `ref/scan.qa.json`. Its warnings are what to say before
+modelling.
+
 - **Noise floor σ**: fit a plane to the largest clean face; its residual is
   the scan's noise. Nothing finer than about 3σ can be trusted.
 - **Tilt between faces the part has parallel** (two sides of a plate): over
@@ -222,9 +229,15 @@ rebuilt from the scan alone.
   bore's inside, a boss's outside).
 - Cut every pocket and hole at several heights: a circle in one slice may be a
   rounded rectangle in the next.
-- Read profiles from sections as lines and arcs, never as polylines; tangent
-  where the scan is smooth. `pcsec.primitives` reads a section's chain that way
-  (`references/pointcloud.md`, step 5).
+- Read every contour off the scan — a section, a footprint seen from above, an
+  iso-line of a height map — as lines and arcs, never as a polyline of its
+  points; tangent where the scan is smooth. `pcsec.primitives` takes any
+  ordered chain, not only a slice's (`references/pointcloud.md`, step 5). A
+  stretch that is neither, a freeform edge, goes in as `.splineApprox()` of its
+  points with `tol` at the chain's noise (`chain_noise` in what `primitives`
+  returns). A polyline carries the scanner's noise into the model: a board
+  outline traced at 123 vertices came out with teeth of 0.2–0.6 mm along edges
+  milled smooth.
 - A face that looks flat is tried as a plane first; a doubly curved wall as a
   sphere or a torus before anything freeform.
 - **Broken parts — read the break first.** A fracture is rough where its
