@@ -148,20 +148,35 @@ export function sectionValueFor(viewer, g, normal, point) {
  */
 const sliderSafe = (v) => (v === -1 ? -1 + 1e-9 : v);
 
+/** Where the two library planes this tool does not drive stand while a cut is
+ *  on: a kilometre from the centre of the clipping region, beyond any place a
+ *  joint can carry a part to. */
+const PARKED = 1e6;
+
 /**
  * Stand the plane at `normal` through `point`. Returns the value it set, or
  * null when the numbers came back unusable, in which case nothing was written.
  *
  * One library call: `setClipNormal` takes the value too, so the normal and the
  * slider are written together. Writing them separately could leave the plane
- * turned over and parked at the far edge, cutting the entire model away; only
- * arithmetic that writes nothing precedes the call.
+ * turned over and parked at the far edge, cutting the entire model away; before
+ * the call only the other two planes and the contour are written, neither of
+ * which touches this plane.
  */
 function standSection(vp, g, normal, point) {
   const viewer = vp.viewer;
   const value = sectionValueFor(viewer, g, normal, point);
   if (value === null) return null;
   const safe = sliderSafe(value);
+  // A cut turns on all three of the library's planes, and the two this tool
+  // leaves alone stand at the edge of the grid the document was drawn with,
+  // `gridSize / 2` from its centre. A joint carries parts past that edge (an
+  // explosion lifts whole groups out of it), and those planes would cut them
+  // off, so they are moved out of reach first. A new document parks them at the
+  // edge again, and the cut it restores comes back through here.
+  for (const index of [0, 1, 2]) {
+    if (index !== SECTION_INDEX) viewer.setClipSlider(index, PARKED, false);
+  }
   // The contour exists before the write, whose call ends in a render.
   sectionOutline(vp, g, normal, safe);
   viewer.setClipNormal(SECTION_INDEX, normal, safe, true);

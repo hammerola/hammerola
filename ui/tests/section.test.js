@@ -174,6 +174,31 @@ describe('placeSectionPlane', () => {
     expect(viewer.clipping.setVisible).toHaveBeenCalledWith(true)
   })
 
+  it('leaves the two planes it does not drive cutting nothing past the grid', () => {
+    // A cut turns all three of the library's planes on, and those two start at
+    // the grid's edge. A joint carries parts past it (an explosion lifts whole
+    // groups out of the box the grid was drawn around), and none may be cut off.
+    const { viewer, vp, g } = ctx
+    placeSectionPlane(vp, g, [0, 0, 1], [0, 0, 0])
+    const [cx, cy, cz] = viewer.clipCenter
+    const far = viewer.gridSize
+    const lifted = [[far, 0, 0], [-far, 0, 0], [0, far, 0], [0, -far, 0], [0, 0, far], [0, 0, -far]]
+      .map(([x, y, z]) => ({ x: cx + x, y: cy + y, z: cz + z }))
+    const uncut = () => g.clipping.clipPlanes.forEach((plane, index) => {
+      if (index === SECTION_INDEX) return
+      for (const p of lifted) expect(plane.distanceToPoint(p), `plane ${index}`).toBeGreaterThan(0)
+    })
+    uncut()
+    // A new document stands them at the grid's edge again; the cut it restores
+    // moves them back out.
+    const kept = captureSection(vp)
+    for (const index of [0, 1, 2]) {
+      if (index !== SECTION_INDEX) viewer.setClipNormal(index, viewer.getClipNormal(index))
+    }
+    expect(restoreSection(vp, kept)).toBe(true)
+    uncut()
+  })
+
   it('refuses a point the camera has no direction to', () => {
     const { camera, vp, g } = ctx
     expect(placeSectionPlane(vp, g, [0, 0, 1], [...camera.eye])).toBe(false)
