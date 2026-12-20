@@ -1009,6 +1009,37 @@ describe('a press on a part a joint moves', () => {
     expect(details(vp, EVENT_JOINTS).map((d) => d.values.tray)).toEqual([expect.closeTo(5, 6)])
   })
 
+  it('explodes a node by the percentage of its travel the hand went along it', () => {
+    const vp = jointed()
+    // The tray's line, as a 10 mm travel: 5 mm along it is half the explosion.
+    const blown = { id: 'explode', type: 'explode', limits: [0, 100], travel: [6, 8, 0] }
+    vp.jointNodes.set('/model/tray', { joint: blown, loc: LOC })
+    vp.jointValues = { door: 10, explode: 0 }
+    pickEntity.mockReturnValue({ id: '/model/tray', name: 'tray', point: [0, 0, 0] })
+    pointerDown(vp, pixel([0, 0]))
+    pointerMove(pixel([3, 0]))
+    expect(details(vp, EVENT_JOINTS).map((d) => d.values.explode)).toEqual([expect.closeTo(50, 6)])
+  })
+
+  it('explodes a node inside an exploded group along both travels, the group\'s too', () => {
+    // The lid's own 8 mm along the group's y stand along world z, straight at
+    // the reader; the tray around it adds 6 mm along world x. One value moves
+    // both, so the lid goes along (6, 0, 8): 3 across the screen is 5 of its 10.
+    const vp = jointed()
+    const groups = internals(vp.viewer).nestedGroup.groups
+    const lid = new THREE.Group()
+    groups['/model/tray'].add(lid)
+    groups['/model/tray/lid'] = lid
+    const blown = { id: 'explode', type: 'explode', limits: [0, 100] }
+    vp.jointNodes.set('/model/tray', { joint: { ...blown, travel: [6, 0, 0] }, loc: LOC })
+    vp.jointNodes.set('/model/tray/lid', { joint: { ...blown, travel: [0, 8, 0] }, loc: LOC })
+    vp.jointValues = { door: 10, explode: 0 }
+    pickEntity.mockReturnValue({ id: '/model/tray/lid', name: 'lid', point: [0, 0, 0] })
+    pointerDown(vp, pixel([0, 0]))
+    pointerMove(pixel([3, 0]))
+    expect(details(vp, EVENT_JOINTS).map((d) => d.values.explode)).toEqual([expect.closeTo(50, 6)])
+  })
+
   it('stays a click without travel: taken from the trackball, and it selects', () => {
     const vp = jointed()
     const event = pointerDown(vp, pixel([8, 4]))

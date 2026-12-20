@@ -49,8 +49,11 @@ A reference or a group may carry `"joint": HINGE`, a `checklib.Joint`, and the
 view may name `"poses"`, `{"open": {"hinge": 110}}`. A group with a joint is no
 longer only presentation for the viewer: its slider moves everything inside the
 group, and a joint on a group nested in another rides on the outer one, a
-chain. Still no gate reads a joint: value 0 is where `at` already puts the
-part, and the gates see value 0. The same travel reaches `checks()` through
+chain. An explosion joint, `checklib.explode`, goes on several entries at
+once, each with a vector of its own, `"joint": EXPLODE.by((0, 0, 30))`: one
+slider, 0..100 percent, moves every one of them along its own vector. Still no
+gate reads a joint: value 0 is where `at` already puts the part, and the gates
+see value 0. A hinge's or a slide's travel reaches `checks()` through
 `joint.sweep`, into `checklib.swept_clearance`.
 """
 
@@ -102,13 +105,15 @@ def prepare_views(views, catalogue):
          "poses":           {name: {joint id: value}},
          "tree":            groups and leaf indices, for the export,
          "nodes":           [{"key", "shape", "mesh", "color", "alpha", "at",
-                              "deformed", "plate", "joint", "label"}, ...]}
+                              "deformed", "plate", "joint", "travel",
+                              "label"}, ...]}
 
     `nodes` IS THE FLAT LIST OF LEAVES and it is what every gate reads; `tree`
     holds the author's grouping and is read only when the view file is written.
     The two are kept apart on purpose: to the gates a group is presentation
     only, and no gate should have to decide what it means. A leaf's `joint`
-    and a group's are joint ids for the view file; no gate reads them either.
+    and a group's are joint ids for the view file, and `travel` is the vector
+    of an explosion joint on it (None on any other); no gate reads them either.
     """
     if not isinstance(views, (list, tuple)) or not views:
         raise BuildError("views() must return a non-empty list")
@@ -251,7 +256,8 @@ def read_parts(view, vid, catalogue, colors):
     `nodes` is every LEAF in the order the author wrote them, each one already
     placed (`at` applied) and coloured. `tree` mirrors the author's structure:
     a group is `{"group": name, "parts": [...]}`, with `"whole": True` added
-    where the author marked it so and `"joint": id` where it carries one, and a
+    where the author marked it so, `"joint": id` where it carries one and
+    `"travel": (x, y, z)` where that joint is an explosion, and a
     leaf is the INDEX of its entry in `nodes`, so the leaf data has exactly one
     owner and the grouping cannot drift away from it. `joints` is every joint a
     reference or a group carries, `{id: checklib.Joint}` in the order first met.
@@ -346,10 +352,9 @@ def _read_entries(entries, vid, catalogue, colors, nodes, joints, enclosing,
                 )
             # Read before the parts inside, so a group's joint comes before the
             # joints of what it carries in the order joints are first met.
-            joint = entry.get("joint")
-            joint_id = (None if joint is None else
-                        _read_joint(joint, joints, enclosing,
-                                    f"{spot} (group {name!r})"))
+            joint_id, travel = _read_joint(entry.get("joint"), joints,
+                                           enclosing,
+                                           f"{spot} (group {name!r})")
             inside = (enclosing if joint_id is None
                       else {**enclosing, joint_id: name})
             group = {
@@ -362,6 +367,8 @@ def _read_entries(entries, vid, catalogue, colors, nodes, joints, enclosing,
                 group["whole"] = True
             if joint_id is not None:
                 group["joint"] = joint_id
+            if travel is not None:
+                group["travel"] = travel
             built.append(group)
             continue
         built.append(_read_reference(entry, vid, catalogue, colors, nodes,
@@ -434,9 +441,7 @@ def _read_reference(entry, vid, catalogue, colors, nodes, joints, enclosing,
             "cq.Vector(0, 0, 1), 90) turns it."
         )
 
-    joint = entry.get("joint")
-    joint_id = (None if joint is None
-                else _read_joint(joint, joints, enclosing, spot))
+    joint_id, travel = _read_joint(entry.get("joint"), joints, enclosing, spot)
 
     shape = entry.get("shape")
     reason = entry.get("deformed")
@@ -546,12 +551,16 @@ def _read_reference(entry, vid, catalogue, colors, nodes, joints, enclosing,
         "deformed": reason,
         "plate": plate,
         "joint": joint_id,
+        "travel": travel,
     })
     return len(nodes) - 1
 
 
 def _read_joint(joint, joints, enclosing, spot):
-    """A `"joint"` on a reference or a group -> its id, kept in `joints`.
+    """A `"joint"` on a reference or a group -> `(id, travel)`, joint kept.
+
+    `(None, None)` where the entry has no joint. `travel` is the entry's own
+    vector on an explosion joint and None on any other.
 
     The id is what the view file calls the joint by, on every node it moves and
     in the poses, so it is held to the key rule for the reason a group's name
@@ -559,16 +568,23 @@ def _read_joint(joint, joints, enclosing, spot):
     one id is one slider, so the same id defined twice differently is refused:
     the viewer would drive two motions with one handle. Nor may it be on an
     entry inside a group it already moves (`enclosing`): the viewer would apply
-    it twice down the chain, while `sweep` checks it once.
+    it twice down the chain, while `sweep` checks it once. An explosion joint
+    is exempt from that: each entry's travel is its own, in the frame of the
+    group around it, so an exploded entry inside an exploded group goes the
+    group's way plus its own, the way a sub-assembly comes apart inside the
+    whole.
     """
+    if joint is None:
+        return None, None
     if not isinstance(joint, checklib.Joint):
         raise BuildError(
             f'{spot}: "joint" is {joint!r}, which is not a joint. Make one in '
             'model.py with checklib.revolute("hinge", origin=(x, y, z), '
             'axis=(1, 0, 0), limits=(0, 110)) -- degrees -- or '
             'checklib.slider("drawer", axis=(0, 1, 0), limits=(0, 80)) -- '
-            'millimetres -- and hand that over: {"part": "lid", "joint": '
-            "HINGE}."
+            'millimetres -- or checklib.explode("explode") with its travel '
+            'per entry, EXPLODE.by((0, 0, 30)) -- and hand that over: '
+            '{"part": "lid", "joint": HINGE}.'
         )
     if not MEMBER_RE.match(joint.id):
         raise BuildError(
@@ -577,6 +593,13 @@ def _read_joint(joint, joints, enclosing, spot):
             "digit, up to 128 characters). The view file names the joint by "
             "it on every part it moves and in every pose, so it is held to "
             "the same rule as a catalogue key."
+        )
+    if joint.type == "explode" and joint.travel is None:
+        raise BuildError(
+            f"{spot}: explode joint {joint.id!r} has no travel. Each entry an "
+            "explode joint moves goes its own way, so say where this one goes: "
+            f'"joint": EXPLODE.by((0, 0, 30)) -- millimetres in the view\'s '
+            "frame, reached at 100 %."
         )
     known = joints.get(joint.id)
     if known is None:
@@ -592,7 +615,7 @@ def _read_joint(joint, joints, enclosing, spot):
             "give the second joint an id of its own, or hand over the same "
             "joint object both times."
         )
-    if joint.id in enclosing:
+    if joint.id in enclosing and joint.type != "explode":
         raise BuildError(
             f"{spot}: joint {joint.id!r} is already on group "
             f"{enclosing[joint.id]!r}, which holds this entry. A joint on a "
@@ -601,12 +624,12 @@ def _read_joint(joint, joints, enclosing, spot):
             "joint.sweep checks the travel once. Leave the joint on the group "
             "alone."
         )
-    return joint.id
+    return joint.id, joint.travel
 
 
 def _unit(joint):
-    """The unit a joint's value is in: degrees on a hinge, mm on a slide."""
-    return "deg" if joint.type == "revolute" else "mm"
+    """A joint's unit: degrees on a hinge, mm on a slide, % on an explosion."""
+    return {"revolute": "deg", "explode": "%"}.get(joint.type, "mm")
 
 
 def _poses(declared, joints, vid):
@@ -1108,9 +1131,11 @@ def shaped_document(doc, view):
 
     A leaf of a reference that brought a shape of its own also gets
     `"deformed": true`, and every leaf of the `print` view its bed,
-    `"plate": N`. Every leaf and group a joint moves gets `"joint": id`, and a
+    `"plate": N`. Every leaf and group a joint moves gets `"joint": id`, plus
+    `"travel": [x, y, z]` where the joint is an explosion, and a
     view with joints gets two root keys for the viewer's slider: `joints`, each
-    `{"id", "type", "origin" (a hinge only), "axis", "limits"}`, and `poses`,
+    `{"id", "type", "origin" (a hinge only), "axis" (not an explosion),
+    "limits"}`, and `poses`,
     each `{"name", "values": {id: value}}`. A view without joints has neither,
     so its file is what it was before joints existed.
 
@@ -1160,6 +1185,8 @@ def shaped_document(doc, view):
             leaf["plate"] = node["plate"]
         if node["joint"] is not None:
             leaf["joint"] = node["joint"]
+        if node["travel"] is not None:
+            leaf["travel"] = list(node["travel"])
         leaves.append(leaf)
 
     def rebuild(entries, parent_id):
@@ -1201,6 +1228,8 @@ def shaped_document(doc, view):
             # under this node, a joint on a group inside riding on it.
             if "joint" in entry:
                 node["joint"] = entry["joint"]
+            if "travel" in entry:
+                node["travel"] = list(entry["travel"])
             built.append(node)
         return built
 
@@ -1228,7 +1257,8 @@ def _joint_document(joint):
     entry = {"id": joint.id, "type": joint.type}
     if joint.origin is not None:
         entry["origin"] = list(joint.origin)
-    entry["axis"] = list(joint.axis)
+    if joint.axis is not None:
+        entry["axis"] = list(joint.axis)
     entry["limits"] = list(joint.limits)
     return entry
 

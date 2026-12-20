@@ -436,10 +436,12 @@ project. Four things about it are worth knowing before writing the second one:
   look-alike this whole design refuses; and the plate will not take one, there
   being no "in place" on a bed. A reference or a group may also carry a
   `"joint"` — `checklib.revolute` turns it in degrees about an axis,
-  `checklib.slider` slides it in millimetres — and the viewer gives the view a
-  slider per joint, with the view's `"poses"` as named positions. Zero is where
-  `at` puts the part, which is the pose every gate checks; `checks()` runs the
-  same joint through its travel.
+  `checklib.slider` slides it in millimetres, `checklib.explode` takes every
+  entry it is on out along that entry's own vector, `EXPLODE.by((0, 0, 30))`,
+  in percent of it — and the viewer gives the view a slider per joint, with the
+  view's `"poses"` as named positions. Zero is where `at` puts the part, which
+  is the pose every gate checks; `checks()` runs a hinge or a slide through its
+  travel.
 * **`checks()` runs on the hub, and a demonstrably empty one is refused.** The
   build counts the checks in the function's own source, and refuses a body with
   no assert, no raise, nothing filling the list it returns and not so much as a
