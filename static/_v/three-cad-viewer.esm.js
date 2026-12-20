@@ -11876,6 +11876,11 @@ const _cullCenter = new THREE.Vector3();
 const _cullEdge = new THREE.Vector3();
 const _cullRight = new THREE.Vector3();
 const _cullBox = new THREE.Box3();
+/** The distance from the origin to the farthest corner of `box`. */
+function farthestCorner(box) {
+    const { min, max } = box;
+    return Math.hypot(Math.max(Math.abs(min.x), Math.abs(max.x)), Math.max(Math.abs(min.y), Math.abs(max.y)), Math.max(Math.abs(min.z), Math.abs(max.z)));
+}
 /**
  * HAMMEROLA'S PATCH: whether a solid's cut can be capped. The stencil passes
  * count back faces against front faces along each pixel, which reads "inside"
@@ -12515,6 +12520,23 @@ class Clipping extends THREE.Group {
                 const planeHit = capped !== null && this.clipPlanes[cap.index].intersectsBox(capped);
                 unit.stencilGroups[k].visible = planeHit;
                 cap.visible = planeHit;
+                // HAMMEROLA'S PATCH: a cap quad is centred where the origin projects
+                // onto its plane and is sized once, from the box of the scene as
+                // rendered. A joint or a move carries a solid out of that box, and the
+                // part of its section past the quad's edge would be left unfilled, so
+                // the quad grows until it reaches the solid's farthest corner. Only
+                // ever grown, since a larger quad still fills only where the stencil
+                // marks a cut, and only by doubling: the hatch (ui/src/viewport/
+                // hatch.js) picks its period in power-of-two steps of the quad, so a
+                // doubled quad keeps the pitch every other cut face has.
+                if (planeHit) {
+                    const reach = 2 * farthestCorner(capped);
+                    if (!(cap.size > 0))
+                        cap.size = reach;
+                    else
+                        while (cap.size < reach)
+                            cap.size *= 2;
+                }
             }
         }
     }

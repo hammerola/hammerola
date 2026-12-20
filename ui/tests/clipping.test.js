@@ -1,4 +1,5 @@
-// viewer/src/scene/clipping.ts — which solids get a cap on the cut.
+// viewer/src/scene/clipping.ts — which solids get a cap on the cut, and how far
+// the cap reaches.
 //
 // The stencil cap is right only for a closed surface wound one way: on an open
 // mesh (a board's copper, mask and silkscreen, a decal) it paints the whole
@@ -8,7 +9,8 @@
 // is walked as often from one end as from the other.
 //
 // Reached through the shipped bundle, as peeling.test.js explains: the cull
-// constants, the two functions and `class Clipping` are cut out of its text and
+// constants, the three functions it needs (`farthestCorner`, `closedSurface`,
+// `meshClosed`) and `class Clipping` are cut out of its text and
 // run against three's own module.
 
 import { readFileSync } from 'node:fs'
@@ -117,5 +119,37 @@ describe('which solids are capped on the cut', () => {
     Clipping.prototype.cull.call(clipping, new THREE.OrthographicCamera(), 800, 600, true)
     expect([sheets.stencilGroups[0].visible, sheets.capMeshes[0].visible]).toEqual([false, false])
     expect([cube.stencilGroups[0].visible, cube.capMeshes[0].visible]).toEqual([true, true])
+  })
+
+  it('has cull grow a cap by doubling until it covers a solid carried past it', () => {
+    // A side cut at x = 0.5 through a cube a joint lifted to z = 40..41. The
+    // quad, 10 across about (0.5, 0, 0) where the origin projects, was sized
+    // for the scene as rendered and reaches nowhere near the section.
+    const cube = {
+      solid: leaf(FACES), stencilGroups: [{ visible: true }],
+      capMeshes: [{ index: 0, visible: true, size: 10 }], radiusPx: 0, closed: null,
+    }
+    let box = new THREE.Box3(new THREE.Vector3(0, 0, 40), new THREE.Vector3(1, 1, 41))
+    const clipping = {
+      _capUnits: [cube],
+      _cullActive: true,
+      _radiiScratch: [],
+      clipPlanes: [new THREE.Plane(new THREE.Vector3(1, 0, 0), -0.5)],
+      _solidScreenRadius: () => 100,
+      _solidWorldBox: () => box,
+    }
+    const cull = () => Clipping.prototype.cull.call(clipping, new THREE.OrthographicCamera(), 800, 600, true)
+    cull()
+    const { size } = cube.capMeshes[0]
+    // Half the quad reaches every corner of the section, (0.5, 0..1, 40..41).
+    for (const [y, z] of [[0, 40], [0, 41], [1, 40], [1, 41]]) {
+      expect(0.5 * size).toBeGreaterThanOrEqual(Math.hypot(y, z))
+    }
+    // A power of two of the size it had, so the hatch keeps its pitch levels.
+    expect(Number.isInteger(Math.log2(size / 10))).toBe(true)
+    // Back at the origin, the quad stays as large.
+    box = new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 1, 1))
+    cull()
+    expect(cube.capMeshes[0].size).toBe(size)
   })
 })
