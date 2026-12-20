@@ -170,6 +170,18 @@ board of the project, which the hub exports on every build
   build_base(), names=("lid", "base"))` runs the lid through the travel the
   slider shows.
 
+  **An exploded view is one slider too.** `EXPLODE = checklib.explode("explode")`
+  is a joint whose value runs 0..100 %, and each entry it moves carries its own
+  vector: `{"group": "board", "parts": [...], "joint": EXPLODE.by((0, 0, 30))}`
+  goes 30 mm up at 100 %, `EXPLODE.by((-20, 0, 0))` on another entry goes
+  sideways, an entry without the joint stays. The vector is millimetres in the
+  view's frame with every joint at 0, and 0 % is where `at` puts each entry, so
+  the gates see the assembly. An entry inside an exploded group may carry
+  `EXPLODE.by(...)` as well and goes the group's way plus its own — a
+  sub-assembly coming apart inside the whole. `"poses": {"apart": {"explode":
+  100}}` is the fully exploded picture in one click. An explosion has no
+  `location` or `sweep`: it is a picture, not a motion to check.
+
   **Fasteners are never fused.** Each piece a person fits on its own — a nut,
   its lock nut, a washer, a screw — stays a solid of its own: one record
   referenced at each seat, or the pieces collected into one record with
@@ -311,8 +323,8 @@ board of the project, which the hub exports on every build
   point probe; `volume` and `is_empty` say whether a boolean left anything
   (`assert wp.vals()` cannot); `section` times a stretch of `checks()` in the
   log; `check` registers a unit the hub runs in a worker of its own (see
-  «Keeping checks fast enough to run» in `references/checks.md`); `revolute`
-  and `slider` declare a joint (above). Each reads
+  «Keeping checks fast enough to run» in `references/checks.md`); `revolute`,
+  `slider` and `explode` declare a joint (above). Each reads
   EVERY body of the part it is
   handed, `.add()` assemblies included. It lives in the hub's image; nothing to
   install or vendor.
