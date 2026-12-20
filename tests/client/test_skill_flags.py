@@ -96,11 +96,12 @@ OTHER_PROGRAMS = {
     "--panel", "--vcuts", "--single", "--auto-copies", "--check-zones", "--help",
     # `references/pointcloud.md`: the skill's scan tools — `crealityscan.py
     # export --dry-run --plane --object --fused`, `markers.py align --ref --pick`,
-    # pcl's `align --global --keep --ref --rounds --merge`, `down --voxel --sor`,
-    # `mesh --voxel` and `planes --out` — and the `cargo build --release --manifest-path
-    # --target-dir` that builds pcl, with `xcode-select --install` for its linker.
+    # `pcqa.py FILE --planes --axis`, pcl's `align --global --keep --ref --rounds
+    # --merge`, `down --voxel --sor`, `mesh --voxel` and `planes --out` — and the
+    # `cargo build --release --manifest-path --target-dir` that builds pcl, with
+    # `xcode-select --install` for its linker.
     "--dry-run", "--plane", "--object", "--fused", "--ref", "--global", "--keep",
-    "--pick", "--rounds", "--merge", "--voxel", "--sor", "--out",
+    "--pick", "--rounds", "--merge", "--voxel", "--sor", "--out", "--planes", "--axis",
     "--release", "--manifest-path", "--target-dir", "--install",
 }
 
