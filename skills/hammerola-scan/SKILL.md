@@ -16,3 +16,19 @@ listed in `references/pointcloud.md`.
 |---|---|
 | Several scans of a part to stitch, a point cloud, Creality Scan sessions: one registered, cleaned cloud in the part's frame, its planes, sections and face maps, and the caliper readings to ask for — before `references/scan.md` | `references/pointcloud.md` |
 | Rebuilding a part from a 3D scan or a point cloud of it, or from an STL whose CAD source is lost | `references/scan.md` |
+
+**Pictures: small first.** A picture costs tokens by its pixels: a phone
+photo read whole (4032×3024) costs about 4 700, the same photo at 800 px on
+its long side about 640, whatever you look for in it. Read a photo, a sheet
+or a render larger than 800 px first as a copy cut down to 800 px, to see what
+is in it and where. When a detail is not clear there, crop that region out of
+the original at full size and read the crop; do not read the whole original.
+
+```python
+from PIL import Image, ImageOps
+im = ImageOps.exif_transpose(Image.open("ref/photos/front.jpg"))  # phones store the rotation in EXIF
+small = im.copy(); small.thumbnail((800, 800)); small.save("/tmp/front-800.jpg")
+k = im.width / small.width                     # a region picked on the small copy, in its pixels
+x0, y0, x1, y1 = 310, 120, 460, 240
+im.crop((int(x0 * k), int(y0 * k), int(x1 * k), int(y1 * k))).save("/tmp/front-crop.jpg")
+```
