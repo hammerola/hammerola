@@ -18,7 +18,8 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import HammerolaViewer from '../src/HammerolaViewer.jsx'
 import { JOINTS, STATE } from '../src/events.js'
 import {
-  jointAbove, jointInWorld, jointPose, rayAngle, unwrapped, withinLimits,
+  explodeInWorld, jointAbove, jointInWorld, jointNodes, jointPose, rayAngle, unwrapped,
+  withinLimits,
 } from '../src/viewport/joints.js'
 import * as THREE from '../../static/_v/three.module.js'
 import { makeComponent, replaceState } from './component.js'
@@ -34,6 +35,8 @@ const HINGE = {
 }
 /** A drawer sliding along a unit axis in the y-z plane. */
 const DRAWER = { id: 'drawer', type: 'slider', axis: [0, 0.6, 0.8], limits: [0, 300] }
+/** An explosion: one slider, each node going `travel` millimetres at 100. */
+const EXPLODE = { id: 'explode', type: 'explode', limits: [0, 100] }
 const POSES = [{ name: 'open', values: { hinge: 110 } }]
 
 /** A node's own placement in its document: off the origin and turned. */
@@ -54,6 +57,10 @@ function motion(joint, value) {
   const [x, y, z] = joint.axis.map((a) => a * value)
   return new THREE.Matrix4().makeTranslation(x, y, z)
 }
+
+/** An explode node's motion at `value` percent of its own `travel`. */
+const exploded = (travel, value) => new THREE.Matrix4().makeTranslation(
+  ...travel.map((t) => (t * value) / 100))
 
 /** A placement `[position, quaternion]` as three's matrix. */
 const placed = ([position, quaternion]) => new THREE.Matrix4().compose(
@@ -91,6 +98,15 @@ describe('jointPose', () => {
     near(through(g.matrixWorld), through(motion(DRAWER, 120).multiply(placed(LOC))))
   })
 
+  it('shifts an explode node by its share of its own travel and leaves which way it faces', () => {
+    const joint = { ...EXPLODE, travel: [0, 12, -30] }
+    const [position, quaternion] = jointPose(joint, 25, LOC)
+    expect(quaternion).toEqual(LOC[1])
+    const g = group([position, quaternion])
+    g.updateMatrixWorld()
+    near(through(g.matrixWorld), through(exploded(joint.travel, 25).multiply(placed(LOC))))
+  })
+
   it('composes a jointed node under a jointed group as a chain', () => {
     // Each joint is in the frame of its node's `loc`, its parent's, so the
     // child's motion rides on the group's: three's parent groups compose it.
@@ -126,6 +142,49 @@ describe('dragging a joint in the scene', () => {
     const dir = new THREE.Vector3(...HINGE.axis).transformDirection(parent).toArray()
     axis.forEach((v, i) => expect(v).toBeCloseTo(dir[i], 9))
     expect(jointInWorld(DRAWER, parent.elements).origin).toBeNull()
+  })
+
+  it('hands each explode node its own travel under the shared id and limits', () => {
+    const at = (id, travel, parts = []) => ({ id, loc: LOC, joint: 'explode', travel, parts })
+    const doc = { id: '/m', joints: [EXPLODE], parts: [
+      at('/m/board', [0, 0, 30]),
+      at('/m/ring', [0, 0, 60], [at('/m/ring/screw', [10, 0, 0])]),
+      { id: '/m/base', parts: [] },
+    ] }
+    const nodes = jointNodes(doc)
+    expect([...nodes.keys()]).toEqual(['/m/board', '/m/ring', '/m/ring/screw'])
+    expect(nodes.get('/m/ring/screw').joint).toEqual({ ...EXPLODE, travel: [10, 0, 0] })
+    expect(nodes.get('/m/board').joint).toEqual({ ...EXPLODE, travel: [0, 0, 30] })
+  })
+
+  it('drags an explode node along its own travel plus that of every exploded group above it', () => {
+    // The screw sits in the ring, both turned by LOC; `/m/other` is on the same
+    // joint but not above the screw. The answer is checked against how far
+    // three's composed chain moves a point of the screw from 0 to 100 %.
+    const ring = { ...EXPLODE, travel: [0, 0, 60] }
+    const screw = { ...EXPLODE, travel: [10, 0, 0] }
+    const nodes = new Map([['/m/ring', { joint: ring, loc: LOC }],
+                           ['/m/ring/screw', { joint: screw, loc: LOC }],
+                           ['/m/other', { joint: { ...EXPLODE, travel: [0, 99, 0] }, loc: LOC }]])
+    const chainAt = (value) => {
+      const root = group(LOC)
+      const outer = group(jointPose(ring, value, LOC))
+      const inner = group(jointPose(screw, value, LOC))
+      root.add(outer)
+      outer.add(inner)
+      root.updateMatrixWorld()
+      return { root, outer, point: new THREE.Vector3(...POINTS[1]).applyMatrix4(inner.matrixWorld) }
+    }
+    const rest = chainAt(0)
+    const shift = chainAt(100).point.sub(rest.point)
+    const parents = { '/m/ring': rest.root, '/m/ring/screw': rest.outer }
+    const { axis, length } = explodeInWorld(nodes, '/m/ring/screw',
+                                            (path) => parents[path].matrixWorld.elements)
+    expect(length).toBeCloseTo(shift.length(), 9)
+    near([axis], [shift.normalize().toArray()])
+    // A node that goes nowhere has no line to drag along.
+    const still = new Map([['/m/x', { joint: { ...EXPLODE, travel: [0, 0, 0] }, loc: LOC }]])
+    expect(explodeInWorld(still, '/m/x', () => placed(LOC).elements).axis).toBeNull()
   })
 
   it('reads the angle a point is turned about the hinge, where a ray meets its plane', () => {

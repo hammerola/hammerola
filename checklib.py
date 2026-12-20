@@ -116,6 +116,7 @@ check = _impl.check
 derived = _impl.derived
 deviation = _impl.deviation
 estimated = _impl.estimated
+explode = _impl.explode
 is_empty = _impl.is_empty
 measured = _impl.measured
 material_at = _impl.material_at
@@ -159,6 +160,7 @@ __all__ = [
     "derived",
     "deviation",
     "estimated",
+    "explode",
     "is_empty",
     "material_at",
     "measured",

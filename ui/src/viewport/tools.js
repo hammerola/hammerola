@@ -34,7 +34,7 @@ import {
 import { travelled, watchDrag } from "./drag.js";
 import { internals } from "./internals.js";
 import {
-  jointAbove, jointInWorld, rayAngle, unwrapped, withinLimits,
+  explodeInWorld, jointAbove, jointInWorld, rayAngle, unwrapped, withinLimits,
 } from "./joints.js";
 import { dot3, finite3, sineFromCos, vec3 } from "./math.js";
 import { measureDistance, measureEntity } from "./measure.js";
@@ -372,12 +372,15 @@ export function installTools(vp) {
    * and the trackball keeps it.
    *
    * The joint's line is carried into the world once, through the world matrix
-   * of the node's parent group (the frame `jointNodes` declares it in): the drag
-   * moves the node, never its parent. A revolute plane seen nearly edge-on, or a
-   * slider axis pointing nearly at the reader, is refused at the floor the Move
-   * tool hides its quads and arrows at (`GIZMO_MIN_SCALE`), measured against the
-   * sight line to the point the hand took: the same hand would swing the value
-   * wildly there.
+   * of the node's parent group (the frame `jointNodes` declares it in): a hinge
+   * or a slider drag moves the node, never its parent. An explode joint drags
+   * like a slider along the line its value moves the node on, its own travel
+   * plus that of every exploded group above it (`explodeInWorld`), and `scale`
+   * is the percent one millimetre along that line is worth. A revolute plane
+   * seen nearly edge-on, or a line pointing nearly at the reader, is refused at
+   * the floor the Move tool hides its quads and arrows at (`GIZMO_MIN_SCALE`),
+   * measured against the sight line to the point the hand took: the same hand
+   * would swing the value wildly there.
    *
    * A finger never drags a joint: a pinch begun on such a part needs its first
    * finger in the trackball, which a drag would have taken. On a touch screen
@@ -398,7 +401,14 @@ export function installTools(vp) {
     // group since the last frame composed the matrix.
     parent.updateWorldMatrix(true, false);
     const { joint } = held.node;
-    const { origin, axis } = jointInWorld(joint, parent.matrixWorld.elements);
+    // `updateWorldMatrix` above went up through every group over this one, so
+    // the matrices of the exploded groups' parents are current too.
+    const exploded = joint.type === "explode"
+      ? explodeInWorld(vp.jointNodes, held.path,
+                       (path) => movableGroup(vp.viewer, path).parent.matrixWorld.elements)
+      : null;
+    const { origin, axis } = exploded ? { origin: null, axis: exploded.axis }
+      : jointInWorld(joint, parent.matrixWorld.elements);
     const basis = axis ? cameraBasis(vp.viewer, g) : null;
     const p = entity.point;
     const sight = basis && sightAt(g, basis, p);
@@ -407,7 +417,7 @@ export function installTools(vp) {
     if (!ray) return null;
     const facing = dot3(sight, axis);
     const value = vp.jointValues[joint.id] || 0;
-    const grip = { joint, axis, start: value, value };
+    const grip = { joint, axis, start: value, value, scale: exploded ? 100 / exploded.length : 1 };
     if (joint.type === "revolute") {
       if (Math.abs(facing) < GIZMO_MIN_SCALE) return null;
       // The point the hand took turns in the plane through it square to the
@@ -448,7 +458,7 @@ export function installTools(vp) {
     } else {
       const now = rayLineParam(ray, grip.line, grip.axis);
       if (now === null) return;
-      raw = grip.start + now - grip.from;
+      raw = grip.start + (now - grip.from) * grip.scale;
     }
     const value = withinLimits(grip.joint, raw);
     if (value === grip.value) return;

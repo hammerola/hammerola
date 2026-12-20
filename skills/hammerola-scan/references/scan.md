@@ -9,7 +9,8 @@ hub's terms.
 The mesh goes into the project as `ref/scan.stl` and is never edited. Numbers
 are read off it with a script — trimesh, numpy and scipy, on your machine
 (install them there if missing; the hub's image has them for `model.py`).
-`mesh.section(plane_origin=..., plane_normal=...)` cuts it; least squares fits
+`pcsec.slice_mesh` cuts it into chains and `pcsec.primitives` reads a chain as
+lines and arcs (`<skill>/scripts/`, `references/pointcloud.md`); least squares fits
 a plane, a circle or a cylinder to the points of one face;
 `mesh.ray.intersects_location(origins, directions, multiple_hits=True)` returns
 every surface a straight line crosses — the probe for a single point and for a
@@ -228,8 +229,15 @@ rebuilt from the scan alone.
   bore's inside, a boss's outside).
 - Cut every pocket and hole at several heights: a circle in one slice may be a
   rounded rectangle in the next.
-- Read profiles from sections as lines and arcs, never as polylines; tangent
-  where the scan is smooth.
+- Read every contour off the scan — a section, a footprint seen from above, an
+  iso-line of a height map — as lines and arcs, never as a polyline of its
+  points; tangent where the scan is smooth. `pcsec.primitives` takes any
+  ordered chain, not only a slice's (`references/pointcloud.md`, step 5). A
+  stretch that is neither, a freeform edge, goes in as `.splineApprox()` of its
+  points with `tol` at the chain's noise (`chain_noise` in what `primitives`
+  returns). A polyline carries the scanner's noise into the model: a board
+  outline traced at 123 vertices came out with teeth of 0.2–0.6 mm along edges
+  milled smooth.
 - A face that looks flat is tried as a plane first; a doubly curved wall as a
   sphere or a torus before anything freeform.
 - **Broken parts — read the break first.** A fracture is rough where its

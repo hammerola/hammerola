@@ -1039,6 +1039,47 @@ def test_a_joint_on_a_group_is_refused_again_on_an_entry_inside_it():
     assert "'hinge' is already on group 'cover'" in message
 
 
+def test_an_explode_joint_moves_each_entry_its_own_way_and_may_nest(capsys):
+    """One slider, a vector per entry: the node carries its own travel, the
+    joint's line in the root has no axis, and an exploded entry inside an
+    exploded group is accepted -- it goes the group's way plus its own."""
+    explode = checklib.explode("explode")
+    prepared = prepare(
+        [one_view(parts=[
+            "base",
+            {"group": "board", "joint": explode.by((0, 0, 30)),
+             "parts": ["chip"]},
+            {"group": "ring", "joint": explode.by((0, 0, 60)), "parts": [
+                "ring_body",
+                {"part": "ring_screw", "joint": explode.by((10, 0, 0))}]}],
+            poses={"apart": {"explode": 100}})],
+        catalogue(base="printable", chip="printable", ring_body="printable",
+                  ring_screw="printable"))
+
+    doc = shaped_document(
+        flat_document("base", "chip", "ring_body", "ring_screw"), prepared[0])
+
+    base, board, ring = doc["parts"]
+    assert "travel" not in base and "joint" not in base
+    assert (board["joint"], board["travel"]) == ("explode", [0.0, 0.0, 30.0])
+    assert board["parts"][0].get("travel") is None
+    assert (ring["joint"], ring["travel"]) == ("explode", [0.0, 0.0, 60.0])
+    body, screw = ring["parts"]
+    assert "travel" not in body
+    assert (screw["joint"], screw["travel"]) == ("explode", [10.0, 0.0, 0.0])
+    assert doc["joints"] == [
+        {"id": "explode", "type": "explode", "limits": [0.0, 100.0]}]
+    assert doc["poses"] == [{"name": "apart", "values": {"explode": 100.0}}]
+    assert "  assembled: joint 'explode', explode 0..100 %" in (
+        capsys.readouterr().out)
+
+
+def test_an_explode_joint_without_a_travel_is_refused():
+    message = refusal([one_view(parts=[
+        {"part": "body", "joint": checklib.explode("explode")}])])
+    assert "has no travel" in message and "EXPLODE.by((0, 0, 30))" in message
+
+
 def test_a_pose_naming_a_joint_the_view_does_not_have_is_refused():
     message = refusal([one_view(parts=[{"part": "body", "joint": hinge()}],
                                 poses={"open": {"hings": 110}})])

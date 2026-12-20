@@ -5,14 +5,17 @@
 // The document (built by the hub) carries, at its root,
 //
 //     "joints": [{"id", "type": "revolute", "origin", "axis", "limits"},
-//                {"id", "type": "slider", "axis", "limits"}],
+//                {"id", "type": "slider", "axis", "limits"},
+//                {"id", "type": "explode", "limits": [0, 100]}],
 //     "poses":  [{"name", "values": {jointId: value}}]
 //
-// and `"joint": "<id>"` on each leaf or group node a joint moves. A revolute
-// value is degrees about `axis` through `origin`, a slider value millimetres
-// along `axis`; `axis` is a unit vector. Value 0 is the node's own `loc`. Both
-// are in the frame the node's `loc` is in, its parent's, so a jointed node under
-// a jointed group is a chain the library's parent groups compose.
+// and `"joint": "<id>"` on each leaf or group node a joint moves, with
+// `"travel": [x, y, z]` on each node an explode joint moves. A revolute value is
+// degrees about `axis` through `origin`, a slider value millimetres along
+// `axis`; `axis` is a unit vector. An explode value is a percentage of each
+// node's own `travel`, in millimetres. Value 0 is the node's own `loc`. All are
+// in the frame the node's `loc` is in, its parent's, so a jointed node under a
+// jointed group is a chain the library's parent groups compose.
 
 import { after, clamp, cross3, dot3, turned, unit3 } from "./math.js";
 
@@ -38,7 +41,8 @@ function aboutAxis(axis, degrees) {
  * of the parent's frame goes to `origin + q·(x - origin)`. After `loc` (`x =
  * position + R·v`) a vertex `v` lands at
  * `origin + q·(position - origin) + (q⊗R)·v`, which is the pair below.
- * A slider `M` shifts by `value` along `axis`, and the facing stays.
+ * A slider `M` shifts by `value` along `axis`, and the facing stays. So does an
+ * explode `M`, which shifts by `value / 100` of the node's `travel`.
  *
  * `loc` may be what the Move tool would show rather than the document's own
  * placement: the joint is composed after the reader's drag (`stand` in
@@ -46,6 +50,12 @@ function aboutAxis(axis, degrees) {
  */
 export function jointPose(joint, value, loc) {
   const [position, quaternion] = loc;
+  if (joint.type === "explode") {
+    const share = value / 100;
+    const travel = joint.travel;
+    return [[position[0] + share * travel[0], position[1] + share * travel[1],
+             position[2] + share * travel[2]], quaternion];
+  }
   const axis = joint.axis;
   if (joint.type === "revolute") {
     const q = aboutAxis(axis, value);
@@ -62,6 +72,11 @@ export function jointPose(joint, value, loc) {
  * library files its group under in `nestedGroup.groups` — as
  * `{joint, loc}`, `loc` the node's own placement (joint value 0).
  *
+ * An explode joint is one slider with a vector per node, so each of its nodes
+ * gets a copy of the joint carrying that node's `travel`: every reader of
+ * `node.joint` (`jointPose`, `explodeInWorld`) sees the motion this node
+ * makes. `id` and `limits` stay the shared joint's.
+ *
  * A node naming a joint the root does not declare moves with nothing.
  */
 export function jointNodes(doc) {
@@ -71,7 +86,12 @@ export function jointNodes(doc) {
   if (!declared.size) return nodes;
   const walk = (node) => {
     const joint = declared.get(node.joint);
-    if (joint) nodes.set(node.id, { joint, loc: node.loc || IDENTITY });
+    if (joint) {
+      nodes.set(node.id, {
+        joint: joint.type === "explode" ? { ...joint, travel: node.travel } : joint,
+        loc: node.loc || IDENTITY,
+      });
+    }
     if (Array.isArray(node.parts)) node.parts.forEach(walk);
   };
   walk(doc);
@@ -118,18 +138,22 @@ export function jointAbove(nodes, path) {
   return null;
 }
 
+/** A direction `[x, y, z]` turned by the world matrix `e` (column-major, as
+ *  three keeps `matrixWorld.elements`), its length kept: a placement is a turn
+ *  and a shift, never a scale. */
+const turnedBy = (e, [x, y, z]) => [e[0] * x + e[4] * y + e[8] * z,
+                                    e[1] * x + e[5] * y + e[9] * z,
+                                    e[2] * x + e[6] * y + e[10] * z];
+
 /**
- * A joint's line carried into the world: `{origin, axis}`, `origin` null for a
- * slider and `axis` a unit vector (null if it has none).
+ * A hinge's or a slider's line carried into the world: `{origin, axis}`,
+ * `origin` null for a slider and `axis` a unit vector (null if it has none).
  *
  * `e` is the world matrix of the frame the joint is declared in, its node's
  * parent group, as three keeps `matrixWorld.elements` (column-major).
  */
 export function jointInWorld(joint, e) {
-  const [x, y, z] = joint.axis;
-  const axis = unit3([e[0] * x + e[4] * y + e[8] * z,
-                      e[1] * x + e[5] * y + e[9] * z,
-                      e[2] * x + e[6] * y + e[10] * z]);
+  const axis = unit3(turnedBy(e, joint.axis));
   if (joint.type !== "revolute") return { origin: null, axis };
   const [a, b, c] = joint.origin;
   return {
@@ -138,6 +162,33 @@ export function jointInWorld(joint, e) {
              e[2] * a + e[6] * b + e[10] * c + e[14]],
     axis,
   };
+}
+
+/**
+ * The world line a node an explode joint moves is dragged along, as
+ * `{axis, length}`: `axis` a unit vector (null for a node that does not move)
+ * and `length` the millimetres the node goes from 0 to 100 %.
+ *
+ * One value moves every node of the joint, so a node inside an exploded group
+ * goes its own `travel` plus the group's, and so on up the tree: the sum of the
+ * travels of the node at `path` and of every node above it on the same joint,
+ * each carried into the world through `frameOf` of its own path, the world
+ * matrix of that node's parent group.
+ */
+export function explodeInWorld(nodes, path, frameOf) {
+  const id = nodes.get(path).joint.id;
+  const steps = String(path).split("/");
+  const sum = [0, 0, 0];
+  for (let n = steps.length; n > 0; n -= 1) {
+    const prefix = steps.slice(0, n).join("/");
+    const node = nodes.get(prefix);
+    if (!node || node.joint.id !== id) continue;
+    const step = turnedBy(frameOf(prefix), node.joint.travel);
+    sum[0] += step[0];
+    sum[1] += step[1];
+    sum[2] += step[2];
+  }
+  return { axis: unit3(sum), length: Math.hypot(sum[0], sum[1], sum[2]) };
 }
 
 /**
