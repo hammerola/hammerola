@@ -1122,7 +1122,8 @@ export class HmrViewport extends HTMLElement {
 
   /**
    * Where the document's joints stand, `{jointId: value}`: degrees for a
-   * revolute joint, millimetres for a slider (joints.js). The whole set every
+   * revolute joint, millimetres for a slider, a percentage of each node's own
+   * travel for an explode joint (joints.js). The whole set every
    * time; a joint left out stands at 0.
    *
    * Like `setMoves`, not a re-stage: synchronous, nothing rebuilt or

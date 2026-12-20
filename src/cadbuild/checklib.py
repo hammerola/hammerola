@@ -38,16 +38,17 @@ and a mesh do not share. Whether a number is a problem is the model's own
 `Number` and its three constructors are not checks: a check measures the solid
 that came out, a `Number` says where the figure that went in came from. They
 live here because `checklib` is what a model already imports; checking them
-needs the project root and lives in `cadbuild.provenance`. `Joint` and its two
-constructors are not checks either: a joint says how a part moves, for the
-viewer's slider and, through `Joint.sweep`, for `swept_clearance`. The only
-function here that opens a file is `unsupported_area`, which measures the mesh
-the gate exported (print orientation is a property of that file); it is handed
-the path.
+needs the project root and lives in `cadbuild.provenance`. `Joint` and its
+three constructors are not checks either: a joint says how a part moves, for
+the viewer's slider and, for a hinge or a slide, through `Joint.sweep`, for
+`swept_clearance`. The only function here that opens a file is
+`unsupported_area`, which measures the mesh the gate exported (print
+orientation is a property of that file); it is handed the path.
 """
 
 import collections
 import contextlib
+import copy
 # `@check` reads the decorated function's parameter names, so a `needs` naming
 # something the check does not take is refused where it is written.
 import inspect
@@ -3175,10 +3176,12 @@ def volume_difference(mesh, model, tolerance, *, cell=None, box=None, clusters=1
 # rebuild, and in checks(), where `sweep` hands `swept_clearance` the part at
 # stops along the same travel. Value 0 is where the view's `at` already puts
 # the part, so every gate sees the joint at 0 and nothing else; the geometry
-# (origin, axis) is in the view's frame with every joint at 0.
+# (origin, axis) is in the view's frame with every joint at 0. A third kind,
+# the explosion, is one percentage slider that moves every entry it sits on
+# along that entry's own vector.
 
 def _three_numbers(value, field, where):
-    """`origin` or `axis` -> a tuple of three finite floats, or a ValueError."""
+    """`origin`, `axis` or `travel` -> three finite floats, or a ValueError."""
     numbers = list(value) if isinstance(value, (list, tuple)) else None
     if (numbers is None or len(numbers) != 3
             or any(isinstance(number, bool)
@@ -3192,26 +3195,30 @@ def _three_numbers(value, field, where):
 
 
 class Joint:
-    """One degree of freedom of a part: a hinge or a slide, with its travel.
+    """One degree of freedom of a part: a hinge, a slide or an explosion.
 
-    Made by `revolute` or `slider`, not directly. Every attribute is plain
-    floats, so the build writes it into the view file without a kernel:
+    Made by `revolute`, `slider` or `explode`, not directly. Every attribute
+    is plain floats, so the build writes it into the view file without a
+    kernel:
 
       * `id` -- the name the view file and the poses call it by;
-      * `type` -- "revolute" or "slider";
-      * `origin` -- a point on the hinge's axis, None on a slider;
-      * `axis` -- a unit vector, normalised here;
+      * `type` -- "revolute", "slider" or "explode";
+      * `origin` -- a point on the hinge's axis, None on a slider and on an
+        explosion;
+      * `axis` -- a unit vector, normalised here; None on an explosion;
       * `limits` -- `(lo, hi)`, degrees on a hinge and millimetres on a slide,
-        with `lo <= 0 <= hi`.
+        with `lo <= 0 <= hi`; always (0, 100) percent on an explosion;
+      * `travel` -- the entry's own vector in millimetres, set by `by()` on an
+        explosion and None on every other kind.
     """
 
     def __init__(self, id, type, *, origin, axis, limits):
         where = f"checklib.{type}({id!r})"
-        if type not in ("revolute", "slider"):
+        if type not in ("revolute", "slider", "explode"):
             raise ValueError(
-                f"Joint({id!r}): type is {type!r}. A joint is a hinge or a "
-                "slide: make it with checklib.revolute(...) or "
-                "checklib.slider(...).")
+                f"Joint({id!r}): type is {type!r}. A joint is a hinge, a "
+                "slide or an explosion: make it with checklib.revolute(...), "
+                "checklib.slider(...) or checklib.explode(...).")
         if not isinstance(id, str) or not id:
             raise ValueError(
                 f"{where}: the id is {id!r}, and it has to be a non-empty "
@@ -3219,12 +3226,14 @@ class Joint:
                 "it moves and in every pose that sets it.")
         if type == "revolute":
             origin = _three_numbers(origin, "origin", where)
-        axis = _three_numbers(axis, "axis", where)
-        length = math.hypot(*axis)
-        if length == 0:
-            raise ValueError(
-                f"{where}: axis is {axis!r}, which names no direction -- a "
-                "part turns ABOUT something and slides ALONG something.")
+        if type != "explode":
+            axis = _three_numbers(axis, "axis", where)
+            length = math.hypot(*axis)
+            if length == 0:
+                raise ValueError(
+                    f"{where}: axis is {axis!r}, which names no direction -- "
+                    "a part turns ABOUT something and slides ALONG "
+                    "something.")
         bounds = list(limits) if isinstance(limits, (list, tuple)) else None
         if (bounds is None or len(bounds) != 2
                 or any(isinstance(bound, bool)
@@ -3248,16 +3257,44 @@ class Joint:
         self.id = id
         self.type = type
         self.origin = origin if type == "revolute" else None
-        self.axis = tuple(component / length for component in axis)
+        self.axis = (None if type == "explode"
+                     else tuple(component / length for component in axis))
         self.limits = (lo, hi)
+        self.travel = None
+
+    def by(self, travel):
+        """This explosion with `travel` as the entry's own vector.
+
+            EXPLODE = checklib.explode("explode")
+            {"group": "board", "parts": [...], "joint": EXPLODE.by((0, 0, 30))}
+
+        `travel` is millimetres in the view's frame with every joint at 0,
+        reached at 100 %. A zero vector keeps the entry in place.
+        """
+        where = f"checklib.{self.type}({self.id!r}).by"
+        if self.type != "explode":
+            raise ValueError(
+                f"{where}: a hinge or a slide moves every entry it is on the "
+                "same way, so it takes no travel of its own. by() belongs to "
+                "checklib.explode(...), where each entry goes its own way.")
+        joint = copy.copy(self)
+        joint.travel = _three_numbers(travel, "travel", where)
+        return joint
 
     def location(self, value):
         """The motion at `value` as a cq.Location, in the view's frame.
 
         A hinge turns `value` degrees about `axis` through `origin`; a slide
         shifts `value` millimetres along `axis`. Apply it on top of where the
-        view puts the part: `shape.moved(joint.location(55))`.
+        view puts the part: `shape.moved(joint.location(55))`. An explosion
+        has no single motion -- each entry moves by its own `by()` vector --
+        so it has no location.
         """
+        if self.type == "explode":
+            raise ValueError(
+                f"checklib.explode({self.id!r}).location: an explosion has no "
+                "single motion, because each entry moves by its own by() "
+                "vector. Place the entry at value/100 of that vector yourself.")
         import cadquery as cq
         from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 
@@ -3328,6 +3365,20 @@ def slider(id, *, axis, limits):
     part.
     """
     return Joint(id, "slider", origin=None, axis=axis, limits=limits)
+
+
+def explode(id):
+    """An explosion: one slider, 0..100 percent, that moves each entry its own way.
+
+        EXPLODE = checklib.explode("explode")
+        {"group": "board", "parts": [...], "joint": EXPLODE.by((0, 0, 30))}
+
+    Put `EXPLODE.by(vector)` on every entry that comes apart. 0 is where the
+    view's `at` puts each entry, 100 is each entry its full vector away, in
+    millimetres in the view's frame. A pose `{"explode": 100}` is the fully
+    exploded picture.
+    """
+    return Joint(id, "explode", origin=None, axis=None, limits=(0, 100))
 
 
 # --------------------------------------------------------------------------

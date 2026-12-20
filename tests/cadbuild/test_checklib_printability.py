@@ -131,6 +131,20 @@ def test_a_joint_whose_limits_leave_out_0_is_refused():
                           limits=(10, 110))
 
 
+def test_an_explosion_takes_its_travel_per_entry_and_has_no_single_motion():
+    """`by()` is the explosion's alone, and an explosion has no one motion."""
+    for joint in (checklib.slider("drawer", axis=(0, 1, 0), limits=(0, 80)),
+                  checklib.revolute("hinge", origin=(0, 0, 0), axis=(1, 0, 0),
+                                    limits=(0, 90))):
+        with pytest.raises(ValueError, match="belongs to checklib.explode"):
+            joint.by((0, 0, 30))
+    explode = checklib.explode("explode")
+    with pytest.raises(ValueError, match="no single motion"):
+        explode.by((0, 0, 30)).location(50)
+    assert explode.by((0, 0, 30)).travel == (0.0, 0.0, 30.0)
+    assert explode.travel is None
+
+
 def test_the_clearance_record_starts_empty():
     assert checklib.recorded_clearance() == {}
 

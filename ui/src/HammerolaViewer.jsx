@@ -5237,7 +5237,7 @@ export default class HammerolaViewer extends React.Component {
         // very positions a pose and `sweep` stand at.
         step: 'any',
         value,
-        valueLabel: `${value.toFixed(1)}${joint.type === 'revolute' ? '°' : ' mm'}`,
+        valueLabel: `${value.toFixed(1)}${{ revolute: '°', explode: ' %' }[joint.type] ?? ' mm'}`,
         onChange: (e) => this.setJointValues({
           ...motion.values, [joint.id]: parseFloat(e.target.value) }),
       };
