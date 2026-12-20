@@ -83,6 +83,13 @@ did, and keep visible what is guessed.**
 
 ### 1. Check the scan before modelling
 
+`pcqa.check` (`<skill>/scripts/pcqa.py`, `references/pointcloud.md` step 1) makes the
+first three checks below and the CAD-or-scan call above in one go, on the mesh or on a
+cloud: `python <skill>/scripts/pcqa.py ref/scan.stl --axis z` prints the scatter, the
+source and by what, the open edges with the circles of the round ones and the skew of
+the faces across z, and writes `ref/scan.qa.json`. Its warnings are what to say before
+modelling.
+
 - **Noise floor σ**: fit a plane to the largest clean face; its residual is
   the scan's noise. Nothing finer than about 3σ can be trusted.
 - **Tilt between faces the part has parallel** (two sides of a plate): over
