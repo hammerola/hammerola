@@ -18,6 +18,7 @@ the session's frames and keeps the edges (see the Creality Scan section).
 <skill>/bin/<target>/           `pcl` built for macOS on Apple silicon, Linux x86_64, Windows x86_64
 <skill>/scripts/pcv.py           Python: read PLY and meshes, render, sections, frames, annotate, face maps
 <skill>/scripts/pcfit.py         Python: fit a plane, circle, sphere, cylinder, cone; circles in slices
+<skill>/scripts/pcsec.py         Python: sections as chains, lines and arcs; stacks of sections and their trends
 <skill>/scripts/crealityscan.py  Python: session clouds out of Creality Scan project folders
 <skill>/scripts/crealityfuse.py  Python: Creality Scan's own Fusion on a copy of a project (macOS, Windows)
 <skill>/scripts/clean.py         Python: remove the turntable, table and background from a session cloud
@@ -395,6 +396,58 @@ python <skill>/scripts/crealityscan.py export "My scan" OUT # OUT/<project>_s<i>
      at z 4 to 6.895 at z 12, −0.0091 mm/mm, axis 0.14° off Z.
    - A mesh (`ref/scan/scan.stl`): `V, F, VN = pcv.read_mesh(path)`, and V, VN go to the
      fits as P, N.
+   - Sections as numbers (`import pcsec`, beside `pcv`): `section_png` shows a slab,
+     `pcsec` reads it.
+
+         res = pcsec.slice_cloud(P, N, axis=2, value=8.0, box=(u0, u1, v0, v1))  # or plane=(o, n), u=
+         res = pcsec.slice_mesh(V, F, axis=1, value=0.0, box=(39, 44, -1.2, 0.3))
+         ch = max(res["chains"], key=lambda c: c["length"])
+         pr = pcsec.primitives(ch["uv"], closed=ch["closed"])  # lines and arcs of one chain
+         st = pcsec.slices(V=V, F=F, axis=2, offsets=np.arange(-10, -1.5, 1.0), primitives=True)
+         pcsec.picture("cut.png", res, P)                   # or st: contours and trends
+
+     (u, v) are the plane's two other axes in order (axis 1: x and z), `box` is in them
+     and `res["plane"]` takes them back to the part. `slice_cloud` thins the slab
+     (`width` 0.15) to a line, each point moved onto the line through its neighbours
+     within 3 spacings (at least the width), and orders it into chains along its minimum
+     spanning tree; a gap over `link` (4 spacings) ends a chain. `slice_mesh` cuts the
+     triangles: a closed surface gives loops, a hole in the scan ends a chain. Both drop
+     and count (`dropped`) the points off `box` and the chains under 1 mm or 10 points,
+     and list the closed chains first, each kind longest first: a whole part's section
+     has many, so give `box` and take the one you read. Per chain: `uv` (`xyz=True` adds
+     the points in 3D), `closed`, length, bbox, `chain_noise`; a closed one its area,
+     centroid and `wall` ("boss": N faces out of it, "hole": into it). A cut takes
+     0.1–0.2 s on a 1.5 M-point cloud. `primitives` gives the fewest lines and arcs,
+     each within `tol` of its points (5 chain noises, at least 0.02; `tol=` sets it) and
+     with no run of residual signs too long for chance, which is how a piece over half a
+     fillet or a step is told. Where a line also fits, an arc has to turn 15° or bow 5
+     tol (`detail=` 0…1 scales both; at 1 it only has to fit significantly better than a
+     line), so a wall that bows 0.05 over 40 mm stays one line; where no line fits, a
+     gentle arc is an arc. Per piece: ends, length or R, centre, the arc's middle (the
+     side it bows to), rms, max and the chain's indices; then the corners between lines,
+     the fillets (an arc tangent to the lines either side, with the corner it rounds;
+     none between parallel lines), where a line meets an arc (`tangent` when the line is
+     within `tol` of touching the circle, and then both end where it touches; otherwise
+     the kink) and the chain's largest deviation from its pieces. On the y = 0 cut of a
+     panel's glass edge (the calls above: a mesh, 0.12 mm between section points) the
+     glass is a line to x 41.33, then, from where the line touches it, arcs R 1.86, 1.04
+     (the lip, concave) and 1.28 down the bevel, all within 0.009. `slices` cuts at up
+     to 100 offsets, sums up each contour (centre, size, area, the circle when it is
+     round: rms within 1.5 chain noises or 0.0075 r, max within 4 rms) and joins the
+     contours of neighbouring levels into features; a feature over 3 levels or more gets
+     straight trends over the offset: its centre (the axis's tilt to the plane's
+     normal), each side of its bbox (deg > 0: it opens as the offset grows; by one line
+     through the lines facing that way, a side broken by a lug whole, when every level
+     has one, so give `primitives=True`; otherwise by the extreme point, which catches a
+     bowed wall's belly), the radius over its round levels (half-angle) and the area. A
+     level that stands out from a trend is dropped and named with the trend, and so is a
+     level that is not round from the radius. A knurled lens tube's cloud at z 4…12: one
+     feature, a circle on each level, r 6.973 to 6.894, −0.0091 mm/mm, axis 0.15° off Z.
+     A `scan.stl` made by `pcl mesh` keeps each session's shell, so its sections carry a
+     contour per session a few hundredths apart, each its own feature, besides the rest
+     of the part: the `slices` call above gives 206 features on a panel, and with
+     `box=(41, 46, -30, 30)` round its +X wall 24, two of them over 5 levels or more,
+     one per shell: −1.96° and −2.10° by lines. Read those side by side.
    - Planes of the whole part: `planes_f.json` offsets, with rms as the face's noise.
 6. **Hand the hub a mesh.** `pcl mesh scan.stl s0.ply:T0.txt s1.ply:T1.txt --T frame.txt --voxel 0.3`
    takes the sessions as exported (STL or PLY meshes; a PLY needs its face list),
