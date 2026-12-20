@@ -58,7 +58,15 @@ A remeshed or decimated export reads like a scan: treat it as one and say why.
 - **Check by volume, not by eye**: the difference between model and mesh,
   extra and missing, as a share of the part's volume — about 1 % or less, and
   every cluster of difference over ~1 mm³ fixed or explained.
-  `checklib.deviation` at a tolerance of 0.01 mm shows where.
+  `checklib.volume_difference(mesh, model, tolerance=0.01)` measures it:
+  `mesh_only` is what the model lacks, `model_only` what it has too much of,
+  each a `volume` and a `share`; a `grid_error` of a percent or two is normal
+  and does not show in the difference, as both bodies share the grid. Each of
+  `clusters` is a `"lump"` (a feature missing or extra) or a `"layer"` (a face
+  standing off), with its `volume`, `centroid` and `flagged` over 1 mm³; a
+  difference thinner than `smallest` is not seen, so give a smaller `cell` and
+  a `box` round the zone. `checklib.deviation` at a tolerance of 0.01 mm shows
+  where.
 - **Scaled after export** (a slicer's scale, inch to mm): 45° chamfers read as
   other angles in one direction, and heights are round only after dividing by
   one factor. Rebuild with the factor and report it with the design values.

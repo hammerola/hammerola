@@ -136,6 +136,7 @@ thin_walls = _impl.thin_walls
 tool_access = _impl.tool_access
 unsupported_area = _impl.unsupported_area
 volume = _impl.volume
+volume_difference = _impl.volume_difference
 
 # Avoid `import src.cadbuild.checklib` elsewhere: once this shim has run,
 # sys.modules holds that name without its parent packages, and the dotted form
@@ -178,4 +179,5 @@ __all__ = [
     "tool_access",
     "unsupported_area",
     "volume",
+    "volume_difference",
 ]

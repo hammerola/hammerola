@@ -31,7 +31,9 @@ anything.
 `deviation` is not a check either: it returns a picture (catalogue entries for
 `parts()`, one per colour band) and the figures behind it, because the
 distance between a model and a scan of the real thing is something to look at.
-Whether a number is a problem is the model's own `assert`.
+Nor is `volume_difference`, which returns the figures of the material a model
+and a mesh do not share. Whether a number is a problem is the model's own
+`assert`.
 
 `Number` and its three constructors are not checks: a check measures the solid
 that came out, a `Number` says where the figure that went in came from. They
@@ -1772,16 +1774,39 @@ def _tessellated(shape, tolerance):
         BRepTools.Clean_s(shape.wrapped)
 
 
+def _model_soup(model, tolerance, where):
+    """Every body's tessellation as one (n, 3, 3) triangle soup.
+
+    Normals point away from the material: `Shape.tessellate` reverses the
+    winding of a reversed face (the mesh's signed volume matches
+    `Shape.Volume()` to three decimals on a shell, a fillet and a holed part,
+    cadquery 2.8.0). The facets of one body share their edges' vertices to the
+    bit, so the soup is closed: welded by exact coordinates, every edge of a
+    box, a holed box, a filleted box and a plate with a chamfer has its two
+    facets running it opposite ways (cadquery 2.8.0; on a sphere only the
+    zero-area facets at its poles leave two edges unpaired).
+    """
+    import numpy
+    return numpy.concatenate([
+        numpy.array([(v.x, v.y, v.z) for v in vertices], dtype=float)[
+            numpy.array(faces, dtype=numpy.int64)]
+        for vertices, faces in (_tessellated(shape, tolerance)
+                                for shape in _shapes(model, where))])
+
+
 def _facets(model, tolerance, facet, where):
     """The model's surface as a triangle soup, ready to be searched.
 
     `(soup, normals, tree, reach)`: the facets as an (n, 3, 3) array, their unit
-    normals, a KD-tree over their centres and each facet's own radius.
+    normals, a KD-tree over their centres and each facet's own radius. Every
+    body is included, and the normals point away from the material
+    (`_model_soup`).
+    """
+    return _searchable(_model_soup(model, tolerance, where), facet)
 
-    Every body is included. Normals point away from the material:
-    `Shape.tessellate` reverses the winding of a reversed face (the mesh's
-    signed volume matches `Shape.Volume()` to three decimals on a shell, a
-    fillet and a holed part, cadquery 2.8.0).
+
+def _searchable(soup, facet):
+    """`_facets` for any triangle soup: bisected to `facet`, then indexed.
 
     Zero-area facets (OCCT leaves some at the poles of a revolved face) are
     dropped: no normal for a sign, no surface to be nearest to.
@@ -1789,11 +1814,6 @@ def _facets(model, tolerance, facet, where):
     import numpy
     from scipy.spatial import cKDTree
 
-    soup = numpy.concatenate([
-        numpy.array([(v.x, v.y, v.z) for v in vertices], dtype=float)[
-            numpy.array(faces, dtype=numpy.int64)]
-        for vertices, faces in (_tessellated(shape, tolerance)
-                                for shape in _shapes(model, where))])
     if facet is None:
         corners = soup.reshape(-1, 3)
         facet = float(numpy.linalg.norm(
@@ -2438,7 +2458,666 @@ def deviation(scan, model, tolerance, *, name="deviation", thresholds=None,
 
 
 # --------------------------------------------------------------------------
-# 9. How a part moves: a joint, and the positions along it
+# 9. How much material the model and a mesh of it do not share
+# --------------------------------------------------------------------------
+#
+# The methods behind `volume_difference`, by the short names its docstrings
+# cite them by ([Jacobson et al. 2013] is listed under section 8):
+#
+#   [Nooruddin & Turk 2003] F. S. Nooruddin, G. Turk. Simplification and
+#     repair of polygonal models using volumetric techniques. IEEE TVCG 9(2),
+#     191-205.
+#   [Barill et al. 2018] G. Barill, N. G. Dickson, R. Schmidt, D. I. W. Levin,
+#     A. Jacobson. Fast winding numbers for soups and clouds. ACM TOG 37(4).
+#   [Mirtich 1996] B. Mirtich. Fast and accurate computation of polyhedral
+#     mass properties. Journal of Graphics Tools 1(2), 31-50.
+#   [Rosenfeld & Pfaltz 1966] A. Rosenfeld, J. L. Pfaltz. Sequential
+#     operations in digital picture processing. JACM 13(4), 471-494.
+#   [Maurer, Qi & Raghavan 2003] C. R. Maurer, R. Qi, V. Raghavan. A linear
+#     time algorithm for computing exact Euclidean distance transforms of
+#     binary images in arbitrary dimensions. IEEE TPAMI 25(2), 265-270.
+
+# The grid round both bodies: a margin of the larger of a millimetre and ten
+# tolerances, a cell by default the larger of half the tolerance and the
+# model's longest side over this many, and at most this many cells, which is
+# what a build's memory allows; a cell too small for it is grown, and said so.
+_GRID_MARGIN = 1.0
+_GRID_MARGIN_TOLERANCES = 10.0
+_CELLS_PER_SIDE = 250
+_GRID_CELLS = 8_000_000
+
+# A winding number of the mesh from the first to the second, both included, is
+# neither inside it nor outside: the cell is "unsure".
+_UNSURE = (0.3, 0.7)
+
+# Further than this fraction between a body's volume on the grid and its exact
+# volume, the fill itself may be wrong, and that is said. At the default cell
+# the grid reads a printed part's volume 0.7 to 2 % off, which the difference
+# does not show, both bodies being read on the same grid; a leaking
+# triangulation or a wrong parity puts it off by far more.
+_GRID_ERROR = 0.05
+
+# A cluster thinner than this many cells plus the tolerance is a layer.
+_LAYER_CELLS = 2.0
+
+# Clusters smaller than the first (mm3) are counted but not listed; those
+# larger than the second are flagged, the size scan.md asks to be explained.
+_LISTED_VOLUME = 0.25
+_FLAGGED_VOLUME = 1.0
+
+# The fast winding number: a node of the tree is taken whole, by its dipole,
+# from further than this many of its radii [Barill et al. 2018]; a leaf holds
+# at most this many facets; a fan over a mesh's hole is cut into slices this
+# many cells long (`_sliced`); the cells walk the tree in cubes of this many
+# on a side.
+_FAR_RADII = 2.0
+_LEAF_FACETS = 8
+_CAP_SLICE_CELLS = 2.0
+_BLOCK_CELLS = 4
+
+
+def _crossings(soup, lo, size, shape, axis):
+    """Where the grid's columns along `axis` pass through a triangle soup.
+
+    Yields, a pass at a time, `(column, cell, sign)` per crossing: the column's
+    flat index over the two other axes (in their cyclic order after `axis`),
+    the first cell whose centre lies past the crossing, and +1 where the facet
+    faces along the axis, -1 where it faces against it.
+
+    A column through an edge or a vertex shared by facets has to cross exactly
+    one of them, or the count flips the rest of the column. Two things make it
+    so. Each edge's side test is computed from the edge's lexicographically
+    lower end, so the facets sharing it get one number with opposite signs and
+    never two roundings that disagree. And a column exactly on an edge belongs
+    to the facet it would be inside after an infinitesimal step towards +b,
+    then +a -- one direction for every facet -- which puts it inside exactly
+    one of the facets round it, as a rasteriser's fill rule does with a pixel.
+    A facet standing along the column is crossed by none.
+
+    Rows -- (facet, column) pairs over each facet's bounding box -- are held
+    `_DEVIATION_ROWS` at a time, a large facet split across passes.
+    """
+    import numpy
+
+    a, b = (axis + 1) % 3, (axis + 2) % 3
+    flat, rise = soup[:, :, [a, b]], soup[:, :, axis]
+    start, end = flat, flat[:, [1, 2, 0]]
+    swap = (end[..., 0] < start[..., 0]) | (
+        (end[..., 0] == start[..., 0]) & (end[..., 1] < start[..., 1]))
+    base = numpy.where(swap[..., None], end, start)
+    span = numpy.where(swap[..., None], start - end, end - start)
+    turn = numpy.where(swap, -1.0, 1.0)
+    # The edge as the facet runs it, and whether the step (+b, then +a) leaves
+    # it on the inside of a facet wound counter-clockwise, or clockwise.
+    run = turn[..., None] * span
+    ahead = (run[..., 0] > 0) | ((run[..., 0] == 0) & (run[..., 1] < 0))
+    behind = (run[..., 0] < 0) | ((run[..., 0] == 0) & (run[..., 1] > 0))
+
+    across = numpy.array([shape[a], shape[b]])
+    first = numpy.maximum(numpy.ceil(
+        (flat.min(axis=1) - lo[[a, b]]) / size - 0.5), 0).astype(numpy.int64)
+    last = numpy.minimum(numpy.floor(
+        (flat.max(axis=1) - lo[[a, b]]) / size - 0.5), across - 1).astype(numpy.int64)
+    width = numpy.maximum(last - first + 1, 0)
+    counts = width[:, 0] * width[:, 1]
+    ends = numpy.cumsum(counts)
+    total = int(ends[-1]) if len(ends) else 0
+    for begin in range(0, total, _DEVIATION_ROWS):
+        rows = numpy.arange(begin, min(begin + _DEVIATION_ROWS, total))
+        owner = numpy.searchsorted(ends, rows, side="right")
+        local = rows - (ends[owner] - counts[owner])
+        i = first[owner, 0] + local // width[owner, 1]
+        j = first[owner, 1] + local % width[owner, 1]
+        offset = numpy.stack([lo[a] + (i + 0.5) * size, lo[b] + (j + 0.5) * size],
+                             axis=1)[:, None, :] - base[owner]
+        side = turn[owner] * (span[owner, :, 0] * offset[..., 1]
+                              - span[owner, :, 1] * offset[..., 0])
+        on = side == 0
+        counter = ((side > 0) | (on & ahead[owner])).all(axis=1)
+        clock = ((side < 0) | (on & behind[owner])).all(axis=1)
+        hit = counter | clock
+        side, owner = side[hit], owner[hit]
+        # Each corner weighted by the side test of the edge across from it.
+        height = numpy.clip(
+            (side[:, 0] * rise[owner, 2] + side[:, 1] * rise[owner, 0]
+             + side[:, 2] * rise[owner, 1]) / side.sum(axis=1),
+            rise[owner].min(axis=1), rise[owner].max(axis=1))
+        cell = numpy.clip(numpy.ceil((height - lo[axis]) / size - 0.5), 0,
+                          shape[axis]).astype(numpy.int64)
+        yield i[hit] * shape[b] + j[hit], cell, numpy.where(counter[hit], 1.0, -1.0)
+
+
+def _filled(soup, lo, size, shape, signed):
+    """Which cells of the grid a closed soup holds, from its crossings.
+
+    Along the grid's longest axis, so the fewest columns. Unsigned: a cell is
+    inside when an odd number of crossings lies before its centre, the parity
+    fill of [Nooruddin & Turk 2003], whatever way the facets are wound. Signed:
+    the winding number, +1 for each facet the column enters the soup through
+    and -1 for each it leaves through, which is what a soup with fans added
+    over its holes needs (`_cap`).
+    """
+    import numpy
+
+    axis = int(numpy.argmax(shape))
+    a, b = (axis + 1) % 3, (axis + 2) % 3
+    length = shape[axis] + 1
+    toggles = numpy.zeros(shape[a] * shape[b] * length)
+    for column, cell, sign in _crossings(soup, lo, size, shape, axis):
+        toggles += numpy.bincount(column * length + cell,
+                                  weights=-sign if signed else None,
+                                  minlength=toggles.size)
+    counted = numpy.cumsum(toggles.reshape(shape[a], shape[b], length),
+                           axis=2)[..., :-1].transpose(numpy.argsort([a, b, axis]))
+    return counted if signed else counted % 2 == 1
+
+
+def _cap(vertices, faces):
+    """Fans over a mesh's holes as a triangle soup; empty when it has none.
+
+    Each edge counted +1 for every face that runs it one way and -1 for every
+    face that runs it the other: the edges left with a count are the mesh's
+    boundary, as many times as the count says. A closed mesh, wound alike, has
+    none. Each connected run of the boundary is closed by a fan to the mean of
+    its vertices, wound against it, so the mesh and the fans together leave no
+    edge over: a closed surface, whose winding number counts crossings.
+    """
+    import numpy
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    count = len(vertices)
+    tail, head = faces.reshape(-1), faces[:, [1, 2, 0]].reshape(-1)
+    key, inverse = numpy.unique(numpy.minimum(tail, head) * count
+                                + numpy.maximum(tail, head), return_inverse=True)
+    net = numpy.rint(numpy.bincount(inverse, weights=numpy.where(tail < head, 1.0, -1.0))
+                     ).astype(numpy.int64)
+    left = numpy.flatnonzero(net)
+    if left.size == 0:
+        return numpy.zeros((0, 3, 3))
+    low, high, times = key[left] // count, key[left] % count, numpy.abs(net[left])
+    tail = numpy.repeat(numpy.where(net[left] > 0, low, high), times)
+    head = numpy.repeat(numpy.where(net[left] > 0, high, low), times)
+    _, run = connected_components(coo_matrix(
+        (numpy.ones(len(tail)), (tail, head)), shape=(count, count)), directed=False)
+    used = numpy.unique(numpy.concatenate([tail, head]))
+    apex = numpy.stack([numpy.bincount(run[used], weights=vertices[used, k])
+                        for k in range(3)], axis=1)
+    apex /= numpy.maximum(numpy.bincount(run[used]), 1)[:, None]
+    return numpy.stack([vertices[head], vertices[tail], apex[run[tail]]], axis=1)
+
+
+def _sliced(fans, limit):
+    """Each fan triangle of `_cap` cut across its spokes into slices no longer
+    than `limit`, wound as the triangle was.
+
+    A fan from the middle of a long hole is a ring of needles, and bisection
+    along the longest edge splits a needle into needles: on a scan with two
+    holes as long as the part's outline (1 671 and 1 771 edges, spokes up to
+    40 mm), bisection to 0.79 mm made 1.84 M pieces and a tree whose leaves
+    were still up to 3.7 mm across. A slice is as long as the limit and as
+    wide as the hole's edge, so the tree over the slices is as compact as the
+    cap.
+    """
+    import numpy
+
+    rim, other, apex = fans[:, 0], fans[:, 1], fans[:, 2]
+    count = numpy.maximum(numpy.ceil(numpy.maximum(
+        numpy.linalg.norm(rim - apex, axis=1),
+        numpy.linalg.norm(other - apex, axis=1)) / limit), 1).astype(numpy.int64)
+    owner = numpy.repeat(numpy.arange(len(fans)), count)
+    step = numpy.arange(int(count.sum())) - numpy.repeat(numpy.cumsum(count) - count, count)
+    inner, outer = (((step + k) / count[owner])[:, None] for k in (0, 1))
+    hub, spoke, other_spoke = apex[owner], rim[owner] - apex[owner], other[owner] - apex[owner]
+    rim_out, other_out = hub + outer * spoke, hub + outer * other_spoke
+    rim_in, other_in = hub + inner * spoke, hub + inner * other_spoke
+    return numpy.concatenate([numpy.stack([rim_out, other_out, other_in], axis=1),
+                              numpy.stack([rim_out, other_in, rim_in], axis=1)[step > 0]])
+
+
+def _solid_angle(points, triangles):
+    """The signed solid angle each triangle subtends at its point.
+
+    The closed form [Jacobson et al. 2013] use for a triangle: positive where
+    the triangle's normal points away from the point.
+    """
+    import numpy
+
+    a, b, c = (triangles[:, k] - points for k in range(3))
+    la, lb, lc = (numpy.linalg.norm(v, axis=1) for v in (a, b, c))
+    ab, ac, bc = (numpy.einsum("ij,ij->i", u, v) for u, v in ((a, b), (a, c), (b, c)))
+    return 2.0 * numpy.arctan2(numpy.einsum("ij,ij->i", a, numpy.cross(b, c)),
+                               la * lb * lc + ab * lc + ac * lb + bc * la)
+
+
+def _dipole_tree(soup):
+    """A binary tree over a soup's facets, level by level, for `_wound`.
+
+    `(soup, levels)`: the facets reordered, and per level, from the root,
+    `(start, centre, dipole, radius)` of its nodes: node `n` holds facets
+    `start[n]` to `start[n + 1]` and its children are `2n` and `2n + 1` one
+    level down, its two halves. Each node's facets are sorted along the widest
+    extent of their centres before it is halved, so a node is a median split
+    of its parent and stays compact. The centre is area-weighted, the dipole
+    the sum of the facets' vector areas, the radius how far the furthest corner
+    is from the centre. A leaf holds at most `_LEAF_FACETS`.
+    """
+    import numpy
+
+    depth = max(0, math.ceil(math.log2(len(soup) / _LEAF_FACETS)))
+    middle = soup.mean(axis=1)
+    every = numpy.arange(len(soup))
+    for level in range(depth):
+        start = numpy.arange(2 ** level + 1) * len(soup) // 2 ** level
+        node = numpy.repeat(numpy.arange(2 ** level), numpy.diff(start))
+        axis = (numpy.maximum.reduceat(middle, start[:-1])
+                - numpy.minimum.reduceat(middle, start[:-1])).argmax(axis=1)
+        order = numpy.lexsort((middle[every, axis[node]], node))
+        soup, middle = soup[order], middle[order]
+    vector = numpy.cross(soup[:, 1] - soup[:, 0], soup[:, 2] - soup[:, 0]) / 2.0
+    area = numpy.linalg.norm(vector, axis=1)
+
+    levels = []
+    for level in range(depth + 1):
+        start = numpy.arange(2 ** level + 1) * len(soup) // 2 ** level
+        weight = numpy.add.reduceat(area, start[:-1])
+        centre = numpy.add.reduceat(area[:, None] * middle, start[:-1]) / numpy.where(
+            weight > 0, weight, 1.0)[:, None]
+        flat = weight == 0
+        centre[flat] = numpy.add.reduceat(middle, start[:-1])[flat] / numpy.diff(
+            start)[flat, None]
+        node = numpy.repeat(numpy.arange(2 ** level), numpy.diff(start))
+        radius = numpy.maximum.reduceat(numpy.linalg.norm(
+            soup - centre[node][:, None, :], axis=2).max(axis=1), start[:-1])
+        levels.append((start, centre, numpy.add.reduceat(vector, start[:-1]), radius))
+    return soup, levels
+
+
+def _wound(soup, lo, size, shape):
+    """The generalized winding number of a soup at the centre of every cell.
+
+    The sum of the solid angles its facets subtend, over 4 pi [Jacobson et al.
+    2013], fast by [Barill et al. 2018]: a node of `_dipole_tree` further than
+    `_FAR_RADII` of its radii is taken whole, by its dipole at its centre (the
+    expansion's first term), and a leaf within reach facet by facet.
+
+    The cells walk the tree together, a block of `_BLOCK_CELLS` cubed at a
+    time, a node far from the whole block taken for all its cells at once, and
+    split into single cells where the block meets a node no wider than itself.
+    Blocks go a batch at a time, a batch's (block, node) and (cell, node) pairs
+    one level at a time.
+    """
+    import numpy
+
+    out = numpy.zeros(shape)
+    if not len(soup):
+        return out
+    soup, levels = _dipole_tree(soup)
+    side = _BLOCK_CELLS
+    inner = side ** 3
+    offset = numpy.stack(numpy.unravel_index(numpy.arange(inner), (side,) * 3), axis=1)
+    count = -(-numpy.array(shape) // side)
+    corners = numpy.stack(numpy.unravel_index(
+        numpy.arange(int(count.prod())), tuple(count)), axis=1) * side
+    reach = side * size * math.sqrt(3.0) / 2.0
+
+    def dipoles(points, node, centre, dipole):
+        toward = centre[node] - points
+        return numpy.einsum("ij,ij->i", dipole[node], toward) / numpy.linalg.norm(
+            toward, axis=1) ** 3
+
+    batch = max(1, _DEVIATION_ROWS // (16 * inner))
+    for first in range(0, len(corners), batch):
+        corner = corners[first:first + batch]
+        points = (lo + (corner[:, None, :] + offset + 0.5) * size).reshape(-1, 3)
+        middle = lo + (corner + side / 2.0) * size
+        total = numpy.zeros(len(points))
+        block = numpy.arange(len(corner))
+        bnode = numpy.zeros(len(corner), dtype=numpy.int64)
+        cell = cnode = numpy.zeros(0, dtype=numpy.int64)
+        for level, (start, centre, dipole, radius) in enumerate(levels):
+            last = level + 1 == len(levels)
+            far = (numpy.linalg.norm(centre[bnode] - middle[block], axis=1) - reach
+                   > _FAR_RADII * radius[bnode])
+            whole = (block[far][:, None] * inner + numpy.arange(inner)).reshape(-1)
+            total += numpy.bincount(whole, weights=dipoles(
+                points[whole], numpy.repeat(bnode[far], inner), centre, dipole),
+                minlength=len(points))
+            split = ~far & ((radius[bnode] <= reach) | last)
+            cell = numpy.concatenate([cell, (block[split][:, None] * inner
+                                             + numpy.arange(inner)).reshape(-1)])
+            cnode = numpy.concatenate([cnode, numpy.repeat(bnode[split], inner)])
+            block, bnode = block[~far & ~split], bnode[~far & ~split]
+
+            gap = numpy.linalg.norm(centre[cnode] - points[cell], axis=1)
+            far = gap > _FAR_RADII * radius[cnode]
+            total += numpy.bincount(cell[far], weights=dipoles(
+                points[cell[far]], cnode[far], centre, dipole), minlength=len(points))
+            cell, cnode = cell[~far], cnode[~far]
+            if not last:
+                block, cell = numpy.repeat(block, 2), numpy.repeat(cell, 2)
+                bnode = (2 * bnode[:, None] + numpy.arange(2)).reshape(-1)
+                cnode = (2 * cnode[:, None] + numpy.arange(2)).reshape(-1)
+                continue
+            held = start[cnode + 1] - start[cnode]
+            ends = numpy.cumsum(held)
+            for begin in range(0, int(ends[-1]) if len(ends) else 0, _DEVIATION_ROWS):
+                rows = numpy.arange(begin, min(begin + _DEVIATION_ROWS, int(ends[-1])))
+                pair = numpy.searchsorted(ends, rows, side="right")
+                facet = start[cnode[pair]] + rows - (ends[pair] - held[pair])
+                total += numpy.bincount(cell[pair], weights=_solid_angle(
+                    points[cell[pair]], soup[facet]), minlength=len(points))
+        index = (corner[:, None, :] + offset).reshape(-1, 3)
+        inside = (index < shape).all(axis=1)
+        out[tuple(index[inside].T)] = total[inside] / (4.0 * math.pi)
+    return out
+
+
+def _near(points, soup, limit):
+    """Whether each point lies closer than `limit` to a triangle soup.
+
+    Only the facets that can come that close to a point are searched: one
+    whose centre is further from every point than `limit` plus its own reach
+    cannot. They are bisected as `_facets` bisects the whole model first,
+    which is the cost: a CAD mesh's flat faces are slivers as long as the
+    face, and bisecting all of them took 6.5 of the 8.1 s of one difference
+    in one corner of a part. A ball query of `limit` plus the widest reach then
+    finds every candidate for each point; a point with none is decided
+    without measuring, so the cost is in the points near a surface, not the
+    points deep in a cluster.
+    """
+    import numpy
+    import trimesh
+    from scipy.spatial import cKDTree
+
+    out = numpy.zeros(len(points), dtype=bool)
+    if not len(points):
+        return out
+    corners = soup.reshape(-1, 3)
+    close = cKDTree(points).query_ball_point(
+        soup.mean(axis=1), limit + _reach(soup), workers=-1, return_length=True) > 0
+    if not close.any():
+        return out
+    soup, _, tree, reach = _searchable(soup[close], float(numpy.linalg.norm(
+        corners.max(axis=0) - corners.min(axis=0))) / _FACET_PER_DIAGONAL)
+    ball = limit + float(reach.max())
+    counts = tree.query_ball_point(points, ball, workers=-1, return_length=True)
+    centres = soup.mean(axis=1)
+    for start, stop in _passes(counts, _DEVIATION_ROWS):
+        wide = counts[start:stop]
+        if not wide.any():
+            continue
+        here = points[start:stop]
+        groups = tree.query_ball_point(here, ball, workers=-1, return_sorted=False)
+        facet = numpy.fromiter((j for g in groups for j in g), numpy.int64,
+                               int(wide.sum()))
+        owner = numpy.repeat(numpy.arange(len(here)), wide)
+        maybe = (numpy.linalg.norm(centres[facet] - here[owner], axis=1)
+                 - reach[facet]) < limit
+        facet, owner = facet[maybe], owner[maybe]
+        span = numpy.linalg.norm(here[owner] - trimesh.triangles.closest_point(
+            soup[facet], here[owner]), axis=1)
+        out[start:stop] = numpy.bincount(owner[span < limit], minlength=len(here)) > 0
+    return out
+
+
+def _cluster(kind, labels, label, at, lo, size, tolerance):
+    """One cluster of cells, measured: the dict `volume_difference` lists."""
+    import numpy
+    from scipy import ndimage
+
+    own = numpy.pad(labels[at] == label, 1)
+    corner = numpy.array([s.start for s in at]) - 1
+    cells = numpy.argwhere(own) + corner
+    volume = len(cells) * size ** 3
+    # Distance from each of its cells to the nearest cell outside it
+    # [Maurer, Qi & Raghavan 2003].
+    inward = ndimage.distance_transform_edt(own, sampling=size)
+    deepest = numpy.array(numpy.unravel_index(int(inward.argmax()), own.shape)) + corner
+    # Cell faces between it and the rest; a layer meets the surfaces with two
+    # faces, so half of this is the area it covers.
+    faces = sum(int(numpy.count_nonzero(numpy.diff(own, axis=k))) for k in range(3))
+    thickness = volume / (faces * size ** 2 / 2.0)
+    return {
+        "kind": kind,
+        "volume": volume,
+        "cells": len(cells),
+        "depth": float(inward.max()),
+        "thickness": thickness,
+        "shape": "layer" if thickness < _LAYER_CELLS * size + tolerance else "lump",
+        "centroid": (lo + (cells.mean(axis=0) + 0.5) * size).tolist(),
+        "box": [(lo + cells.min(axis=0) * size).tolist(),
+                (lo + (cells.max(axis=0) + 1) * size).tolist()],
+        "deepest": (lo + (deepest + 0.5) * size).tolist(),
+        "flagged": volume > _FLAGGED_VOLUME,
+    }
+
+
+def volume_difference(mesh, model, tolerance, *, cell=None, box=None, clusters=10):
+    """How much material the model has that a mesh lacks, and the other way round.
+
+        exported = trimesh.load("ref/export.stl", force="mesh")
+        res = checklib.volume_difference(exported, rebuilt(), tolerance=0.01)
+        print(res.mesh_only, res.model_only, res.warnings)
+        for c in res.clusters:
+            print(c["kind"], c["shape"], f'{c["volume"]:.2f} mm3', c["centroid"])
+
+    The check `references/scan.md` asks of a model rebuilt from a CAD export:
+    the material the two do not share as a share of the model's volume, and
+    each cluster of it with its size, depth and shape. `mesh` is a trimesh
+    mesh placed where the model is (nothing here moves it); `model` is what
+    `deviation` takes; `tolerance` (mm, no default) is how close to a surface
+    a difference is that surface's noise.
+
+    Both bodies are filled into one grid of cubic cells. The model through its
+    closed triangulation, the one `deviation` measures against
+    (`_model_soup`), a column of cells at a time: a cell is inside when an
+    odd number of facets lies before its centre along the column [Nooruddin
+    & Turk 2003]. The mesh the same way when it is closed: every edge run once
+    each way by its faces, which says it has no hole and is wound alike. An
+    open mesh (a scan) is read by its generalized winding number [Jacobson et
+    al. 2013]: fans over its holes make it a closed surface whose winding
+    number is the crossings counted with their sign, and the fans' own winding
+    number, summed fast [Barill et al. 2018], is taken off again. Inside above
+    0.7, outside below 0.3, and in between "unsure" -- by the holes, where the
+    mesh does not say.
+
+    The cell is `cell`, or by default the larger of half the tolerance and the
+    model's longest side over 250; the grid spans `box` (`[[x, y, z] min,
+    [x, y, z] max]`), or by default both bodies with a margin of the larger of
+    1 mm and ten tolerances. Past 8 000 000 cells the cell grows to fit, and
+    a warning says so: give a `box` round the zone in question for a finer one.
+
+    The report, a `types.SimpleNamespace`:
+
+        cell            mm, the cell used
+        smallest        mm, the thinnest difference the grid shows: two cells
+        model_volume    mm3, exact, from the kernel (`volume`)
+        mesh_volume     mm3, exact for a closed mesh, by the divergence theorem
+                        over its faces [Mirtich 1996]; None for an open one
+        mesh_closed     whether the mesh was read as closed (parity) or open
+                        (winding number)
+        grid_error      {"model": .., "mesh": ..}: |grid volume - exact| over
+                        exact, the grid's own error on that body. None for a
+                        body the box does not hold whole, and for an open mesh
+        mesh_only       {"volume", "share"}: inside the mesh, not the model --
+                        material the model lacks
+        model_only      the same, inside the model and not the mesh -- material
+                        the model has too much of
+        unsure          the same, cells of an open mesh the winding number does
+                        not decide
+        near_surface    the same, cells of either difference whose centre is
+                        closer than `tolerance` to either surface: the
+                        surfaces' noise, kept out of the two above and out of
+                        the clusters
+        clusters        the clusters, largest first
+        warnings        list of str; empty when there is nothing to add
+
+    Every volume is in mm3, every share a fraction of `model_volume`; no cell
+    is in two of the four kinds. A `grid_error` of a percent or two is the
+    cell's and does not show in the difference, both bodies being read on the
+    same grid; over 5 % the fill itself may be wrong, and a warning says so.
+
+    A cluster is a 6-connected run of the cells of one difference [Rosenfeld &
+    Pfaltz 1966]. Those of 0.25 mm3 and more are listed, `clusters` of them;
+    the smaller ones are in the totals only. Each is a dict:
+
+        kind        "mesh_only" or "model_only"
+        volume      mm3
+        cells       how many
+        depth       mm, the furthest any of its cells is from a cell outside
+                    it [Maurer, Qi & Raghavan 2003]
+        thickness   mm, its volume over half its boundary: a layer's thickness
+        shape       "layer" when thinner than two cells plus the tolerance --
+                    a surface standing off by that much all over -- else
+                    "lump", material that is there or is not
+        centroid    [x, y, z]
+        box         [[x, y, z] min, [x, y, z] max], the cells' extent
+        deepest     [x, y, z], the centre of the cell `depth` is measured at
+        flagged     over 1 mm3: the size scan.md asks to be fixed or explained
+
+    The model's triangulation is a floor under every reading, as in
+    `deviation`: it sits inside a convex surface by ~0.22 * R * angle^2 -- 22
+    um at R 10 mm, 110 um at 50 mm -- and an STL meshed finer reads that far
+    proud of it. A tolerance under it puts that band in the clusters.
+
+    Measured on the CI runner: the template's printables against the STLs the
+    hub wrote of them (5 000 triangles, up to 5 M cells), 0.5-1.0 s and up to
+    0.13 GiB over what the process held; with a hole cut into the model, 2.8 s.
+    An open scan of 377 000 faces whose holes have 24 000 edges, two of them
+    running round the whole outline, took 144 s and 0.47 GiB at 0.9 M cells,
+    most of it the winding number. A build has 300 s for everything
+    (`buildproc.limits`): a scan like that wants a coarser cell or a box.
+    """
+    where = "volume_difference"
+    if tolerance <= 0:
+        raise ValueError(
+            f"{where}: tolerance is {tolerance!r}. It is how close to a surface "
+            "a difference is the surface's own noise, in millimetres, and the "
+            "grid's margin and the line between a layer and a lump are drawn "
+            "from it: at zero or less every cell a tessellation leaves on the "
+            "wrong side of a face becomes a cluster.")
+
+    import numpy
+    from scipy import ndimage
+
+    model_soup = _model_soup(model, tolerance, where)
+    vertices = numpy.asarray(mesh.vertices, dtype=float)
+    faces = numpy.asarray(mesh.faces, dtype=numpy.int64)
+    mesh_soup = vertices[faces]
+    cap = _cap(vertices, faces)
+    closed = len(cap) == 0
+    warnings = []
+
+    corners = model_soup.reshape(-1, 3)
+    if box is None:
+        margin = max(_GRID_MARGIN, _GRID_MARGIN_TOLERANCES * tolerance)
+        lo = numpy.minimum(corners.min(axis=0), vertices.min(axis=0)) - margin
+        hi = numpy.maximum(corners.max(axis=0), vertices.max(axis=0)) + margin
+    else:
+        lo, hi = (numpy.asarray(end, dtype=float) for end in box)
+    extent = hi - lo
+    size = float(cell) if cell is not None else max(
+        tolerance / 2.0,
+        float((corners.max(axis=0) - corners.min(axis=0)).max()) / _CELLS_PER_SIDE)
+    if numpy.ceil(extent / size).prod() > _GRID_CELLS:
+        asked = size
+        size = float((extent.prod() / _GRID_CELLS) ** (1.0 / 3.0))
+        while numpy.ceil(extent / size).prod() > _GRID_CELLS:
+            size *= 1.001
+        warnings.append(
+            f"a {asked:.4g} mm cell would take {numpy.ceil(extent / asked).prod():.3g} "
+            f"cells, over the {_GRID_CELLS} a build can hold; the cell is "
+            f"{size:.4g} mm instead. Give a box round the zone in question for a "
+            "finer one.")
+    shape = tuple(int(n) for n in numpy.ceil(extent / size))
+    unit = size ** 3
+
+    def centres(index):
+        return lo + (numpy.stack(numpy.unravel_index(index, shape), axis=1) + 0.5) * size
+
+    in_model = _filled(model_soup, lo, size, shape, signed=False)
+    if closed:
+        in_mesh = _filled(mesh_soup, lo, size, shape, signed=False)
+        out_mesh = ~in_mesh
+        mesh_volume = abs(float(numpy.einsum(
+            "ij,ij->i", mesh_soup[:, 0],
+            numpy.cross(mesh_soup[:, 1], mesh_soup[:, 2])).sum()) / 6.0)
+    else:
+        turns = _filled(numpy.concatenate([mesh_soup, cap]), lo, size, shape,
+                        signed=True)
+        turns -= _wound(_sliced(cap, _CAP_SLICE_CELLS * size), lo, size, shape)
+        in_mesh, out_mesh = turns > _UNSURE[1], turns < _UNSURE[0]
+        mesh_volume = None
+    unsure = ~in_mesh & ~out_mesh
+
+    model_volume = volume(model)
+    grid_error = {}
+    for body, inside, exact, ends in (
+            ("model", in_model, model_volume, corners),
+            ("mesh", in_mesh, mesh_volume, vertices)):
+        whole = bool((ends.min(axis=0) >= lo).all() and (ends.max(axis=0) <= hi).all())
+        grid_error[body] = (abs(int(inside.sum()) * unit - exact) / exact
+                            if exact is not None and whole else None)
+        if grid_error[body] is not None and grid_error[body] > _GRID_ERROR:
+            warnings.append(
+                f"the grid reads the {body}'s volume {grid_error[body]:.2%} off its "
+                f"exact volume, over {_GRID_ERROR:.0%}: a fill this far off its "
+                "exact volume may be wrong, and the shares are no finer than "
+                f"that. Give a smaller cell (now {size:.4g} mm), with a box round "
+                "the zone in question if the grid grows past its limit.")
+
+    extra, lacking = in_model & out_mesh, in_mesh & ~in_model
+    index = numpy.flatnonzero(extra | lacking)
+    near = numpy.zeros(index.size, dtype=bool)
+    if index.size:
+        points = centres(index)
+        for soup in (model_soup, mesh_soup):
+            near[~near] = _near(points[~near], soup, tolerance)
+    noise = numpy.zeros(shape, dtype=bool)
+    noise.flat[index[near]] = True
+    extra &= ~noise
+    lacking &= ~noise
+
+    def total(mask):
+        cells = int(numpy.count_nonzero(mask))
+        return {"volume": cells * unit, "share": cells * unit / model_volume}
+
+    found = []
+    for kind, mask in (("mesh_only", lacking), ("model_only", extra)):
+        labels, count = ndimage.label(mask)
+        if not count:
+            continue
+        sizes = numpy.bincount(labels.reshape(-1), minlength=count + 1)[1:]
+        found += [(int(n) * unit, kind, labels, k + 1, at)
+                  for k, (n, at) in enumerate(zip(sizes, ndimage.find_objects(labels)))]
+    found.sort(key=lambda item: -item[0])
+    listed = [item for item in found if item[0] >= _LISTED_VOLUME]
+    if len(listed) > clusters:
+        over = sum(item[0] > _FLAGGED_VOLUME for item in listed[clusters:])
+        warnings.append(
+            f"{len(listed)} clusters of {_LISTED_VOLUME} mm3 or more, {clusters} "
+            f"listed; {over} of the rest are over {_FLAGGED_VOLUME} mm3. Pass a "
+            "larger `clusters` to see them.")
+
+    return types.SimpleNamespace(
+        cell=size,
+        smallest=2.0 * size,
+        model_volume=model_volume,
+        mesh_volume=mesh_volume,
+        mesh_closed=closed,
+        grid_error=grid_error,
+        mesh_only=total(lacking),
+        model_only=total(extra),
+        unsure=total(unsure),
+        near_surface=total(noise),
+        clusters=[_cluster(kind, labels, label, at, lo, size, tolerance)
+                  for _, kind, labels, label, at in listed[:clusters]],
+        warnings=warnings)
+
+
+# --------------------------------------------------------------------------
+# 10. How a part moves: a joint, and the positions along it
 # --------------------------------------------------------------------------
 #
 # A joint is declared once in model.py and used twice: on a reference or a

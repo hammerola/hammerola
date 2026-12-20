@@ -304,6 +304,9 @@ board of the project, which the hub exports on every build
   extremes, the fraction inside each threshold and the spots off it ranked by
   volume (`references/scan.md`, the deviation loop); it cleans up its own mesh,
   so the no-meshing rule in `references/checks.md` does not reach it.
+  `volume_difference` measures the material a model and a mesh do not share —
+  a rebuilt CAD export against the export — as volumes, shares of the model
+  and clusters (`references/scan.md`, check by volume).
   `material_at` is the fast
   point probe; `volume` and `is_empty` say whether a boolean left anything
   (`assert wp.vals()` cannot); `section` times a stretch of `checks()` in the
