@@ -19,6 +19,7 @@ the session's frames and keeps the edges (see the Creality Scan section).
 <skill>/scripts/pcv.py           Python: read PLY and meshes, render, sections, frames, annotate, face maps
 <skill>/scripts/pcfit.py         Python: fit a plane, circle, sphere, cylinder, cone; circles in slices
 <skill>/scripts/pcsec.py         Python: sections as chains, lines and arcs; stacks of sections and their trends
+<skill>/scripts/pcqa.py          Python: check a scan in one call: scatter, CAD or scan, open edges, skew of faces
 <skill>/scripts/crealityscan.py  Python: session clouds out of Creality Scan project folders
 <skill>/scripts/crealityfuse.py  Python: Creality Scan's own Fusion on a copy of a project (macOS, Windows)
 <skill>/scripts/clean.py         Python: remove the turntable, table and background from a session cloud
@@ -143,6 +144,26 @@ python <skill>/scripts/crealityscan.py export "My scan" OUT # OUT/<project>_s<i>
    orient everything downstream. An STL of a pass is the same points triangulated;
    `pcl` reads either.
    Then one picture per pass (`pcv.render`) to know what each saw.
+   Check each pass, and later the cropped `part.ply`, before measuring anything:
+   `python <skill>/scripts/pcqa.py pass.ply --out qa.png` (`pcqa.check(P, N)` beside
+   `pcv`; a mesh is `pcqa.check(V=V, F=F)`) prints the scatter (rms off the plane
+   through the points within the larger of 0.5 mm and 4 spacings, a spacing being the
+   median distance to the nearest point; median and p90 over 5000 of them), CAD export
+   or scan and by what, the open edges, all of their length, in loops with the circle of
+   each round one (a mesh's open chains and branchings, where it is not manifold, are
+   listed and measured; an unbranched chain, such as a rim short of an edge, may get a
+   circle, a branching not), and per axis the thickness between the faces met from either
+   side with its skew;
+   it writes `pass.qa.json` beside the file and draws the scatter and the edges. A pass
+   is in the scanner's frame, so its skews say nothing; on the part in its frame give
+   `--planes planes.json` (the σ of the largest plane, the angle between planes facing
+   each other) and `--axis` the axes across which faces should be parallel. A skew of
+   0.3° or more is the merge or the alignment, or a real wedge: decide before modelling.
+   A loop is round by its spread across its circle's axis, not along it: a bore the
+   scanner saw into ends in a loop ragged along the bore, inside it rather than at its
+   mouth, and that loop keeps its circle (a box's ⌀4 corner holes, ragged over 2–2.6 mm:
+   ⌀4.006 and ⌀4.265, rms 0.10 and 0.09 across). The circle's plane follows the ragged
+   edge (18° and 28° off z there): for the bore's diameter fit it with `pcfit.cylinder`.
    - **Cut off a marker anchor set on the part** in each pass's own file before `align`:
      moved between passes, it lands in the merge and in the mesh once per pass.
      `pcl planes pass.ply --json p.json --out p_labels.ply` numbers the faces; render
@@ -591,10 +612,10 @@ linker needs the Xcode command-line tools (`xcode-select --install`). No GPU, no
 libraries; all crates are pure Rust.
 
 **Python** 3.10+ with `numpy`, `scipy` and `Pillow` (`pip install numpy scipy pillow`):
-that is all `pcv.py`, `pcfit.py`, `crealityscan.py` and `clean.py` import. Check:
+that is all `pcv.py`, `pcfit.py`, `pcsec.py`, `pcqa.py`, `crealityscan.py` and `clean.py` import. Check:
 
 ```sh
-python -c "import sys; sys.path.insert(0, '<skill>/scripts'); import pcv, pcfit, clean, crealityscan; print('ok')"
+python -c "import sys; sys.path.insert(0, '<skill>/scripts'); import pcv, pcfit, pcsec, pcqa, clean, crealityscan; print('ok')"
 ```
 
 Labels on pictures need a TrueType font with Cyrillic; `pcv._font` tries Arial / Segoe
