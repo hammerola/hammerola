@@ -325,6 +325,7 @@ def origin_from_planes(planes3):
 
 LEVEL_COLOURS = [(0, 0, 0), (0, 140, 0), (235, 125, 0), (150, 80, 0), (0, 130, 140), (110, 110, 0)]
 EMPTY_COLOUR = (230, 0, 230)
+LOOSE_SHAPE = (140, 140, 140)   # a contour's shape that misses its trace by more than tol
 MIN_AREA = 2.0                  # mm²: the smallest level, region and empty place of a face map, and loop of a contour
 
 
@@ -767,9 +768,11 @@ def face_map(out, P, N, axis=None, side=1, view=None, pix=0.1, box=None, bands=N
     dr = ImageDraw.Draw(im)
 
     # the shapes: lines black, arcs and circles orange with their R at the arc's middle, corners green;
-    # each over a white stroke, so it shows on any colour of the map
-    loops = [lp for s in regions + holes for lp in s["shape"]["loops"]] if contours else []
-    for lp in loops:
+    # each over a white stroke, so it shows on any colour of the map. A shape that misses its trace by
+    # more than tol follows a ragged edge, not a drawn one: it is grey, with no R and no corners
+    loops = [(lp, s["shape"]["tol"]) for s in regions + holes for lp in s["shape"]["loops"]] if contours else []
+    for lp, shape_tol in loops:
+        loose = lp["max_dev"] > shape_tol
         if lp["circle"]:
             c, r = np.asarray(lp["circle"]["centre"]), lp["circle"]["r"]
             t = np.linspace(0, 2 * np.pi, 97)
@@ -777,11 +780,14 @@ def face_map(out, P, N, axis=None, side=1, view=None, pix=0.1, box=None, bands=N
         else:
             arcs = [(pcsec._arc_points(p), p["mid"], p["r"]) for p in lp["primitives"] if p["kind"] == "arc"]
             segs = [(p["start"], p["end"]) for p in lp["primitives"] if p["kind"] == "line"]
+        line_col, arc_col = (LOOSE_SHAPE, LOOSE_SHAPE) if loose else ((0, 0, 0), (235, 125, 0))
         for w, col in ((5, "white"), (2, None)):
             for p, q in segs:
-                dr.line([(X(p[0]), Y(p[1])), (X(q[0]), Y(q[1]))], fill=col or (0, 0, 0), width=w)
+                dr.line([(X(p[0]), Y(p[1])), (X(q[0]), Y(q[1]))], fill=col or line_col, width=w)
             for A, _, _ in arcs:
-                dr.line([(X(x), Y(y)) for x, y in A], fill=col or (235, 125, 0), width=w)
+                dr.line([(X(x), Y(y)) for x, y in A], fill=col or arc_col, width=w)
+        if loose:
+            continue
         for cn in lp["corners"]:
             x, y = X(cn["at"][0]), Y(cn["at"][1])
             dr.ellipse([x - 4, y - 4, x + 4, y + 4], fill="white", outline=(0, 140, 0), width=2)
@@ -868,7 +874,8 @@ def face_map(out, P, N, axis=None, side=1, view=None, pix=0.1, box=None, bands=N
                  "(%.3f, %.3f, %.3f) at (%.2f, %.2f, %.2f), u (%.3f, %.3f, %.3f)" % (*R[2], *o, *R[0]),
                  names[2], names[0], "left" if flip else "right", names[1], pix, grid, steep_deg))
     if contours:
-        title += " Shapes: lines black, arcs and circles orange with R, corners green."
+        title += (" Shapes: lines black, arcs and circles orange with R, corners green; grey, with no R and no "
+                  "corners: a shape that misses its trace by more than tol (its text line says over tol).")
     _titled(im, title, size=16).save(out)
     return done()
 

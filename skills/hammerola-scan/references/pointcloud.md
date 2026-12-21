@@ -355,7 +355,9 @@ python <skill>/scripts/crealityscan.py export "My scan" OUT # OUT/<project>_s<i>
      diagonal (in steps of 3.4·`pix`) are no outline: `contours=True` gives each region and
      empty place its `shape`, the `pcsec.contour` of its cells (below, after the sections),
      after its own text line the contour's, each headed `<id> shape:` (one for the mask and
-     the loops read and dropped, then one per loop), and the shapes drawn over the picture.
+     the loops read and dropped, then one per loop), and the shapes drawn over the picture
+     (grey, with no R and no corners, where a shape misses its trace by more than tol: a
+     ragged edge, such as where a face turns steep).
      It costs time on ragged and rounded regions of a few hundred cells' sides: on a laptop
      the box's −Z face took 0.7 s without it and 8.6 s with it (+Z: 0.7 and 6.7 s).
      Heights and bands in `res` are in h = side·P[:, axis]; the text gives the axis

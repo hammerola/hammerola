@@ -32,7 +32,7 @@ offset so that no side runs through cell centres):
     view= it gives the frame; the same mask gives the same answer to the bit; a trace the pieces miss by more than
     tol is said so in the text;
   * face_map(None, ...) draws nothing, and contours=True gives each region and hole its shape and the text a line
-    per loop, and draws them over the picture.
+    per loop, and draws them over the picture, a shape that misses its trace by more than tol grey and unlabelled.
 
 The script needs numpy, scipy and, for face_map's picture (into a temporary directory), Pillow (requirements.txt); it
 is loaded from `skills/hammerola-scan/scripts/` by path together with `pcv` and `pcfit`, which it imports.
@@ -41,6 +41,7 @@ is loaded from `skills/hammerola-scan/scripts/` by path together with `pcv` and 
 import importlib.util
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -363,10 +364,43 @@ def test_face_map_draws_nothing_without_out_and_gives_each_region_and_hole_its_s
     assert abs(2 * c["r"] - 5.0) <= 0.1 and np.allclose(c["centre"], (3, 1), atol=0.05), h["shape"]["text"]
     assert all("shape" in s for s in res["regions"]) and len(res["regions"]) == 2, res["text"]
     assert sum(t.startswith("h0 shape: C1 outer") for t in res["text"]) == 1, res["text"]
-    from PIL import Image
+    from PIL import Image, ImageDraw
+    texts, draw_text = [], ImageDraw.ImageDraw.text
+
+    def text(self, xy, t, *a, **kw):
+        texts.append(t)
+        return draw_text(self, xy, t, *a, **kw)
+
+    def labels():
+        out = [t for t in texts if re.fullmatch(r"R\d+\.\d\d", t)]
+        texts.clear()
+        return out
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", text)
     pcv.face_map(str(tmp_path / "face.png"), P, N, axis=2, side=1, contours=True)
+    drawn = labels()
     pcv.face_map(str(tmp_path / "plain.png"), P, N, axis=2, side=1)
-    # the hole's circle is drawn orange, a colour the plain picture has nowhere
-    orange = [int((np.asarray(Image.open(tmp_path / f).convert("RGB")) == (235, 125, 0)).all(-1).sum())
-              for f in ("face.png", "plain.png")]
-    assert orange[0] > 0 and orange[1] == 0, orange
+    # the same shapes, each missing its trace by twice its tol: grey, with no R and no corners
+    real = sys.modules["pcsec"].contour
+
+    def missed(m, g, **kw):
+        res = real(m, g, **kw)
+        for lp in res["loops"]:
+            lp["max_dev"] = 2 * res["tol"]
+        return res
+
+    monkeypatch.setattr(sys.modules["pcsec"], "contour", missed)
+    texts.clear()
+    pcv.face_map(str(tmp_path / "loose.png"), P, N, axis=2, side=1, contours=True)
+
+    def count(f, rgb):
+        return int((np.asarray(Image.open(tmp_path / f).convert("RGB")) == rgb).all(-1).sum())
+
+    # the hole's circle is drawn orange, a colour the plain picture has nowhere, and labelled; the map itself has a
+    # few pixels of the shapes' grey (36 here), the grey shapes thousands; corner dots are green, as level L1's box;
+    # lines are black, as the map's own text and ticks, drawn after the shapes
+    orange, grey, green, black = ([count(f, rgb) for f in ("face.png", "plain.png", "loose.png")]
+                                  for rgb in ((235, 125, 0), pcv.LOOSE_SHAPE, (0, 140, 0), (0, 0, 0)))
+    assert orange[0] > 0 and orange[1] == orange[2] == 0 and max(grey[:2]) + 1000 < grey[2], (orange, grey)
+    assert drawn and labels() == [] and green[2] == green[1] < green[0], (drawn, green)
+    assert black[2] == black[1] < black[0], black
