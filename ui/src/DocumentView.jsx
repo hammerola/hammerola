@@ -358,6 +358,19 @@ export function docLinks(base, documents, onOpen, views) {
   };
 }
 
+/** The SVG loaded in `frame` moved to the middle of it: a browser draws an SVG
+ *  document from its top left corner. One larger than the frame keeps its
+ *  start at the edge, so all of it can be scrolled to. The percentage is of
+ *  the SVG's own height, so one with no size of its own, as high as the frame,
+ *  stays in place when the window is resized. A frame whose file did not load
+ *  may give no document. */
+function centreSvg(frame) {
+  const root = frame.contentDocument && frame.contentDocument.documentElement;
+  if (!root) return;
+  root.style.margin = '0 auto';
+  root.style.translate = '0 max(0px, calc(50vh - 50%))';
+}
+
 /** One document as elements, from what its holder knows: `documents` (the
  *  build's) and `onOpen` (the page's door for opening one by id) are for a
  *  member of a KiCad design and for a markdown link to another document,
@@ -419,7 +432,11 @@ export function documentBody(doc, base, text, error, documents, onOpen, onTools,
       </div>
     );
   }
-  return <iframe src={docUrl(base, doc)} title={doc.name} style={css(FRAME)} onLoad={onReady} />;
+  const loaded = doc.type === 'svg' ? (event) => {
+    centreSvg(event.target);
+    onReady();
+  } : onReady;
+  return <iframe src={docUrl(base, doc)} title={doc.name} style={css(FRAME)} onLoad={loaded} />;
 }
 
 /**
