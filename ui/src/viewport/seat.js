@@ -201,8 +201,9 @@ export function seatForPerspective(vp, g) {
  * library whose `camera_distance` is `cd`.
  *
  * A frame does not say which camera took it; the eye's distance to the target
- * does. The ortho gestures never move the eye along the axis, so an ortho frame
- * has `|position - target| = cd`; under perspective that distance is the zoom,
+ * does. The ortho eye never moves along the axis without its target
+ * (`Camera.keepOutside` slides both), so an ortho frame has
+ * `|position - target| = cd`; under perspective that distance is the zoom,
  * `|position - target| * zoom = cd`. The nearer of the two on a log scale wins,
  * so a frame from a revision whose `cd` was `rho` times this one is told right
  * unless `|log zoom| < 2 |log rho|`, near zoom 1, where the two cameras stand

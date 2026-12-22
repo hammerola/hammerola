@@ -1,4 +1,5 @@
-// viewer/src/camera/camera.ts — the fork's perspective framing and planes.
+// viewer/src/camera/camera.ts — the fork's perspective framing and planes, and
+// the ortho eye's distance from the model.
 //
 // Reached through the shipped bundle, as peeling.test.js reaches the peel: the
 // JS suite gets `static/_v/`, never `viewer/`, and the bundle names three by a
@@ -77,5 +78,65 @@ describe('fitPlanes', () => {
     expect(fit).toBeGreaterThan(0)
     expect(hover).toBeGreaterThan(fit)
     expect(SOURCE.indexOf('this.pickingController.handleHover();', hover + 1)).toBe(-1)
+  })
+})
+
+describe('keepOutside', () => {
+  const centre = new THREE.Vector3(...TARGET)
+
+  /** An ortho camera looking along +Y with the model's middle `ahead` of the
+   *  eye and off to the side, and the controls' target `camera_distance` ahead. */
+  function drifted(ahead, ortho = true) {
+    const camera = new Camera(800, 500, R, TARGET, ortho, 'Z')
+    const cam = camera.getCamera()
+    cam.position.set(TARGET[0] - 20, TARGET[1] - ahead, TARGET[2] + 4)
+    const target = cam.position.clone().add(new THREE.Vector3(0, camera.camera_distance, 0))
+    cam.lookAt(target)
+    cam.updateMatrixWorld()
+    return { camera, cam, target }
+  }
+  const depth = (cam) => -centre.clone().applyMatrix4(cam.matrixWorldInverse).z
+
+  it('slides an eye inside the model back, with its target, and leaves the picture', () => {
+    for (const ahead of [R / 2, -3 * R]) {
+      const { camera, cam, target } = drifted(ahead)
+      expect(depth(cam)).toBeCloseTo(ahead, 9)
+      const before = centre.clone().project(cam)
+      camera.keepOutside(target, TARGET)
+      cam.updateMatrixWorld()
+      expect(depth(cam)).toBeCloseTo(camera.camera_distance, 9)
+      expect(target.distanceTo(cam.position)).toBeCloseTo(camera.camera_distance, 9)
+      const after = centre.clone().project(cam)
+      expect([after.x, after.y]).toEqual([
+        expect.closeTo(before.x, 9), expect.closeTo(before.y, 9)])
+    }
+  })
+
+  it('leaves the light where it was, and the light of an eye it does not move at the eye', () => {
+    const { camera, cam, target } = drifted(R / 2)
+    const before = camera.lightPosition(TARGET)
+    camera.keepOutside(target, TARGET)
+    cam.updateMatrixWorld()
+    expect(camera.lightPosition(TARGET).distanceTo(before)).toBeCloseTo(0, 9)
+    expect(before.distanceTo(cam.position)).toBeCloseTo(0, 9)
+    const perspective = drifted(R / 2, false)
+    expect(perspective.camera.lightPosition(TARGET).toArray())
+      .toEqual(perspective.cam.position.toArray())
+  })
+
+  it('leaves an eye clear of the model where it is, and the perspective one anywhere', () => {
+    for (const { camera, cam, target } of [drifted(3 * R), drifted(R / 2, false)]) {
+      const before = [...cam.position.toArray(), ...target.toArray()]
+      camera.keepOutside(target, TARGET)
+      expect([...cam.position.toArray(), ...target.toArray()]).toEqual(before)
+    }
+  })
+
+  it('runs in every frame before anything is placed against the camera', () => {
+    const keep = SOURCE.indexOf('this.rendered.camera.keepOutside(')
+    const widgets = SOURCE.indexOf('this.onBeforeRender();')
+    expect(keep).toBeGreaterThan(0)
+    expect(widgets).toBeGreaterThan(keep)
+    expect(SOURCE).toContain('this.rendered.camera.lightPosition(this.bbox.center())')
   })
 })
