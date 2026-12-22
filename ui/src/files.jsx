@@ -31,6 +31,7 @@ import {
   HUB_UNREACHABLE, JOB_BUILDING, JOB_DONE, JOB_FAILED, Unauthorized, askHub, hubBody, hubTrouble, loadJob, shortId,
 } from './hub.js';
 import { CARD, CARD_LOOK, ELLIPSIS, FILL, ON_ACCENT } from './panelstyle.js';
+import { pinchBox } from './pinchzoom.js';
 import { css, MONO, NARROW, SANS } from './style.jsx';
 
 const LIST_FAILED = 'Could not load the files';
@@ -83,6 +84,11 @@ const BUTTON = 'height:28px;flex:none;display:flex;align-items:center;padding:0 
   + 'cursor:pointer;user-select:none;text-decoration:none';
 const CENTER = 'flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;'
   + `gap:4px;padding:20px;text-align:center;background:var(--sunken-bg);font:400 13px/19px ${SANS};color:var(--text-soft)`;
+/** A picture in the middle of the pane, zoomed by a pinch (pinchzoom.js). The
+ *  auto margins and no centring by the pane: that would put the start of a
+ *  picture larger than the pane where its scroll does not reach. */
+const PICTURE_PANE = 'flex:1;min-height:0;display:flex;overflow:auto;padding:28px;background:var(--sunken-bg)';
+const PICTURE = 'margin:auto;max-width:100%;max-height:100%;object-fit:contain';
 /** What a file's head calls a file the set changed, by its mark. */
 const BADGES = {
   M: ['Modified', 'var(--warn-bg)', 'var(--warn)'],
@@ -887,8 +893,9 @@ export class FilesWindow extends React.Component {
     }
     if (picked.kind === 'image') {
       return (
-        <div style={css(`${CENTER};padding:28px;overflow:auto`)}>
-          <img src={picked.url} alt={picked.path} style={css('max-width:100%;max-height:100%;object-fit:contain')} />
+        // Another picture is another box: the zoom is in the picture's own style.
+        <div key={picked.url} ref={pinchBox} style={css(PICTURE_PANE)}>
+          <img src={picked.url} alt={picked.path} style={css(PICTURE)} />
         </div>
       );
     }

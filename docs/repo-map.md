@@ -740,6 +740,11 @@
   model page draws it over the
   3D area when a document is chosen in the view list (the rows are built in
   `chromeview.js`, `?d=` is read on arrival in `HammerolaViewer.load`)
+- `ui/src/pinchzoom.js` — a touchpad's pinch on a picture the browser draws
+  itself: an SVG document, an image, a DXF's picture (`DocumentView.jsx`) and an
+  image in the Files window (`files.jsx`), by the Gerbers' `wheelMove`
+- `ui/src/safaripinch.js` — Safari's gesture events passed on as the `wheel` with
+  `ctrlKey` that a pinch is in the other browsers, for every view of both pages
 - `ui/src/KicadView.jsx` — a KiCad DESIGN: the listed schematic, board and 3D
   model with one path minus the extension (`designKey`), one view per listed
   member — a `<ecad-viewer source-mode="host">` for the schematic and for the
@@ -878,7 +883,8 @@
   board's proportions (`getBoardPictureSize`), in a band held over the
   scrolling table, a canvas over each lighting the parts of the row selected or
   under the pointer and the placed ones in their boxes, pads included
-  (`getFootprintBoxes`), a click on a part selecting its row, and the Sourced
+  (`getFootprintBoxes`), a click on a part selecting its row, a pinch
+  magnifying a picture (`pictureView`), and the Sourced
   and Placed checkboxes, kept in this browser by project and design
   (`readAssembly` in `store.js`)
 - `ui/src/kicadsheets.js` — which file a part's `Datasheet` field names:
