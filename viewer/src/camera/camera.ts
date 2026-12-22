@@ -231,6 +231,51 @@ class Camera {
   }
 
   /**
+   * HAMMEROLA'S PATCH: under ortho, keep the eye outside the model. Once
+   * `centre`, the middle of the model, is less than half of `camera_distance`
+   * ahead of the eye, slide the eye and `target` (the controls' own, written in
+   * place) back along the view axis until it is `camera_distance` ahead. A
+   * no-op under perspective, where the eye's depth is the zoom.
+   *
+   * The ortho eye stands a constant distance from the target, not from the
+   * model, and a turn about a point beside the target carries their sideways
+   * offset into depth. Nothing carries it back, so over several turns the eye
+   * comes to the model and the near plane cuts it. An ortho picture does not
+   * depend on the eye's depth, so the slide does not show.
+   */
+  keepOutside(target: THREE.Vector3, centre: Vector3Tuple): void {
+    if (!this.ortho) return;
+    const { view, ahead } = this._ahead(centre);
+    if (ahead >= this.camera_distance / 2) return;
+    const slide = view.multiplyScalar(ahead - this.camera_distance);
+    this.oCamera.position.add(slide);
+    target.add(slide);
+  }
+
+  /**
+   * HAMMEROLA'S PATCH: where the light that follows the camera stands: at the
+   * eye, and under ortho as deep as an eye `camera_distance` in front of
+   * `centre`, the middle of the model. The light shines from there to the
+   * origin, so at the eye itself its direction would jump with every slide of
+   * `keepOutside`.
+   */
+  lightPosition(centre: Vector3Tuple): THREE.Vector3 {
+    const at = this.camera.position.clone();
+    if (!this.ortho) return at;
+    const { view, ahead } = this._ahead(centre);
+    return at.addScaledVector(view, ahead - this.camera_distance);
+  }
+
+  /** The ortho camera's view axis, and how far along it `centre` is from the eye. */
+  private _ahead(centre: Vector3Tuple): { view: THREE.Vector3; ahead: number } {
+    const view = this.oCamera.getWorldDirection(new THREE.Vector3());
+    const ahead = new THREE.Vector3(...centre)
+      .sub(this.oCamera.position)
+      .dot(view);
+    return { view, ahead };
+  }
+
+  /**
    * Remove assets.
    */
   dispose(): void {
