@@ -466,12 +466,14 @@ outline less its drill. The page draws this copper in place of the `.glb`'s
 size and each part's box.** The BOM's assembly view (`ui/src/BomView.jsx`) shows
 the board's top and bottom over the table and lights a row's parts on them; what
 it is handed is in `ecad-viewer/board-picture.ts`, a file of ours.
-`renderBoardPicture(canvas, { bottom })` of `<ecad-viewer>`
+`renderBoardPicture(canvas, { bottom, zoom, x, y })` of `<ecad-viewer>`
 (`ecad-viewer/ecad_viewer.ts`) draws the loaded board fitted to its outline
 (`picture_box`: `KicadPCB.bbox`, the Edge.Cuts box Fit frames, grown by 2% of its
 longer side so the outline's stroke stays inside) into a 2D canvas sized by CSS,
-through the path the board insets take: the board viewer's own scene and WebGL
-context, one frame through another camera copied out in the same task
+or, given `zoom`, `x` and `y`, that picture magnified `zoom` times from those
+shares across and down it (a pinch in the BOM), through the path the board insets
+take: the board viewer's own scene and WebGL context, one frame through another
+camera copied out in the same task
 (`render_board_view`, `viewers/board/board-view.ts`), so it draws while the
 element is hidden; the camera is the insets' (`inset_matrix`, `insets/camera.ts`),
 mirrored left to right for the bottom. The frame draws that side alone

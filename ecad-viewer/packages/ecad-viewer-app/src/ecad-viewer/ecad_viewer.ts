@@ -3,7 +3,7 @@ import { later } from "../base/async";
 import { traceable_uuid, type NetInstancePage } from "./net-tracking";
 import type { SchematicNetMembers } from "../viewers/schematic/net-highlight";
 import { listen } from "../base/events";
-import { BBox, Vec2 } from "../base/math";
+import { BBox, Matrix3, Vec2 } from "../base/math";
 import {
     CSS,
     CustomElement,
@@ -2880,30 +2880,41 @@ export class ECadViewer extends KCUIElement implements InputContainer {
      * (`picture_layers`), and `bottom` mirrored left to right. Drawn as a
      * board inset is: the board viewer's own scene through its own WebGL
      * context (`render_view`, board-view.ts), which works while this element
-     * is hidden. Returns the map from the board's millimetres to the
+     * is hidden. With `zoom` the canvas shows that picture magnified so
+     * many times, from the shares `x` across and `y` down it that stand at
+     * its top left corner. Returns the map from the board's millimetres to the
      * canvas's CSS pixels as `[a, b, c, d, e, f]` (x' = a·x + c·y + e,
      * y' = b·x + d·y + f, the order of a 2D context's `setTransform`), or
      * null when nothing was drawn.
      */
     public renderBoardPicture(
         canvas: HTMLCanvasElement,
-        { bottom = false }: { bottom?: boolean } = {},
+        {
+            bottom = false,
+            zoom = 1,
+            x = 0,
+            y = 0,
+        }: { bottom?: boolean; zoom?: number; x?: number; y?: number } = {},
     ): number[] | null {
         const viewer = this.#safe_board_viewer();
         if (!viewer?.board) return null;
         const box = picture_box(viewer.board);
         const layers = picture_layers(bottom);
         const camera = (w: number, h: number) =>
-            inset_matrix(
-                {
-                    center: box.center,
-                    zoom: Math.min(w / box.w, h / box.h),
-                    rotation: 0,
-                    mirror: bottom,
-                },
-                w,
-                h,
-            );
+            Matrix3.translation(-x * zoom * w, -y * zoom * h)
+                .scale_self(zoom, zoom)
+                .multiply_self(
+                    inset_matrix(
+                        {
+                            center: box.center,
+                            zoom: Math.min(w / box.w, h / box.h),
+                            rotation: 0,
+                            mirror: bottom,
+                        },
+                        w,
+                        h,
+                    ),
+                );
         const drawn = viewer.render_view(canvas, camera, {
             only: (name) => layers.has(name),
         });
