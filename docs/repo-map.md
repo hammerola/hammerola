@@ -743,6 +743,8 @@
 - `ui/src/pinchzoom.js` — a touchpad's pinch on a picture the browser draws
   itself: an SVG document, an image, a DXF's picture (`DocumentView.jsx`) and an
   image in the Files window (`files.jsx`), by the Gerbers' `wheelMove`
+- `ui/src/safaripinch.js` — Safari's gesture events passed on as the `wheel` with
+  `ctrlKey` that a pinch is in the other browsers, for every view of both pages
 - `ui/src/KicadView.jsx` — a KiCad DESIGN: the listed schematic, board and 3D
   model with one path minus the extension (`designKey`), one view per listed
   member — a `<ecad-viewer source-mode="host">` for the schematic and for the

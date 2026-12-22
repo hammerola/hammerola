@@ -88,6 +88,7 @@ import { BOM_TYPE } from './kicadbom.js';
 import KicadView, { designKey, DRAFT_MARK, viewOf } from './KicadView.jsx';
 import { fetchBody, loadBar, meter } from './loadbar.jsx';
 import { pinchBox, pinchZoom } from './pinchzoom.js';
+import { passPinches } from './safaripinch.js';
 import { css, MONO, SANS } from './style.jsx';
 
 /** A document the page does not draw, but one with a text file's extension,
@@ -377,6 +378,7 @@ function setUpSvg(frame) {
   root.style.margin = '0 auto';
   root.style.translate = '0 max(0px, calc(50vh - 50%))';
   pinchZoom(root, root);
+  passPinches(frame.contentDocument);
 }
 
 /** One document as elements, from what its holder knows: `documents` (the
