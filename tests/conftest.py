@@ -25,6 +25,7 @@ import threading
 os.environ.setdefault("HUB_ADMIN", "owner")
 
 import pytest  # noqa: E402  (must come after the env assignment above)
+from loguru import logger  # noqa: E402
 
 from harness import start_hub, stop_hub  # noqa: E402
 from process_limits import rlimits as _rlimits  # noqa: E402
@@ -359,6 +360,17 @@ def hub_factory(tmp_path, monkeypatch):
     finally:
         for instance in started:
             stop_hub(instance)
+
+
+@pytest.fixture
+def hub_warnings():
+    """What the hub writes to its own log at WARNING and above, one item a record."""
+    said = []
+    sink = logger.add(said.append, level="WARNING")
+    try:
+        yield said
+    finally:
+        logger.remove(sink)
 
 
 # --- Global-state guard: a pattern to copy, not code that runs ------------------------------

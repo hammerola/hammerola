@@ -269,7 +269,7 @@ def test_a_refused_push_calls_published_for_none_of_its_branches(
 
 
 def test_a_published_that_fails_warns_and_the_push_goes_through(
-        tmp_path):
+        tmp_path, hub_warnings):
     failing = recording_publisher(status=STATUS_FAILED,
                                   log="published() raised OSError: no route\n")
     hub = start_hub(tmp_path / "data", build_runner=picky_builder(),
@@ -283,6 +283,7 @@ def test_a_published_that_fails_warns_and_the_push_goes_through(
 
         assert pushed.returncode == 0, pushed.stderr
         assert "remote: published() raised OSError: no route" in pushed.stderr
+        assert "raised OSError: no route" in "".join(hub_warnings)
         assert ("remote: warning: published() for main did not finish "
                 "(failed); the push is in without it") in pushed.stderr
         assert latest(hub, "pub7") == sha
