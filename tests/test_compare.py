@@ -283,7 +283,8 @@ def test_the_log_names_both_revisions_even_when_the_comparison_said_nothing(
     assert log.splitlines()[0] == f"comparing {PID}: {OLD} -> {NEW}"
 
 
-def test_a_comparison_that_ends_badly_is_the_hub_s_own_problem(hub_factory):
+def test_a_comparison_that_ends_badly_is_the_hub_s_own_problem(
+        hub_factory, hub_warnings):
     """500, and not the 422 a broken push gets.
 
     Both revisions being compared were built and published by this hub: there is
@@ -302,6 +303,7 @@ def test_a_comparison_that_ends_badly_is_the_hub_s_own_problem(hub_factory):
     assert record["status"] == STATUS_CRASHED
     assert STATUS_CRASHED in record["error"]
     assert "the kernel died" in log
+    assert "the kernel died" in "".join(hub_warnings)
 
 
 def test_a_comparison_refused_by_a_full_queue_does_not_leave_a_job_queued(

@@ -229,6 +229,11 @@ BUILD_FAILURE_REASONS = {
 # nothing was built.
 VERSION_FAILURE_REASON = "version.py did not give the project's version"
 
+# How many of the last lines of a failed job's log the hub's own log repeats
+# (`_log_end`): room for a traceback or a gate's list of parts, without the
+# progress lines of a whole build.
+FAILURE_LOG_LINES = 40
+
 # The variables the hub sets in the environment of a build and of
 # `published()`, naming what they run for (SPEC 7.5). A revision is the commit's
 # sha, or `dev` for a draft.
@@ -1066,7 +1071,7 @@ class BuildQueue:
                 code = 500 if outcome.status == STATUS_LIMITS_ERROR else 422
                 logger.warning(
                     f"build {task.pid}/{task.commit} ({task.job_id}) "
-                    f"{outcome.status}: {reason}")
+                    f"{outcome.status}: {reason}{_log_end(outcome)}")
                 verdict = {"state": STATE_FAILED, "code": code,
                            "error": f"{reason} ({outcome.status})"}
         except PublishError as error:
@@ -1144,7 +1149,7 @@ class BuildQueue:
             else:
                 logger.warning(
                     f"published() {task.pid}/{task.revision} ({task.job_id}) "
-                    f"{outcome.status}")
+                    f"{outcome.status}{_log_end(outcome)}")
                 verdict = {
                     "state": STATE_FAILED,
                     "code": 422 if outcome.status == STATUS_FAILED else 500,
@@ -1224,7 +1229,7 @@ class BuildQueue:
                 # 422 would send somebody looking for a mistake in their model.
                 logger.warning(
                     f"compare {task.pid} {task.old} -> {task.new} "
-                    f"({task.job_id}) {outcome.status}")
+                    f"({task.job_id}) {outcome.status}{_log_end(outcome)}")
                 verdict = {
                     "state": STATE_FAILED, "code": 500,
                     "error": f"the comparison did not finish ({outcome.status})"}
@@ -1284,7 +1289,7 @@ class BuildQueue:
             else:
                 logger.warning(
                     f"{task.kind} {task.pid} {task.revision} ({task.job_id}) "
-                    f"{outcome.status}")
+                    f"{outcome.status}{_log_end(outcome)}")
                 verdict = {
                     "state": STATE_FAILED,
                     "code": 422 if outcome.status == STATUS_FAILED else 500,
@@ -1311,6 +1316,20 @@ class BuildQueue:
             logger.exception(
                 f"job {task.job_id}: could not record how the {task.kind} "
                 f"ended")
+
+
+def _log_end(outcome) -> str:
+    """The end of a failed job's log, to follow its status in the hub's own log.
+
+    What the status does not say is there: the child's last word
+    (`build failed: ...`), a traceback, or the runner's note. A log over the
+    capture ceiling keeps its head (`runner._Drain`), so the cause may be
+    missing from it, and the line says so. The hub's log is all an operator
+    with only `docker logs` can read.
+    """
+    lines = outcome.log.rstrip().splitlines()[-FAILURE_LOG_LINES:]
+    cut = " (cut at the size ceiling)" if outcome.log_truncated else ""
+    return f"; its log ends{cut}:\n" + "\n".join(lines)
 
 
 def _capped_log(log: str) -> bytes:

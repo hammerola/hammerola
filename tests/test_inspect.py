@@ -173,7 +173,7 @@ def test_latest_is_read_as_the_revision_it_points_at_and_dev_where_it_stands(
 
 
 def test_a_question_the_child_refuses_is_a_422_with_its_sentence_in_the_log(
-        hub_factory):
+        hub_factory, hub_warnings):
     def refusing(build_dir, *, pid, **kw):
         return replace(naming_inspector(build_dir, pid=pid, **kw),
                        status=STATUS_FAILED, log="inspectproc: no STEP\n")
@@ -183,6 +183,7 @@ def test_a_question_the_child_refuses_is_a_422_with_its_sentence_in_the_log(
     record, log, _job = finished(hub, measure(hub))
     assert record["state"] == STATE_FAILED and record["code"] == 422
     assert "inspectproc: no STEP" in log
+    assert "inspectproc: no STEP" in "".join(hub_warnings)
 
 
 # -- the seam to the child ---------------------------------------------------

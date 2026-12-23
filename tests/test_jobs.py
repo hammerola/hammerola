@@ -546,6 +546,26 @@ def test_the_build_log_is_handed_back_to_whoever_pushed(hub_factory):
     assert (hub.data / "jobs" / job_id / "log.txt").read_text() == builder.log
 
 
+def test_the_hubs_own_log_says_why_a_build_was_refused(hub_factory,
+                                                       hub_warnings):
+    """An operator with only `docker logs` sees the cause, not just the kind of
+    failure, and not the progress lines of the whole build either."""
+    cause = ("build failed: importing model.py failed (model.py:3): load() got "
+             "an unexpected keyword argument 'apart'")
+    builder = SwitchableBuilder()
+    builder.log = "first line\n" + "progress\n" * 500 + cause + "\n"
+    builder.fail = True
+    hub = hub_factory(build_runner=builder)
+
+    job_id = hub.publish_async("proj1", "abc123", good_build()).json()["job"]
+    hub.await_job(job_id)
+
+    [line] = [line for line in hub_warnings if job_id in line]
+    assert "the model or a gate refused the build" in line
+    assert cause in line
+    assert "first line" not in line
+
+
 def test_a_successful_build_keeps_its_log_too(hub):
     reply = hub.publish_async("proj1", "abc123", good_build())
     job_id = reply.json()["job"]
