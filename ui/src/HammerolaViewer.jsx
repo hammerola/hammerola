@@ -607,14 +607,14 @@ export function notesWith(map, key, text) {
 const NOT_MEASURED = 'not measured';
 
 /**
- * The verdict for a part no pair of STEP files came from, spelled as the hub
- * spells it (`cadbuild/comparescene.STATUSES`).
+ * The verdict for a part the two builds do not both have as a printable
+ * solid, spelled as the hub spells it (`cadbuild/comparescene.STATUSES`).
  *
- * The routine silence, unlike the one above: the two builds did not both
- * export the part, so nothing was fused or established. Hardware and mocks are
- * the everyday case, but a part `printable` in one revision and hardware or a
- * mock in the other lands here too, where one build did export a STEP. It is
- * quiet because most models carry several bought parts.
+ * The routine silence, unlike the one above: nothing was fused or
+ * established. Hardware and mocks are the everyday case, a hardware part whose
+ * STEP is there for download included, but a part `printable` in one revision
+ * and hardware or a mock in the other lands here too. It is quiet because most
+ * models carry several bought parts.
  *
  * Quiet is not `unchanged`: it is never counted as a part that came out the
  * same, so "identical" is said about the compared parts and states how many of
@@ -632,8 +632,8 @@ const NOT_COMPARED = 'not compared';
  * A constant, so a test can hold it to the hub's own sentence for the same row
  * (`cadbuild/comparescene._uncovered_line`).
  */
-const NOT_COMPARED_WHY = 'the two builds did not both export it as STEP,'
-  + ' so nothing was fused — hardware and mocks most often';
+const NOT_COMPARED_WHY = 'the two builds do not both have it as a printable'
+  + ' solid, so nothing was fused — hardware and mocks most often';
 
 /**
  * Whether a row is one the reader may safely meet last.
@@ -5237,7 +5237,7 @@ export default class HammerolaViewer extends React.Component {
         // very positions a pose and `sweep` stand at.
         step: 'any',
         value,
-        valueLabel: `${value.toFixed(1)}${joint.type === 'revolute' ? '°' : ' mm'}`,
+        valueLabel: `${value.toFixed(1)}${{ revolute: '°', explode: ' %' }[joint.type] ?? ' mm'}`,
         onChange: (e) => this.setJointValues({
           ...motion.values, [joint.id]: parseFloat(e.target.value) }),
       };

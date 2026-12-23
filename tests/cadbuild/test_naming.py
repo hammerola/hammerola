@@ -154,10 +154,11 @@ def test_a_minimal_catalogue_reads():
     read = read_catalogue(Model({"body": entry()}))
     assert list(read) == ["body"]
     assert read["body"]["kind"] == "printable"
-    # Normalised to the same five keys whatever the entry left out, so nothing
+    # Normalised to the same six keys whatever the entry left out, so nothing
     # downstream has to ask whether a key is there -- `views._read_reference`
     # routes on `mesh is None` and would see no key at all on a solid entry.
-    assert set(read["body"]) == {"shape", "mesh", "kind", "color", "note"}
+    assert set(read["body"]) == {"shape", "mesh", "kind", "color", "note",
+                                  "export"}
     assert read["body"]["color"] is None and read["body"]["note"] is None
     assert read["body"]["mesh"] is None
 
@@ -371,6 +372,26 @@ def test_printable_keys_are_the_printable_ones_in_order():
     assert printable_keys(read) == ["lid", "base"]
 
 
+def test_export_is_read_on_hardware_and_defaults_to_false():
+    read = read_catalogue(Model({"device": entry("hardware", export=True),
+                                 "screw": entry("hardware")}))
+    assert read["device"]["export"] is True
+    assert read["screw"]["export"] is False
+
+
+@pytest.mark.parametrize("kind", ("printable", "mock"))
+def test_export_is_refused_on_what_is_not_hardware(kind):
+    message = refusal({"body": entry(kind, export=True)})
+    assert "'body'" in message and '"export": True' in message
+    assert f"{kind!r} part" in message
+
+
+@pytest.mark.parametrize("value", ("yes", 1, None))
+def test_export_must_be_a_bool(value):
+    message = refusal({"device": entry("hardware", export=value)})
+    assert "'device'" in message and "not a bool" in message
+
+
 def test_an_unknown_record_key_is_said_out_loud(capsys):
     """A misspelt "colour" leaves the part painted by the palette and would
     otherwise say nothing at all. A warning rather than an error, because this
@@ -378,7 +399,7 @@ def test_an_unknown_record_key_is_said_out_loud(capsys):
     read_catalogue(Model({"body": entry(colour="#ff0000", qty=4)}))
     printed = capsys.readouterr().out
     assert "'colour'" in printed and "'qty'" in printed
-    assert "Known keys: color, kind, mesh, note, shape" in printed
+    assert "Known keys: color, export, kind, mesh, note, shape" in printed
 
 
 # --------------------------------------------------------------------------

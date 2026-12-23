@@ -925,6 +925,16 @@ class Viewer {
     // paints; the single paint that follows the batch renders the final state once.
     if (this._suppressUpdate) return;
 
+    // HAMMEROLA'S PATCH: the ortho eye, back out of the model where the turns
+    // since the last frame carried it in (`Camera.keepOutside`). First of all,
+    // so everything below reads the eye this frame is drawn from.
+    if (this.bbox) {
+      this.rendered.camera.keepOutside(
+        this.rendered.controls.getTarget(),
+        this.bbox.center(),
+      );
+    }
+
     // HAMMEROLA'S PATCH: this frame is starting, so whatever is positioned
     // against the camera gets its chance before the scene is drawn rather than
     // one frame late. See the field's declaration for why it exists at all.
@@ -1068,9 +1078,12 @@ class Viewer {
     }
     this.cadTools.update();
 
-    this.rendered.directLight.position.copy(
-      this.rendered.camera.getCamera().position,
-    );
+    // HAMMEROLA'S PATCH: `Camera.lightPosition`, not the eye itself.
+    if (this.bbox) {
+      this.rendered.directLight.position.copy(
+        this.rendered.camera.lightPosition(this.bbox.center()),
+      );
+    }
 
     if (
       this.lastBbox != null &&

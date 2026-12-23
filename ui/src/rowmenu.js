@@ -118,9 +118,9 @@ export function rowMenu(s, deps) {
    * against the build's own directory (`fileHref`), so middle-click and "save
    * link as" work.
    *
-   * Both empty cases say so: a part that is not printed has no files, and a
-   * build may ship none. A row with no key lands on the same sentence through
-   * `partRecord` answering `null`.
+   * Both empty cases say so: a part nothing was exported for has no files,
+   * and a build may ship none. A row with no key lands on the same sentence
+   * through `partRecord` answering `null`.
    *
    * Read off `files`, not `kind` (`_catalogue` keeps them consistent, but
    * `files` is what names the files). `preview` is not read: see `fileList`.
@@ -131,7 +131,7 @@ export function rowMenu(s, deps) {
   const fileRows = (key) => {
     if (!anyDownloads) return [mi('No files in this build', '', () => {}, 'said')];
     const files = fileList(partRecord(catalogue, key));
-    if (!files.length) return [mi('No files for this part', 'not a printable', () => {}, 'said')];
+    if (!files.length) return [mi('No files for this part', 'nothing exported for it', () => {}, 'said')];
     return files.map((f, at) => ({
       ...mi(f.ext.toUpperCase(), f.file, () => {}, at === 0 ? 'top' : '', fileHref(f.file, filesKey)),
       bambu: f.ext.toUpperCase() === BAMBU_FORMAT, bambuStyle: 'padding:7px 4px',

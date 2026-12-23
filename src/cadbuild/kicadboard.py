@@ -199,7 +199,8 @@ class Board:
     footprints: dict
     # The laminate (a cq.Shape) and the meshes, in the board frame:
     # {name: (vertices, faces, normals, "#rrggbb")}, `name` being
-    # `parts_<rrggbb>` (the quantised colour), `mask`, `copper` or `silk`.
+    # `parts_<rrggbb>` (the quantised colour), `parts_apart_<rrggbb>` (the
+    # parts `load` kept apart), `mask`, `copper` or `silk`.
     laminate: object = dataclasses.field(repr=False)
     meshes: dict = dataclasses.field(repr=False)
     # What `records(copper="pads")` is cut from, or None when the GLB has no
@@ -220,6 +221,9 @@ class Board:
           `<prefix>_mask`, `<prefix>_copper`, `<prefix>_silk`
                                      the board's layers, `mock`, KiCad's colours;
           `<prefix>_parts_<rrggbb>`  the fitted parts, merged by colour, `mock`;
+          `<prefix>_parts_apart_<rrggbb>`
+                                     the parts `load` was asked to keep apart,
+                                     merged by colour the same way, `mock`;
           `<prefix>_solder`          the solder of every part in `solder`,
                                      `mock`, none when it is empty.
 
@@ -281,9 +285,11 @@ class Board:
         return (*_joined([_on_board(*_merged(*outer), edge), walls]), color)
 
 
-def load(path, solder=False):
+def load(path, solder=False, apart=()):
     """The board at `path`, relative to the project root, exported now; with
-    its `solder` drawn when `solder` is true, else none."""
+    its `solder` drawn when `solder` is true, else none. The parts whose
+    references are in `apart` go into records of their own,
+    `parts_apart_<rrggbb>`, so that a model can give them a colour of its own."""
     url = os.environ.get(kicadcli.URL_ENV)
     if not url:
         raise BuildError(
@@ -312,7 +318,7 @@ def load(path, solder=False):
         (Path(scratch) / "board.step").write_bytes(step)
         laminate = cq.importers.importStep(str(Path(scratch) / "board.step")).val()
     thickness = laminate.BoundingBox().zlen
-    meshes, bounds, through, pads, metal = _scene(glb, thickness)
+    meshes, bounds, through, pads, metal = _scene(glb, thickness, frozenset(apart))
     tree = _sexpr(source.read_text(encoding="utf-8", errors="replace"))
     footprints, filled, holes, fitted = {}, [], [], []
     for found in _footprints(tree):
@@ -803,8 +809,9 @@ def _walls(vertices, faces, normals, laminate, board):
                                    np.repeat(np.where(up, 1.0, -1.0), 4)[:, None] * [0, 0, 1])])
 
 
-def _scene(glb, thickness):
-    """The GLB's parts and layers in the board frame.
+def _scene(glb, thickness, apart=frozenset()):
+    """The GLB's parts and layers in the board frame, the parts whose
+    references are in `apart` in `parts_apart_<rrggbb>` records of their own.
 
     -> ({name: (vertices, faces, normals, "#rrggbb")}, {reference: bounds},
     the copper's faces that run through the laminate (`_through`) or None
@@ -880,7 +887,7 @@ def _scene(glb, thickness):
             if "material" in primitive and metals[primitive["material"]]:
                 metal.setdefault(top, []).append((vertices, faces))
             color = _quantised(_srgb(color))
-            record = f"parts_{color[1:]}"
+            record = f"{'parts_apart' if top in apart else 'parts'}_{color[1:]}"
             colors[record] = color
             parts.setdefault(record, []).append(piece)
             low, high = vertices.min(axis=0), vertices.max(axis=0)

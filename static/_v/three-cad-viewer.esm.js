@@ -11876,6 +11876,11 @@ const _cullCenter = new THREE.Vector3();
 const _cullEdge = new THREE.Vector3();
 const _cullRight = new THREE.Vector3();
 const _cullBox = new THREE.Box3();
+/** The distance from the origin to the farthest corner of `box`. */
+function farthestCorner(box) {
+    const { min, max } = box;
+    return Math.hypot(Math.max(Math.abs(min.x), Math.abs(max.x)), Math.max(Math.abs(min.y), Math.abs(max.y)), Math.max(Math.abs(min.z), Math.abs(max.z)));
+}
 /**
  * HAMMEROLA'S PATCH: whether a solid's cut can be capped. The stencil passes
  * count back faces against front faces along each pixel, which reads "inside"
@@ -12515,6 +12520,23 @@ class Clipping extends THREE.Group {
                 const planeHit = capped !== null && this.clipPlanes[cap.index].intersectsBox(capped);
                 unit.stencilGroups[k].visible = planeHit;
                 cap.visible = planeHit;
+                // HAMMEROLA'S PATCH: a cap quad is centred where the origin projects
+                // onto its plane and is sized once, from the box of the scene as
+                // rendered. A joint or a move carries a solid out of that box, and the
+                // part of its section past the quad's edge would be left unfilled, so
+                // the quad grows until it reaches the solid's farthest corner. Only
+                // ever grown, since a larger quad still fills only where the stencil
+                // marks a cut, and only by doubling: the hatch (ui/src/viewport/
+                // hatch.js) picks its period in power-of-two steps of the quad, so a
+                // doubled quad keeps the pitch every other cut face has.
+                if (planeHit) {
+                    const reach = 2 * farthestCorner(capped);
+                    if (!(cap.size > 0))
+                        cap.size = reach;
+                    else
+                        while (cap.size < reach)
+                            cap.size *= 2;
+                }
             }
         }
     }
@@ -16993,6 +17015,51 @@ class Camera {
         this.pCamera.far =
             eye.distanceTo(new THREE.Vector3(...centre)) + 100 * radius;
         this.pCamera.updateProjectionMatrix();
+    }
+    /**
+     * HAMMEROLA'S PATCH: under ortho, keep the eye outside the model. Once
+     * `centre`, the middle of the model, is less than half of `camera_distance`
+     * ahead of the eye, slide the eye and `target` (the controls' own, written in
+     * place) back along the view axis until it is `camera_distance` ahead. A
+     * no-op under perspective, where the eye's depth is the zoom.
+     *
+     * The ortho eye stands a constant distance from the target, not from the
+     * model, and a turn about a point beside the target carries their sideways
+     * offset into depth. Nothing carries it back, so over several turns the eye
+     * comes to the model and the near plane cuts it. An ortho picture does not
+     * depend on the eye's depth, so the slide does not show.
+     */
+    keepOutside(target, centre) {
+        if (!this.ortho)
+            return;
+        const { view, ahead } = this._ahead(centre);
+        if (ahead >= this.camera_distance / 2)
+            return;
+        const slide = view.multiplyScalar(ahead - this.camera_distance);
+        this.oCamera.position.add(slide);
+        target.add(slide);
+    }
+    /**
+     * HAMMEROLA'S PATCH: where the light that follows the camera stands: at the
+     * eye, and under ortho as deep as an eye `camera_distance` in front of
+     * `centre`, the middle of the model. The light shines from there to the
+     * origin, so at the eye itself its direction would jump with every slide of
+     * `keepOutside`.
+     */
+    lightPosition(centre) {
+        const at = this.camera.position.clone();
+        if (!this.ortho)
+            return at;
+        const { view, ahead } = this._ahead(centre);
+        return at.addScaledVector(view, ahead - this.camera_distance);
+    }
+    /** The ortho camera's view axis, and how far along it `centre` is from the eye. */
+    _ahead(centre) {
+        const view = this.oCamera.getWorldDirection(new THREE.Vector3());
+        const ahead = new THREE.Vector3(...centre)
+            .sub(this.oCamera.position)
+            .dot(view);
+        return { view, ahead };
     }
     /**
      * Remove assets.
@@ -30256,6 +30323,12 @@ class Viewer {
             // paints; the single paint that follows the batch renders the final state once.
             if (this._suppressUpdate)
                 return;
+            // HAMMEROLA'S PATCH: the ortho eye, back out of the model where the turns
+            // since the last frame carried it in (`Camera.keepOutside`). First of all,
+            // so everything below reads the eye this frame is drawn from.
+            if (this.bbox) {
+                this.rendered.camera.keepOutside(this.rendered.controls.getTarget(), this.bbox.center());
+            }
             // HAMMEROLA'S PATCH: this frame is starting, so whatever is positioned
             // against the camera gets its chance before the scene is drawn rather than
             // one frame late. See the field's declaration for why it exists at all.
@@ -30363,7 +30436,10 @@ class Viewer {
                 this._depthPeeling.render(this.rendered.scene, this.rendered.camera.getCamera(), this.rendered.nestedGroup);
             }
             this.cadTools.update();
-            this.rendered.directLight.position.copy(this.rendered.camera.getCamera().position);
+            // HAMMEROLA'S PATCH: `Camera.lightPosition`, not the eye itself.
+            if (this.bbox) {
+                this.rendered.directLight.position.copy(this.rendered.camera.lightPosition(this.bbox.center()));
+            }
             if (this.lastBbox != null &&
                 (this.lastBbox.needsUpdate || this.bboxNeedsUpdate)) {
                 console.debug("updated bbox");

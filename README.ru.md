@@ -124,7 +124,7 @@ mkdir -p ~/.local/bin
 curl -fsSL <hub>/start/hammerola -o ~/.local/bin/hammerola && chmod +x ~/.local/bin/hammerola
 hammerola login <hub>   # once per machine; the personal token is prompted for (the hub's
                         # page, account menu, Personal token), then the agent
-                        # instructions go into ~/.claude/skills/hammerola/
+                        # instructions go into ~/.claude/skills/hammerola*/
 ```
 
 Инструкции — это каталог: короткий `SKILL.md`, который агент держит перед
@@ -427,10 +427,12 @@ def checks():
   двойник, которого не допускает всё устройство инструмента; а плита такую
   запись не примет, ведь на плите никакого «на месте» нет. Ссылка или группа
   может нести и `"joint"` — `checklib.revolute` поворачивает её в градусах
-  вокруг оси, `checklib.slider` сдвигает в миллиметрах, — и вьювер даёт виду по
+  вокруг оси, `checklib.slider` сдвигает в миллиметрах, `checklib.explode`
+  разносит каждую запись, на которой стоит, по её собственному вектору,
+  `EXPLODE.by((0, 0, 30))`, в процентах от него, — и вьювер даёт виду по
   ползунку на шарнир, а `"poses"` вида — именованные положения. Ноль — там, куда
   деталь ставит `at`, и именно это положение проверяет каждый гейт; `checks()`
-  прогоняет тот же шарнир по всему ходу.
+  прогоняет шарнир или ползун по всему ходу.
 * **`checks()` выполняется на хабе, и заведомо пустую отвергают.** Сборка
   считает проверки в исходнике самой функции и отвергает тело, в котором нет ни
   assert, ни raise, ничего, что наполняло бы возвращаемый список, и даже ни
@@ -558,7 +560,7 @@ Assembly рисует над таблицей верх и низ платы, п�
 такой случай даёт 422 с именем записи, и ничего не пропускается втихую. Полные
 правила вместе со строками `kicad-cli` для герберов и системой координат, в
 которой `kicadboard` ставит плату, написаны для агента, который раскладывает проект:
-`skill/references/documents.md` и `skill/references/boards.md`.
+`skills/hammerola/references/documents.md` и `skills/hammerola/references/boards.md`.
 
 ## Запуск хаба
 

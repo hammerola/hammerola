@@ -729,8 +729,8 @@ def test_a_part_nothing_ever_measured_is_published_as_not_compared():
     # The reason is the whole content of the row: the status alone says nobody
     # looked and not why nobody would.
     assert made["reference_spacer"]["reason"] == (
-        "the two builds did not both export it as STEP, so nothing was fused "
-        "-- hardware and mocks most often")
+        "the two builds do not both have it as a printable solid, so nothing "
+        "was fused -- hardware and mocks most often")
     # No volumes on it, like every other row nothing was measured for.
     assert made["reference_spacer"]["added_mm3"] == 0.0
     assert made["reference_spacer"]["removed_mm3"] == 0.0
@@ -749,18 +749,18 @@ def test_the_reason_is_true_of_a_part_that_changed_KIND_between_revisions():
     DID EXPORT A STEP FOR, and the sentence must not give "hardware and mocks
     have no geometry of ours" as the reason.
 
-    What is true of every row that carries the word is that no PAIR of files
-    came from the two builds, so nothing was fused -- which is what the sentence
-    leads with, hardware and mocks following as the example they are. The
-    order is asserted rather than the wording, because the wording is prose and
-    the order is the claim.
+    What is true of every row that carries the word is that the two builds do
+    not both have the part as a printable solid, so nothing was fused -- which
+    is what the sentence leads with, hardware and mocks following as the
+    example they are. The order is asserted rather than the wording, because
+    the wording is prose and the order is the claim.
     """
     made = rows(summary({}, ["body", "bushing"], ["body", "bushing"],
                         covered={"body"}))
 
     reason = made["bushing"]["reason"]
     assert made["bushing"]["status"] == "not compared"
-    assert "did not both export it as STEP" in reason
+    assert "do not both have it as a printable solid" in reason
     assert "nothing was fused" in reason
     # The example comes after the definition and is marked as the usual case
     # rather than as the rule.

@@ -30,6 +30,8 @@ def build(tmp_path):
     directory = tmp_path / "build"
     directory.mkdir()
     shutil.copy(FIXTURE, directory / "assembled.json")
+    # No printable, hence no STEP: the build's own record of what is one.
+    (directory / "meta.json").write_text('{"parts": {}}', encoding="utf-8")
     return directory
 
 
@@ -52,8 +54,9 @@ def test_a_measurement_prints_its_answer_and_a_refusal_is_a_failure(build):
                           view="assembled", parts=("plate", "reference_spacer"),
                           limits=BUILD_LIMITS)
     assert outcome.status == STATUS_OK, outcome.log
-    assert "method: the view's mesh -- the revision holds no STEP of plate " \
-           "and reference_spacer (only a printable solid has one)" in outcome.log
+    assert "method: the view's mesh -- plate and reference_spacer are not " \
+           "printable solids (only a printable solid is measured on its " \
+           "STEP)" in outcome.log
     assert "distance: " in outcome.log
 
     refused = run_inspect(build, pid="p", kind=INSPECT_MEASURE, view="print",

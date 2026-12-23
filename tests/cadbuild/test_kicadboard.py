@@ -90,6 +90,44 @@ def test_without_solder_asked_for_a_board_has_none_and_no_record(tmp_path, monke
     assert not any(key.endswith("_solder") for key in board.records("amp"))
 
 
+def test_the_parts_named_apart_get_records_of_their_own(loaded, tmp_path, monkeypatch):
+    """`apart` moves the named parts, and nothing else, out of the
+    `parts_<rrggbb>` records into `parts_apart_<rrggbb>`, merged by colour the
+    same way; the board loses and doubles no triangle of its parts."""
+    import numpy as np
+
+    board, _, _ = loaded
+    (tmp_path / "kicad").mkdir()
+    shutil.copyfile(BOARD, tmp_path / PATH)
+    with KicadStub(ANSWERS) as stub:
+        monkeypatch.setenv(URL_ENV, stub.url)
+        paths.set_project_root(tmp_path)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                split = kicadboard.load(PATH, apart=["R1"])
+        finally:
+            paths.set_project_root(None)
+
+    def faces(meshes, group):
+        return sum(len(faces) for name, (_, faces, _, _) in meshes.items()
+                   if re.fullmatch(group + "_[0-9a-f]{6}", name))
+
+    apart = {name: mesh for name, mesh in split.meshes.items()
+             if name.startswith("parts_apart_")}
+    bounds = np.array(board.footprints["R1"].bounds)
+    assert apart
+    for name, (vertices, _, _, color) in apart.items():
+        assert color == "#" + name[-6:]
+        assert ((vertices >= bounds[:3] - 1e-6) & (vertices <= bounds[3:] + 1e-6)).all(), name
+    # The whole of R1: its records span its bounds, which are drawn from all of its pieces.
+    every = np.vstack([vertices for vertices, _, _, _ in apart.values()])
+    assert np.allclose(every.min(axis=0), bounds[:3]) and np.allclose(every.max(axis=0), bounds[3:])
+    assert (faces(split.meshes, "parts") + faces(split.meshes, "parts_apart")
+            == faces(board.meshes, "parts"))
+    records = split.records("amp")
+    assert all(records[f"amp_{name}"]["kind"] == "mock" for name in apart)
+
+
 def test_the_two_exports_run_side_by_side(tmp_path, monkeypatch):
     """Each export waits until the other has started: one after the other,
     the first would wait out its timeout."""

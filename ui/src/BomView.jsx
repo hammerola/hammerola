@@ -57,7 +57,9 @@
 //     of the board faded, of the row under the pointer fainter, the placed
 //     ones filled green (`partLooks` in kicadbom.js). The pictures are sized
 //     again when the band or that box changes size, and drawn again once they
-//     are and when the theme changes;
+//     are and when the theme changes. A pinch on a touchpad magnifies a
+//     picture about the pointer, and a two-finger swipe then moves it; over a
+//     picture showing the whole board the swipe scrolls the rows;
 //   * a row under the pointer lights its parts; a click on a row, not on a
 //     designator, a datasheet or a checkbox, selects it, a second click puts it
 //     out. A click on a part in a picture selects the row that holds it as the
@@ -72,9 +74,10 @@
 
 import React from 'react';
 
+import { wheelMove } from './gerber.js';
 import {
   amountText, BOM_COLUMNS, BOM_SORT, bomFilters, boardPoint, bomParts, bomTable, bomTotal, entryOrder, insideOutline,
-  NO_FILTER, nextSort, partLooks, pictureSize, sumText,
+  NO_FILTER, nextSort, partLooks, pictureSize, pictureView, sumText, WHOLE,
 } from './kicadbom.js';
 import { datasheetDocument } from './kicadsheets.js';
 import { btn, CHECK, OFF, ON_ACCENT_EDGE, SEGMENTED, SUNKEN } from './panelstyle.js';
@@ -197,14 +200,16 @@ export default class BomView extends React.Component {
       query: '', excluded: NO_FILTER, grouped: true, sort: BOM_SORT, popup: null, byCount: false,
       assembly: false, frame: null, selected: null, hovered: null, marks: readAssembly(props.pid, props.design),
     };
-    // The assembly view's band, each side's picture and overlay by name, the
-    // map from the board to each picture its last drawing gave (the board
-    // element's `renderBoardPicture`), the parts' boxes it was drawn with, and
-    // what watches the band's and the scrolling box's sizes and the theme
-    // while the band is on screen.
+    // The assembly view's band, each side's picture and overlay by name, what
+    // of the board each picture shows (`pictureView`), the map from the board
+    // to each picture its last drawing gave (the board element's
+    // `renderBoardPicture`), the parts' boxes it was drawn with, and what
+    // watches the band's and the scrolling box's sizes and the theme while the
+    // band is on screen.
     this.band = null;
     this.pictures = {};
     this.overlays = {};
+    this.views = Object.fromEntries(SIDES.map(([name]) => [name, WHOLE]));
     this.affines = {};
     this.boxes = [];
     this.watch = [];
@@ -225,6 +230,9 @@ export default class BomView extends React.Component {
     }]));
     this.setOverlay = Object.fromEntries(SIDES.map(([name]) => [name, (node) => {
       this.overlays[name] = node;
+      // Not React's `onWheel`, whose listener is passive: the browser would
+      // zoom the whole page.
+      if (node) node.addEventListener('wheel', (event) => this.wheel(name, event), { passive: false });
     }]));
     // The open filter's card and its column's funnel, which a press outside of
     // closes it.
@@ -296,16 +304,30 @@ export default class BomView extends React.Component {
     if (next && !(now && now.width === next.width && now.height === next.height)) this.setState({ frame: next });
   }
 
-  /** Both sides of the board drawn by its element into their pictures, with
-   *  the parts' boxes as it has them now, and their parts lit over them. */
+  /** Both sides of the board drawn (`drawPicture`), with the parts' boxes as
+   *  its element has them now. */
   drawPictures() {
-    const { board } = this.props;
-    this.boxes = board.getFootprintBoxes();
-    for (const [name, bottom] of SIDES) {
-      const picture = this.pictures[name];
-      this.affines[name] = picture ? board.renderBoardPicture(picture, { bottom }) : null;
-      this.paint(name);
-    }
+    this.boxes = this.props.board.getFootprintBoxes();
+    SIDES.forEach(([name]) => this.drawPicture(name));
+  }
+
+  /** What side `name` shows of the board drawn by the board's element into its
+   *  picture, and its parts lit over it. */
+  drawPicture(name) {
+    const picture = this.pictures[name];
+    this.affines[name] = picture
+      ? this.props.board.renderBoardPicture(picture, { bottom: name === 'Bottom', ...this.views[name] }) : null;
+    this.paint(name);
+  }
+
+  /** A wheel event over side `name`, as a touchpad means it (`wheelMove`). */
+  wheel(name, event) {
+    const view = this.views[name];
+    if (!event.ctrlKey && view.zoom === 1) return;
+    event.preventDefault();
+    const { left, top, width, height } = event.currentTarget.getBoundingClientRect();
+    this.views[name] = pictureView(view, wheelMove(event), event.clientX - left, event.clientY - top, width, height);
+    this.drawPicture(name);
   }
 
   /** The overlay of side `name`: each of its parts that is lit (`looks`), in

@@ -300,6 +300,43 @@ ecad: ecad-viewer/node_modules/.package-lock.json ## Build the vendored KiCad vi
 			&& mv -f "$$tmp" $(UI_OUT)/$$f || exit 1; \
 	done
 
+# The scan skill's `pcl`, cross-built for the machines agents run on — macOS on Apple
+# silicon, Linux x86_64 (glibc 2.28 and newer), Windows x86_64 — into the skill it is
+# served with. Committed with its sources in one commit, as the viewers' output is: a
+# build from scratch gives the macOS and Windows binaries new bytes (a fresh LC_UUID, the
+# PE timestamp), so a build in the image would move the skill's digest whenever the build
+# cache is cold. `bin/SOURCES.sha256` names the sources the binaries were built from, and
+# a test holds it to them. Runs in docker on the host `docker` talks to, one target at a
+# time; the image is pinned by digest. The build lands in a temporary directory outside
+# the skill and replaces bin/ only once the container has succeeded and every target has
+# given its binary. `docker run` ends the pipe, so its status is the pipe's without
+# pipefail, which /bin/sh may lack.
+PCL_DIR     := skills/hammerola-scan/pcl
+PCL_BIN     := skills/hammerola-scan/bin
+PCL_IMAGE   := ghcr.io/rust-cross/cargo-zigbuild@sha256:e98041d7748fa23021dc2ceabd710cf86548bdec7e934da7cc6c152f15566e69
+PCL_TARGETS := aarch64-apple-darwin x86_64-unknown-linux-gnu.2.28 x86_64-pc-windows-gnu
+PCL_SOURCES := Cargo.toml Cargo.lock $(sort $(notdir $(wildcard $(PCL_DIR)/*.rs)))
+
+.PHONY: pcl
+pcl: ## Cross-build the scan skill's pcl into skills/hammerola-scan/bin/ (docker)
+	tmp=$$(mktemp -d) || exit 1; trap 'rm -rf "$$tmp"' EXIT; \
+	tar -C $(PCL_DIR) -cf - $(PCL_SOURCES) \
+		| docker run --rm -i --init --name hammerola-pcl-$$$$ $(PCL_IMAGE) sh -c '\
+			set -e; mkdir /p; cd /p; tar -xf -; \
+			rustup target add x86_64-unknown-linux-gnu x86_64-pc-windows-gnu >&2; \
+			for t in $(PCL_TARGETS); do cargo zigbuild --release --locked --target $$t >&2; done; \
+			cd target && tar -cf - */release/pcl */release/pcl.exe' > "$$tmp/pcl.tar" \
+		|| { echo "make pcl: the build failed" >&2; exit 1; }; \
+	tar -C "$$tmp" -xf "$$tmp/pcl.tar" || exit 1; \
+	for t in $(PCL_TARGETS); do \
+		t=$${t%%.*}; \
+		f=$$(ls "$$tmp/$$t/release/pcl" "$$tmp/$$t/release/pcl.exe" 2>/dev/null); \
+		test -n "$$f" || { echo "make pcl: the build gave no pcl for $$t" >&2; exit 1; }; \
+		mkdir -p "$$tmp/out/$$t" && mv $$f "$$tmp/out/$$t/" || exit 1; \
+	done; \
+	(cd $(PCL_DIR) && shasum -a 256 $(PCL_SOURCES)) > "$$tmp/out/SOURCES.sha256" \
+		&& rm -rf $(PCL_BIN) && mv "$$tmp/out" $(PCL_BIN)
+
 # The hub's projects with this checkout's browser files, before a deploy: /_v/* from
 # static/_v/ (its committed assets and what the three targets above build), everything
 # else from the hub at HUB_URL — the environment's, else a plain `HUB_URL=` line in

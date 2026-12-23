@@ -4,8 +4,8 @@
  * the views, of which the `print` view's beds count (`plates`).
  *
  * `downloadsView` answers `anyDownloads`, which the model page's row menu's
- * file rows need to tell "this build ships nothing" from "this part is not a
- * printable" (rowmenu.js).
+ * file rows need to tell "this build ships nothing" from "nothing was
+ * exported for this part" (rowmenu.js).
  *
  * `fileHref` is exported because the row menu and the bed rows build their
  * links with it; one spelling of the address keeps files from downloading

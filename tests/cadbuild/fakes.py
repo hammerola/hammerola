@@ -292,21 +292,23 @@ def is_mesh(obj):
     return isinstance(obj, Mesh) or hasattr(obj, "vertex_normals")
 
 
-def catalogue(**kinds):
+def catalogue(*, exported=(), **kinds):
     """A read catalogue: `catalogue(lid="printable", screw="hardware")`.
 
     Every entry gets a part of its own standing at the origin. Where a test
     cares where a part stands it passes the object instead of the kind:
     `catalogue(lid=("printable", part(x=50)))`. A `Mesh` (or a real trimesh) passed that way lands
     under `mesh` rather than under `shape`, which is where `read_catalogue` puts
-    one -- `catalogue(scan=("mock", Mesh()))`.
+    one -- `catalogue(scan=("mock", Mesh()))`. The keys named in `exported` carry
+    `"export": True`.
     """
     read = {}
     for key, value in kinds.items():
         kind, obj = value if isinstance(value, tuple) else (value, part())
         mesh = obj if is_mesh(obj) else None
         read[key] = {"shape": None if mesh is not None else obj, "mesh": mesh,
-                     "kind": kind, "color": None, "note": None}
+                     "kind": kind, "color": None, "note": None,
+                     "export": key in exported}
     return read
 
 

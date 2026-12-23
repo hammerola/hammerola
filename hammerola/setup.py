@@ -1,7 +1,7 @@
 """`hammerola login` and `hammerola create` — the two things done once.
 
 `login` answers WHERE and AS WHOM for every model directory on the machine,
-and installs the skill from that hub; `create` answers WHICH PROJECT for one
+and installs the skills from that hub; `create` answers WHICH PROJECT for one
 directory.
 
 Neither publishes. The id is minted locally (SPEC §3.1). `create` reaches the
@@ -56,7 +56,7 @@ SLUG_DISAGREEMENT = (
 
 
 def login(args) -> int:
-    """Ask where and as whom, check it, store it, install the skill. -> exit code.
+    """Ask where and as whom, check it, store it, install the skills. -> exit code.
 
     A password proxy in front of the hub (Traefik basicAuth and the like) is
     noticed, not configured: `/start` asked with no credentials answers 401,
@@ -158,11 +158,11 @@ def _token() -> str:
     return token
 
 
-# Said under a refusal of the skill's install that follows a stored login, so
+# Said under a refusal of the skills' install that follows a stored login, so
 # the reader does not run `login` and type the password again.
 SKILL_NOT_INSTALLED = (
-    "  The login above is saved; only the skill is not installed. Once that is "
-    "fixed,\n  `hammerola skill update` installs it.")
+    "  The login above is saved; only the skills are not installed. Once that is "
+    "fixed,\n  `hammerola skill update` installs them.")
 
 
 _NOTHING_TO_READ = (

@@ -15,8 +15,8 @@ data/
 tests/
 .gitea/
 # ROOT-LEVEL .md files only — AGENTS.md, CLAUDE.md, README.md, README.ru.md — because `*` does
-# not cross a `/` here (see the note at the top). `skill/SKILL.md` and the reference
-# files in `skill/references/` are therefore NOT excluded, and must not be: the hub
+# not cross a `/` here (see the note at the top). `skills/<name>/SKILL.md` and the reference
+# files in `skills/<name>/references/` are therefore NOT excluded, and must not be: the hub
 # packs that whole directory into /start/skill.tar.gz, and
 # ci/smoke.py's check (g) fails the gate if it is missing from the image. Do not
 # "fix" this line into `**/*.md`.
@@ -84,3 +84,7 @@ static/_v/hammerola*
 viewer/
 # The vendored KiCad viewer, for the same reason.
 ecad-viewer/
+# pcl's build output in a workstation's checkout: `COPY skills/ skills/` would carry it
+# into the image, and the hub refuses to serve a skill holding it.
+skills/hammerola-scan/pcl/target/
+skills/hammerola-scan/pcl/.target/

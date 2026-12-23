@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """parts() -- the catalogue, and the ONE place a model's geometry lives.
 
-The key of an entry IS the part's identity. It is the file stem a printable is
-exported under, the label the viewer's tree shows, the name a view points at,
-and the key everything about the part is filed under in meta.json. Nothing
-anywhere works out what a part is from its shape or from a string that looks
-like its name.
+The key of an entry IS the part's identity. It is the file stem a printable (or
+an exported hardware part) is written under, the label the viewer's tree shows,
+the name a view points at, and the key everything about the part is filed under
+in meta.json. Nothing anywhere works out what a part is from its shape or from a
+string that looks like its name.
 
 A view is a list of REFERENCES into this catalogue and carries no geometry, so
 there is no second copy of a part to disagree with the first. The one exception
@@ -17,6 +17,7 @@ is the deformed hatch (see views.py), which has to name a reason.
             "screw_m3": {"shape": screw, "kind": "hardware",
                          "note": "M3x8 DIN912"},
             "board":    {"shape": board, "kind": "mock"},
+            "device":   {"shape": device, "kind": "hardware", "export": True},
             "scan":     {"mesh": scan,   "kind": "mock"},
         }
 
@@ -25,6 +26,11 @@ An entry carries `shape` -- a CadQuery object this build computes with -- or
 and `ref/` travels to the hub with the source, so a scan lives beside
 model.py). Never both: one key is one piece of geometry, and two of them under
 one name would be two parts sharing an identity.
+
+`"export": True` is allowed on `hardware` only: the part is written to
+`<key>.step` and offered for download, which is how a bought device's STEP
+reaches whoever needs it as a 3D model elsewhere. A printable is exported
+anyway and a mock is scenery, so the flag on either is an error.
 
 A mesh is `printable` or `mock`, and not `hardware`. A printable mesh is
 exported as STL and 3MF (no STEP: there is no solid to write), and every
@@ -58,10 +64,12 @@ KIND_MOCK = "mock"
 KINDS = (KIND_PRINTABLE, KIND_HARDWARE, KIND_MOCK)
 
 # Every key one catalogue entry is read for. `kind` is required and so is
-# exactly one of `shape`/`mesh`; `color` and `note` are not. THERE IS NO DISPLAY
-# NAME, deliberately: the key is the name, in every view and in every file, and a
-# second name would be a second identity to keep in step with the first.
-RECORD_KEYS = frozenset({"shape", "mesh", "kind", "color", "note"})
+# exactly one of `shape`/`mesh`; `color`, `note` and `export` are not. THERE IS
+# NO DISPLAY NAME, deliberately: the key is the name, in every view and in every
+# file, and a second name would be a second identity to keep in step with the
+# first.
+RECORD_KEYS = frozenset({"shape", "mesh", "kind", "color", "note",
+                         "export"})
 
 # The three arrays a mesh leaf is written from (`views._mesh_leaf`), plus the
 # extent the scene's bounding box has to be widened by (`views._widen_bb`).
@@ -251,7 +259,7 @@ def _check_note(note, where):
 
 
 def read_catalogue(model):
-    """parts(), validated, with every entry normalised to the same five keys.
+    """parts(), validated, with every entry normalised to the same six keys.
 
     Runs before any view is looked at and before a single triangle exists: all
     of it is rules about strings and about the shape of a dict, so a catalogue
@@ -292,7 +300,7 @@ def read_catalogue(model):
             raise BuildError(
                 f"{where} is {type(record).__name__}, not a dict. Every entry "
                 'is written {"shape": <CadQuery object>, "kind": "printable"}, '
-                'with optional "color" and "note".'
+                'with optional "color", "note" and "export".'
             )
 
         shape = record.get("shape")
@@ -348,6 +356,22 @@ def read_catalogue(model):
                 f"to be seen is {KIND_MOCK!r}."
             )
 
+        export = record.get("export", False)
+        if not isinstance(export, bool):
+            raise BuildError(
+                f'{where}: "export" is {export!r}, which is a '
+                f'{type(export).__name__} and not a bool. Write '
+                '"export": True on a hardware part whose STEP is to be '
+                "offered for download, or leave the key out."
+            )
+        if export and kind != KIND_HARDWARE:
+            raise BuildError(
+                f'{where}: "export": True on a {kind!r} part. The flag is for '
+                f"{KIND_HARDWARE!r} only: a {KIND_PRINTABLE!r} is exported "
+                f"anyway, and a {KIND_MOCK!r} is only there so the picture "
+                "makes sense."
+            )
+
         color = record.get("color")
         if color is not None:
             color = _check_color(color, where)
@@ -370,7 +394,7 @@ def read_catalogue(model):
             )
 
         read[key] = {"shape": shape, "mesh": mesh, "kind": kind,
-                     "color": color, "note": note}
+                     "color": color, "note": note, "export": export}
 
     return read
 
@@ -379,6 +403,12 @@ def printable_keys(catalogue):
     """The keys of everything that goes on a bed, in catalogue order."""
     return [key for key, record in catalogue.items()
             if record["kind"] == KIND_PRINTABLE]
+
+
+def exported_hardware_keys(catalogue):
+    """The keys of the hardware parts flagged `"export": True`, in catalogue order."""
+    return [key for key, record in catalogue.items()
+            if record["kind"] == KIND_HARDWARE and record["export"]]
 
 
 def catalogue_colors(catalogue):

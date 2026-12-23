@@ -128,7 +128,7 @@ mkdir -p ~/.local/bin
 curl -fsSL <hub>/start/hammerola -o ~/.local/bin/hammerola && chmod +x ~/.local/bin/hammerola
 hammerola login <hub>   # once per machine; the personal token is prompted for (the hub's
                         # page, account menu, Personal token), then the agent
-                        # instructions go into ~/.claude/skills/hammerola/
+                        # instructions go into ~/.claude/skills/hammerola*/
 ```
 
 The instructions are a directory — a short `SKILL.md` an agent keeps in front of
@@ -418,11 +418,13 @@ def checks():
 Beside `project.json`, which `hammerola create` writes, that file is the whole
 project. Four things about it are worth knowing before writing the second one:
 
-* **A catalogue entry needs `shape` and `kind`; `color` and `note` are
-  optional.** `kind` is `printable`, `hardware` or `mock` — what you print, what
-  you buy, what is only there so the picture makes sense — and it has no
+* **A catalogue entry needs `shape` and `kind`; `color`, `note` and `export`
+  are optional.** `kind` is `printable`, `hardware` or `mock` — what you print,
+  what you buy, what is only there so the picture makes sense — and it has no
   default, deliberately: defaulting to `printable` would export a mock of a
-  bought bearing and put download buttons under it. An entry that names no
+  bought bearing and put download buttons under it. A bought part whose model
+  is wanted elsewhere (a module's 3D model in KiCad) takes `"export": True` and
+  is published as `<key>.step` with a download button. An entry that names no
   colour is painted by its kind, so the picture says by itself what goes on the
   bed and what was bought. A VIEW HOLDS NO GEOMETRY, AND HAS ONE DOOR:
   `"plate"` is the part as the catalogue has it, `{"part": "plate", "at": <a
@@ -434,10 +436,12 @@ project. Four things about it are worth knowing before writing the second one:
   look-alike this whole design refuses; and the plate will not take one, there
   being no "in place" on a bed. A reference or a group may also carry a
   `"joint"` — `checklib.revolute` turns it in degrees about an axis,
-  `checklib.slider` slides it in millimetres — and the viewer gives the view a
-  slider per joint, with the view's `"poses"` as named positions. Zero is where
-  `at` puts the part, which is the pose every gate checks; `checks()` runs the
-  same joint through its travel.
+  `checklib.slider` slides it in millimetres, `checklib.explode` takes every
+  entry it is on out along that entry's own vector, `EXPLODE.by((0, 0, 30))`,
+  in percent of it — and the viewer gives the view a slider per joint, with the
+  view's `"poses"` as named positions. Zero is where `at` puts the part, which
+  is the pose every gate checks; `checks()` runs a hinge or a slide through its
+  travel.
 * **`checks()` runs on the hub, and a demonstrably empty one is refused.** The
   build counts the checks in the function's own source, and refuses a body with
   no assert, no raise, nothing filling the list it returns and not so much as a
@@ -561,8 +565,8 @@ the hub cannot draw, a missing sheet or one outside the project, a `.glb`
 committed beside a board of its name — each is a 422 naming the entry, and
 nothing is skipped in silence. The complete rules, with the `kicad-cli` lines
 for the Gerbers and the frame `kicadboard` places a board in, are written for the
-agent that lays a project out: `skill/references/documents.md` and
-`skill/references/boards.md`.
+agent that lays a project out: `skills/hammerola/references/documents.md` and
+`skills/hammerola/references/boards.md`.
 
 ## Running a hub
 

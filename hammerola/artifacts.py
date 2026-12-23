@@ -11,8 +11,9 @@ It fetches what `meta.json` declares; the hub never lists a build directory. A f
 belongs to one of two owners:
 
   * a CATALOGUE RECORD, under `parts`, keyed by the part's name. `files` is
-    `{extension: filename}` (the STL, STEP and 3MF a printable was exported to)
-    and `preview` is that part's picture. Other record kinds carry neither;
+    `{extension: filename}` (the STL, STEP and 3MF a printable was exported to,
+    or the STEP of a hardware part flagged for export) and `preview` is a
+    printable's picture. A mock and an unflagged hardware part carry neither;
   * a VIEW, under `views`, addressed by its `id`. `overview` is the mesh of the
     whole view (`assembled.stl`, and `print.stl` for a `print` view), `plates`
     is the `print` view's beds for a slicer, `{bed number: filename}`
@@ -25,7 +26,7 @@ the files its `kicad` names: a schematic's sheets, and the project either one
 is published with. A model's build carries documents after its views; a build
 with no model (`"kind": "documents"`) carries nothing else.
 
-The build page draws download buttons only for a printable's `files` and a
+The build page draws download buttons only for a part's `files` and a
 view's `plates`, so every declared pointer here is fetchable without implying a
 button.
 

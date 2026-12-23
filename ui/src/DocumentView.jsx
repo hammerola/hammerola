@@ -61,6 +61,9 @@
 // the line (HammerolaViewer.jsx, `sync`). While a file comes in, its view
 // draws the bar of loadbar.jsx.
 //
+// A PINCH on a touchpad zooms an SVG, an image and the picture of a DXF about
+// the pointer (pinchzoom.js); the KiCad views and the Gerbers do their own.
+//
 // Both pages draw it through `DocumentLayers`, a layer per instance keyed by
 // the build and `docViewKey`, so another document is another instance and a
 // fetch still running for the last one lands nowhere — except another member
@@ -84,6 +87,8 @@ import { mb } from './hub.js';
 import { BOM_TYPE } from './kicadbom.js';
 import KicadView, { designKey, DRAFT_MARK, viewOf } from './KicadView.jsx';
 import { fetchBody, loadBar, meter } from './loadbar.jsx';
+import { pinchBox, pinchZoom } from './pinchzoom.js';
+import { passPinches } from './safaripinch.js';
 import { css, MONO, SANS } from './style.jsx';
 
 /** A document the page does not draw, but one with a text file's extension,
@@ -219,6 +224,8 @@ const FRAME = 'display:block;border:0;width:100%;height:100%;background:var(--pa
 // a markdown document cannot be selected or copied.
 const ARTICLE = 'max-width:860px;margin:0 auto;padding:24px 28px 48px;font-size:15px;line-height:1.55;user-select:text';
 const PICTURE = 'display:block;max-width:100%;margin:24px auto;background:var(--paper-bg)';
+// What scrolls a picture zoomed past the area it is drawn in.
+const PICTURE_BOX = 'height:100%;overflow:auto';
 const NOTE = `padding:24px 28px;font:400 12.5px ${MONO};color:var(--text-muted)`;
 // A text file as it is: every line as written, none wrapped, so a long one
 // scrolls the layer sideways; as wide as its longest line, so the padding
@@ -269,7 +276,8 @@ const FILE_WHAT = `font:400 11.5px ${MONO};color:var(--text-muted)`;
 // cannot push the card off the sheet — and is drawn whole inside it.
 const PREVIEW_SHEET = 'display:flex;flex-direction:column;align-items:center;gap:16px;width:100%;height:100%;'
   + 'box-sizing:border-box;padding:24px 28px;background:var(--paper-bg)';
-const PREVIEW = 'flex:1;min-height:0;width:100%;object-fit:contain';
+const PREVIEW_BOX = 'flex:1;min-height:0;width:100%;overflow:auto';
+const PREVIEW = 'display:block;width:100%;height:100%;object-fit:contain';
 
 // A table cell short enough to read as one value (`495.0 × 428.5`) keeps it on
 // one line (`docmd.js` marks it in a markdown table, `csvTable` in a CSV's). A
@@ -358,6 +366,21 @@ export function docLinks(base, documents, onOpen, views) {
   };
 }
 
+/** The SVG loaded in `frame` made zoomable by a pinch (pinchzoom.js) and moved
+ *  to the middle of it: a browser draws an SVG document from its top left
+ *  corner. One larger than the frame keeps its start at the edge, so all of it
+ *  can be scrolled to. The percentage is of the SVG's own height, so one with
+ *  no size of its own, as high as the frame, stays in place when the window is
+ *  resized. A frame whose file did not load may give no document. */
+function setUpSvg(frame) {
+  const root = frame.contentDocument && frame.contentDocument.documentElement;
+  if (!root) return;
+  root.style.margin = '0 auto';
+  root.style.translate = '0 max(0px, calc(50vh - 50%))';
+  pinchZoom(root, root);
+  passPinches(frame.contentDocument);
+}
+
 /** One document as elements, from what its holder knows: `documents` (the
  *  build's) and `onOpen` (the page's door for opening one by id) are for a
  *  member of a KiCad design and for a markdown link to another document,
@@ -391,7 +414,11 @@ export function documentBody(doc, base, text, error, documents, onOpen, onTools,
     return <pre style={css(PLAIN)}>{text}</pre>;
   }
   if (doc.type === 'image') {
-    return <img src={docUrl(base, doc)} alt={doc.name} style={css(PICTURE)} onLoad={onReady} onError={onReady} />;
+    return (
+      <div ref={pinchBox} style={css(PICTURE_BOX)}>
+        <img src={docUrl(base, doc)} alt={doc.name} style={css(PICTURE)} onLoad={onReady} onError={onReady} />
+      </div>
+    );
   }
   if (viewOf(doc)) {
     return <KicadView doc={doc} documents={documents} base={base} onOpen={onOpen} onTools={onTools} onReady={onReady}
@@ -414,12 +441,18 @@ export function documentBody(doc, base, text, error, documents, onOpen, onTools,
     if (!doc.preview) return <div style={css(FILE_SHEET)}>{card}</div>;
     return (
       <div style={css(PREVIEW_SHEET)}>
-        <img src={`${base}${encodePath(doc.preview)}`} alt={doc.name} style={css(PREVIEW)} />
+        <div ref={pinchBox} style={css(PREVIEW_BOX)}>
+          <img src={`${base}${encodePath(doc.preview)}`} alt={doc.name} style={css(PREVIEW)} />
+        </div>
         {card}
       </div>
     );
   }
-  return <iframe src={docUrl(base, doc)} title={doc.name} style={css(FRAME)} onLoad={onReady} />;
+  const loaded = doc.type === 'svg' ? (event) => {
+    setUpSvg(event.target);
+    onReady();
+  } : onReady;
+  return <iframe src={docUrl(base, doc)} title={doc.name} style={css(FRAME)} onLoad={loaded} />;
 }
 
 /**

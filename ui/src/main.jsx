@@ -12,6 +12,7 @@ import { createRoot } from 'react-dom/client'
 import BuildPage from './BuildPage.jsx'
 import HammerolaEntry from './HammerolaEntry.jsx'
 import { loadMeta } from './hub.js'
+import { passPinches } from './safaripinch.js'
 
 // Registers `<hmr-viewport>`: `customElements.define` runs at module scope in
 // viewport/index.js, so this side-effect import is the registration — do not
@@ -20,6 +21,8 @@ import { loadMeta } from './hub.js'
 // has no symptom: an unknown tag is an inline box and `whenDefined` never
 // settles. Order does not matter: an element defined later is upgraded in place.
 import './viewport/index.js'
+
+passPinches(document)
 
 // The build page is BuildPage: the header over one of two pages, and what the
 // build is OF picks the page — a build with no model says `"kind": "documents"`

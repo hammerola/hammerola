@@ -813,22 +813,33 @@ def push(hub, work, pid, *refspecs, extra=()):
 
 
 # -- the skill, which is a DIRECTORY -----------------------------------------
-# The hub serves `skill/` as one archive (`onboarding.skill_bytes`), so a test
+# The hub serves `skills/` as one archive (`onboarding.skill_bytes`), so a test
 # pinning a sentence of the instructions has to look in every document of the
 # set: a rule that moved from the entry document into `references/` is the same
 # rule and must go on being pinned, while a pin aimed at one file would stop
 # finding it. Reading the set is these three functions' whole job; which file a
 # sentence is in is the author's business and no test's.
+#
+# Only the TEXT of a skill is read: a skill's `bin/` holds ready-built
+# executables (and the list of the sources they were built from), which are
+# not documents and are not UTF-8.
+
+
+def is_skill_document(name: str) -> bool:
+    """Whether a `<skill>/<path>` member is a text document, not a shipped binary."""
+    parts = name.split("/")
+    return not (len(parts) > 1 and parts[1] == "bin")
 
 
 def skill_files() -> dict:
-    """The skill as this checkout has it: `{member path: text}`."""
+    """The skills' text as this checkout has it: `{member path: text}`."""
     return {name: path.read_text(encoding="utf-8")
-            for name, path in onboarding.skill_members()}
+            for name, path in onboarding.skill_members()
+            if is_skill_document(name)}
 
 
 def served_skill_files(hub) -> dict:
-    """The skill the hub SERVES, unpacked: `{member path: text}`.
+    """The skills the hub SERVES, unpacked: `{member path: text}`.
 
     Over HTTP, because what a pin of this kind is about is the document an
     agent installs — not the file beside the test.
@@ -838,18 +849,19 @@ def served_skill_files(hub) -> dict:
         f"the hub did not serve the skill: HTTP {reply.status_code}")
     with tarfile.open(fileobj=io.BytesIO(reply.content), mode="r:gz") as tar:
         return {info.name: tar.extractfile(info).read().decode("utf-8")
-                for info in tar.getmembers() if info.isfile()}
+                for info in tar.getmembers()
+                if info.isfile() and is_skill_document(info.name)}
 
 
 def one_text(files: dict) -> str:
-    """Every document of a skill as one string, entry document first.
+    """Every document of the skills as one string, each skill's entry document first.
 
     For a pin that is about what the skill SAYS rather than about where it says
     it. Joined with a blank line, so a pattern anchored to a line start still
     matches the first line of each file.
     """
-    ordered = sorted(files,
-                     key=lambda name: (name != onboarding.SKILL_ENTRY, name))
+    ordered = sorted(files, key=lambda name: (
+        name.rsplit("/", 1)[-1] != onboarding.SKILL_ENTRY, name))
     return "\n\n".join(files[name] for name in ordered)
 
 

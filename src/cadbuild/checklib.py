@@ -31,21 +31,24 @@ anything.
 `deviation` is not a check either: it returns a picture (catalogue entries for
 `parts()`, one per colour band) and the figures behind it, because the
 distance between a model and a scan of the real thing is something to look at.
-Whether a number is a problem is the model's own `assert`.
+Nor is `volume_difference`, which returns the figures of the material a model
+and a mesh do not share. Whether a number is a problem is the model's own
+`assert`.
 
 `Number` and its three constructors are not checks: a check measures the solid
 that came out, a `Number` says where the figure that went in came from. They
 live here because `checklib` is what a model already imports; checking them
-needs the project root and lives in `cadbuild.provenance`. `Joint` and its two
-constructors are not checks either: a joint says how a part moves, for the
-viewer's slider and, through `Joint.sweep`, for `swept_clearance`. The only
-function here that opens a file is `unsupported_area`, which measures the mesh
-the gate exported (print orientation is a property of that file); it is handed
-the path.
+needs the project root and lives in `cadbuild.provenance`. `Joint` and its
+three constructors are not checks either: a joint says how a part moves, for
+the viewer's slider and, for a hinge or a slide, through `Joint.sweep`, for
+`swept_clearance`. The only function here that opens a file is
+`unsupported_area`, which measures the mesh the gate exported (print
+orientation is a property of that file); it is handed the path.
 """
 
 import collections
 import contextlib
+import copy
 # `@check` reads the decorated function's parameter names, so a `needs` naming
 # something the check does not take is refused where it is written.
 import inspect
@@ -1607,6 +1610,21 @@ def thin_walls(part, planes, min_thickness, *, name="part", pitch=None,
 # --------------------------------------------------------------------------
 # 8. How far the model is from a scan of the real thing
 # --------------------------------------------------------------------------
+#
+# The methods behind `deviation`'s spots, normal limit and sides, by the
+# short names the docstrings below cite them by:
+#
+#   [Zhang 1994] Z. Zhang. Iterative point matching for registration of
+#     free-form curves and surfaces. IJCV 13(2), 119-152.
+#   [Rusinkiewicz & Levoy 2001] S. Rusinkiewicz, M. Levoy. Efficient variants
+#     of the ICP algorithm. 3DIM 2001, 145-152.
+#   [Jacobson et al. 2013] A. Jacobson, L. Kavan, O. Sorkine-Hornung. Robust
+#     inside-outside segmentation using generalized winding numbers. ACM TOG
+#     32(4).
+#   [Gower & Ross 1969] J. C. Gower, G. J. S. Ross. Minimum spanning trees and
+#     single linkage cluster analysis. Applied Statistics 18(1), 54-64.
+#   [Tarjan 1975] R. E. Tarjan. Efficiency of a good but not linear set union
+#     algorithm. JACM 22(2), 215-225.
 
 # The three bands of a deviation map: catalogue-key suffix, colour, meaning.
 # The colours are the metrology convention: blue where the real thing has less
@@ -1656,6 +1674,26 @@ _DEVIATION_ROWS = 1_000_000
 # pathological facet looping. Hitting it costs speed, not correctness: the
 # search radius is read off the facets that came out.
 _BISECTION_ROUNDS = 64
+
+# The first number of nearest facets `_facing_distance` asks for; a point the
+# answer does not settle is asked again with four times as many.
+_FACING_FIRST = 32
+
+# The direction `_winding` casts its rays in. Its components are 1, sqrt(2),
+# sqrt(5): no ratio of them is rational, so a ray from a point of an
+# axis-aligned model or scan does not run along a face or through a row of
+# shared edges, where one crossing could count twice or not at all.
+_RAY = (1.0, 1.4142135623730951, 2.23606797749979)
+
+# The spots of `deviation`. Fewer vertices than this is noise, dropped and
+# counted; a spot is a "feature" at this area (mm2), this many vertices and
+# this depth in tolerances, all three, and "texture" short of any. The bridge
+# across a gap in the scan, by default, is this many median scan edges.
+_SPOT_VERTICES = 5
+_FEATURE_AREA = 4.0
+_FEATURE_VERTICES = 25
+_FEATURE_DEPTH = 2.0
+_BRIDGE_EDGES = 3.0
 
 
 def _reach(soup):
@@ -1737,16 +1775,39 @@ def _tessellated(shape, tolerance):
         BRepTools.Clean_s(shape.wrapped)
 
 
+def _model_soup(model, tolerance, where):
+    """Every body's tessellation as one (n, 3, 3) triangle soup.
+
+    Normals point away from the material: `Shape.tessellate` reverses the
+    winding of a reversed face (the mesh's signed volume matches
+    `Shape.Volume()` to three decimals on a shell, a fillet and a holed part,
+    cadquery 2.8.0). The facets of one body share their edges' vertices to the
+    bit, so the soup is closed: welded by exact coordinates, every edge of a
+    box, a holed box, a filleted box and a plate with a chamfer has its two
+    facets running it opposite ways (cadquery 2.8.0; on a sphere only the
+    zero-area facets at its poles leave two edges unpaired).
+    """
+    import numpy
+    return numpy.concatenate([
+        numpy.array([(v.x, v.y, v.z) for v in vertices], dtype=float)[
+            numpy.array(faces, dtype=numpy.int64)]
+        for vertices, faces in (_tessellated(shape, tolerance)
+                                for shape in _shapes(model, where))])
+
+
 def _facets(model, tolerance, facet, where):
     """The model's surface as a triangle soup, ready to be searched.
 
     `(soup, normals, tree, reach)`: the facets as an (n, 3, 3) array, their unit
-    normals, a KD-tree over their centres and each facet's own radius.
+    normals, a KD-tree over their centres and each facet's own radius. Every
+    body is included, and the normals point away from the material
+    (`_model_soup`).
+    """
+    return _searchable(_model_soup(model, tolerance, where), facet)
 
-    Every body is included. Normals point away from the material:
-    `Shape.tessellate` reverses the winding of a reversed face (the mesh's
-    signed volume matches `Shape.Volume()` to three decimals on a shell, a
-    fillet and a holed part, cadquery 2.8.0).
+
+def _searchable(soup, facet):
+    """`_facets` for any triangle soup: bisected to `facet`, then indexed.
 
     Zero-area facets (OCCT leaves some at the poles of a revolved face) are
     dropped: no normal for a sign, no surface to be nearest to.
@@ -1754,11 +1815,6 @@ def _facets(model, tolerance, facet, where):
     import numpy
     from scipy.spatial import cKDTree
 
-    soup = numpy.concatenate([
-        numpy.array([(v.x, v.y, v.z) for v in vertices], dtype=float)[
-            numpy.array(faces, dtype=numpy.int64)]
-        for vertices, faces in (_tessellated(shape, tolerance)
-                                for shape in _shapes(model, where))])
     if facet is None:
         corners = soup.reshape(-1, 3)
         facet = float(numpy.linalg.norm(
@@ -1792,6 +1848,9 @@ def _passes(counts, budget):
 
 def _signed_distance(points, soup, normals, tree, reach):
     """Each point's distance to the nearest facet, signed by that facet's normal.
+
+    `(distance, facet)`: the signed distances and the index of the facet each
+    was measured to.
 
     Exact, by one inequality per facet: every point of facet `j` lies within
     `reach[j]` of its centre `c`, so for any `q` on it `|p - q| >= |p - c| -
@@ -1833,6 +1892,7 @@ def _signed_distance(points, soup, normals, tree, reach):
     counts = tree.query_ball_point(points, ball, workers=-1, return_length=True)
 
     out = numpy.empty(len(points))
+    facet = numpy.empty(len(points), dtype=numpy.int64)
     for start, stop in _passes(counts, _DEVIATION_ROWS):
         here, wide = points[start:stop], counts[start:stop]
         groups = tree.query_ball_point(here, ball[start:stop], workers=-1,
@@ -1855,7 +1915,255 @@ def _signed_distance(points, soup, normals, tree, reach):
         out[start:stop] = numpy.copysign(
             span[best],
             numpy.einsum("ij,ij->i", away[best], normals[candidates[best]]))
+        facet[start:stop] = candidates[best]
+    return out, facet
+
+
+def _facing_distance(points, along, cos_limit, radius, soup, normals, tree, reach):
+    """Each point's signed distance to the nearest facet facing its own way.
+
+    A facet faces a point's way when the angle between its normal and the
+    point's normal `along` is within the limit (`cos_limit`, its cosine):
+    compatible normals in point matching [Zhang 1994], [Rusinkiewicz & Levoy
+    2001]. NaN where no such facet comes within `radius`.
+
+    Exact, by the inequality `_signed_distance` rests on, read off the facets
+    the tree returns nearest by centre: every facet not returned has its
+    centre at least as far as the last one returned, so nothing beyond it can
+    be nearer than that minus the widest reach. A point that bound does not
+    settle is asked again with four times as many facets. A ball query of the
+    whole `radius` would hold every facet within it for an answer usually a
+    few facets away.
+    """
+    import numpy
+    import trimesh
+
+    widest = float(reach.max())
+    out = numpy.full(len(points), numpy.nan)
+    pending, ask = numpy.arange(len(points)), _FACING_FIRST
+    while pending.size:
+        ask = min(ask, len(soup))
+        undecided = []
+        step = max(1, _DEVIATION_ROWS // ask)
+        for start in range(0, pending.size, step):
+            ids = pending[start:start + step]
+            gap, near = tree.query(points[ids], k=ask,
+                                   distance_upper_bound=radius + widest, workers=-1)
+            gap, near = gap.reshape(len(ids), -1), near.reshape(len(ids), -1)
+            # The tree pads a short answer with index len(soup) and gap inf.
+            seen = near < len(soup)
+            near = numpy.where(seen, near, 0)
+            agree = seen & (numpy.einsum("ij,ikj->ik", along[ids],
+                                         normals[near]) >= cos_limit)
+            # The nearest agreeing centre bounds the answer from above, so a
+            # facet whose rim cannot come that close is not measured.
+            bound = numpy.where(agree, gap, numpy.inf).min(axis=1)
+            agree &= gap - reach[near] <= bound[:, None]
+            owner, column = numpy.nonzero(agree)
+            facet = near[owner, column]
+            here = points[ids][owner]
+            away = here - trimesh.triangles.closest_point(soup[facet], here)
+            span = numpy.linalg.norm(away, axis=1)
+            best = numpy.full(len(ids), numpy.inf)
+            signed = numpy.full(len(ids), numpy.nan)
+            if owner.size:
+                order = numpy.lexsort((span, owner))
+                first = order[numpy.unique(owner[order], return_index=True)[1]]
+                best[owner[first]] = span[first]
+                signed[owner[first]] = numpy.copysign(span[first], numpy.einsum(
+                    "ij,ij->i", away[first], normals[facet[first]]))
+            last = gap[:, -1]
+            settled = ((~seen[:, -1]) | (ask == len(soup))
+                       | (best <= last - widest) | (last - widest > radius))
+            out[ids[settled & (best <= radius)]] = signed[settled & (best <= radius)]
+            undecided.append(ids[~settled])
+        pending = numpy.concatenate(undecided)
+        ask *= 4
     return out
+
+
+def _winding(points, soup, normals):
+    """How many times the model's surface winds round each point.
+
+    1 inside a body, 0 outside, 2 where two bodies overlap. Counted along one
+    ray from each point: +1 for each facet it leaves the material through, -1
+    for each it enters through. For a closed surface that sum is the winding
+    number, which the generalized winding number of [Jacobson et al. 2013]
+    equals there; the ray needs no solid angle per facet, only the facets
+    along it, which a tree over the facets projected across the ray finds.
+    The soup's T-junctions do not matter: its facets cover the surface once.
+    """
+    import numpy
+    from scipy.spatial import cKDTree
+
+    ray = numpy.array(_RAY) / numpy.linalg.norm(_RAY)
+    across = numpy.cross(ray, (1.0, 0.0, 0.0))
+    across /= numpy.linalg.norm(across)
+    plane = numpy.stack([across, numpy.cross(ray, across)], axis=1)
+    flat, height = soup @ plane, soup @ ray
+    middle = flat.mean(axis=1)
+    widest = float(numpy.linalg.norm(flat - middle[:, None], axis=2).max())
+    tree = cKDTree(middle)
+    foot, level = points @ plane, points @ ray
+    counts = tree.query_ball_point(foot, widest, workers=-1, return_length=True)
+
+    def twice_area(a, b, q):
+        return ((b[:, 0] - a[:, 0]) * (q[:, 1] - a[:, 1])
+                - (b[:, 1] - a[:, 1]) * (q[:, 0] - a[:, 0]))
+
+    turns = numpy.zeros(len(points))
+    for start, stop in _passes(counts, _DEVIATION_ROWS):
+        groups = tree.query_ball_point(foot[start:stop], widest, workers=-1,
+                                       return_sorted=False)
+        facet = numpy.fromiter((j for g in groups for j in g), numpy.int64,
+                               int(counts[start:stop].sum()))
+        owner = numpy.repeat(numpy.arange(stop - start), counts[start:stop])
+        q, corner = foot[start:stop][owner], flat[facet]
+        # Each corner's weight is the area q makes with the opposite side;
+        # all of one sign puts q inside the facet's shadow.
+        weight = numpy.stack([twice_area(corner[:, 1], corner[:, 2], q),
+                              twice_area(corner[:, 2], corner[:, 0], q),
+                              twice_area(corner[:, 0], corner[:, 1], q)], axis=1)
+        whole = weight.sum(axis=1)
+        inside = (whole != 0) & ((weight >= 0).all(axis=1) | (weight <= 0).all(axis=1))
+        with numpy.errstate(invalid="ignore", divide="ignore"):
+            hit = (weight * height[facet]).sum(axis=1) / whole
+        ahead = inside & (hit > level[start:stop][owner])
+        turns[start:stop] = numpy.bincount(
+            owner[ahead], weights=numpy.sign(normals[facet[ahead]] @ ray),
+            minlength=stop - start)
+    return turns
+
+
+def _wound_alike(faces, count):
+    """The scan's faces turned so that every two neighbours agree on winding.
+
+    Two faces sharing an edge agree when they run it in opposite directions.
+    Each connected piece is walked breadth first from one face, and a face is
+    turned when it disagrees with the face it was reached from: the traversal
+    of `trimesh.repair.fix_winding`, which needs networkx, absent from the
+    image. A piece then keeps whichever orientation leaves more of its faces
+    as the scanner wound them. An edge of three or more faces joins nothing.
+    """
+    import numpy
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import breadth_first_order, connected_components
+
+    tail, head = faces.reshape(-1), faces[:, [1, 2, 0]].reshape(-1)
+    key = numpy.minimum(tail, head) * count + numpy.maximum(tail, head)
+    order = numpy.argsort(key, kind="stable")
+    _, begin, run = numpy.unique(key[order], return_index=True, return_counts=True)
+    first = order[begin[run == 2]]
+    second = order[begin[run == 2] + 1]
+    one, other = first // 3, second // 3
+    disagree = (tail[first] < head[first]) == (tail[second] < head[second])
+
+    n = len(faces)
+    pieces, piece = connected_components(coo_matrix(
+        (numpy.ones(len(one)), (one, other)), shape=(n, n)), directed=False)
+    seeds = numpy.unique(piece, return_index=True)[1]
+    # One extra node joined to a face of every piece, so one traversal from
+    # it reaches the whole scan.
+    _, up = breadth_first_order(coo_matrix(
+        (numpy.ones(len(one) + pieces),
+         (numpy.concatenate([one, numpy.full(pieces, n)]),
+          numpy.concatenate([other, seeds]))), shape=(n + 1, n + 1)),
+        n, directed=False, return_predecessors=True)
+    up[n] = n
+    pair = numpy.minimum(one, other) * (n + 1) + numpy.maximum(one, other)
+    by_pair = numpy.argsort(pair, kind="stable")
+    asked = numpy.minimum(up[:n], numpy.arange(n)) * (n + 1) + numpy.maximum(
+        up[:n], numpy.arange(n))
+    found = by_pair[numpy.minimum(numpy.searchsorted(pair[by_pair], asked),
+                                  len(pair) - 1)] if len(pair) else None
+    turned = numpy.zeros(n + 1, dtype=bool)
+    if found is not None:
+        turned[:n] = (up[:n] != n) & disagree[found]
+    # Each face's turn is the parity of the disagreements on its way back to
+    # the extra node, summed by pointer jumping: twice as far each round.
+    while (up != n).any():
+        turned ^= turned[up]
+        up = up[up]
+    turned = turned[:n]
+    turned ^= (numpy.bincount(piece, weights=turned.astype(float), minlength=pieces)
+               > numpy.bincount(piece, minlength=pieces) / 2.0)[piece]
+    out = faces.copy()
+    out[turned] = out[turned][:, ::-1]
+    return out
+
+
+def _vertex_normals(vertices, faces):
+    """Each vertex's normal: the normals of its faces, weighted by their areas.
+
+    NaN at a vertex no face with an area touches.
+    """
+    import numpy
+    corners = vertices[faces]
+    cross = numpy.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    summed = numpy.stack([
+        numpy.bincount(faces.reshape(-1), weights=numpy.repeat(cross[:, axis], 3),
+                       minlength=len(vertices))
+        for axis in range(3)], axis=1)
+    with numpy.errstate(invalid="ignore", divide="ignore"):
+        return summed / numpy.linalg.norm(summed, axis=1)[:, None]
+
+
+def _spots(members, sign, vertices, edges, at_point, weight, tolerance, bridge):
+    """The spots a set of vertices off the same way (`sign`) makes, most volume first.
+
+    `(spots, dropped)`: a dict per spot of `_SPOT_VERTICES` or more, and how
+    many groups were smaller. Two vertices share a spot when a chain of scan
+    edges and of gaps no longer than `bridge` joins them: single linkage cut
+    at `bridge` [Gower & Ross 1969], its groups the connected components of
+    those links, the partition union-find builds [Tarjan 1975]. A vertex
+    beyond can sit within tolerance of a facet facing another way; it adds no
+    volume rather than a negative one.
+    """
+    import numpy
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+
+    if members.size == 0:
+        return [], 0
+    local = numpy.full(len(vertices), -1)
+    local[members] = numpy.arange(members.size)
+    ends = local[edges]
+    links = numpy.concatenate([
+        ends[(ends >= 0).all(axis=1)],
+        cKDTree(vertices[members]).query_pairs(bridge, output_type="ndarray")])
+    _, label = connected_components(coo_matrix(
+        (numpy.ones(len(links)), (links[:, 0], links[:, 1])),
+        shape=(members.size, members.size)), directed=False)
+    size = numpy.bincount(label)
+    spots = []
+    for group in numpy.split(numpy.argsort(label, kind="stable"),
+                             numpy.cumsum(size)[:-1]):
+        if group.size < _SPOT_VERTICES:
+            continue
+        at = members[group]
+        off, area, where = at_point[at], weight[at], vertices[at]
+        total = float(area.sum())
+        depth = _weighted_median(numpy.abs(off), area)
+        worst = int(numpy.abs(off).argmax())
+        spots.append({
+            "sign": sign,
+            "nature": ("feature" if total >= _FEATURE_AREA
+                       and at.size >= _FEATURE_VERTICES
+                       and depth >= _FEATURE_DEPTH * tolerance else "texture"),
+            "vertices": int(at.size),
+            "area": total,
+            "volume": float((numpy.maximum(numpy.abs(off) - tolerance, 0.0)
+                             * area).sum()),
+            "depth": depth,
+            "mean": float((off * area).sum() / total),
+            "extreme": float(off[worst]),
+            "extreme_at": where[worst].tolist(),
+            "centroid": (area @ where / total).tolist(),
+            "box": [where.min(axis=0).tolist(), where.max(axis=0).tolist()],
+        })
+    spots.sort(key=lambda spot: -spot["volume"])
+    return spots, int((size < _SPOT_VERTICES).sum())
 
 
 def _weighted_median(values, weight):
@@ -1871,7 +2179,48 @@ def _weighted_median(values, weight):
         min(int(numpy.searchsorted(carried, carried[-1] / 2.0)), len(order) - 1)])
 
 
-def deviation(scan, model, tolerance, *, name="deviation", thresholds=None):
+def _bands(name, vertices, faces, area, at_point, tolerance):
+    """The scan cut into the three colour bands, one catalogue entry each."""
+    import numpy
+    import trimesh
+
+    corners = at_point[faces]
+    worst = numpy.take_along_axis(
+        corners, numpy.abs(corners).argmax(axis=1)[:, None], axis=1)[:, 0]
+    bands = {}
+    for (suffix, colour, phrase), belongs in zip(
+            _DEVIATION_BANDS,
+            (worst < -tolerance, numpy.abs(worst) <= tolerance, worst > tolerance)):
+        picked = numpy.flatnonzero(belongs)
+        if picked.size == 0:
+            continue
+        # Renumbered onto the vertices this band uses, or every band's leaf
+        # would widen the scene's bounding box to the whole scan
+        # (views._widen_bb).
+        used, renumbered = numpy.unique(faces[picked], return_inverse=True)
+        # `"mock"` spelled out: this module imports no first-party name (see
+        # `_shapes`). A test ties the literal to `parts.KIND_MOCK`.
+        bands[f"{name}_{suffix}"] = {
+            "mesh": trimesh.Trimesh(vertices=vertices[used],
+                                    faces=renumbered.reshape(-1, 3),
+                                    process=False),
+            "kind": "mock",
+            "color": colour,
+            "note": f"{phrase}, {area[picked].sum() / area.sum():.0%} of the area",
+        }
+    return bands
+
+
+def _scan_edges(vertices, faces):
+    """The scan's edges, each once, as (n, 2) vertex pairs."""
+    import numpy
+    pairs = numpy.sort(faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1)
+    keys = numpy.unique(pairs[:, 0] * len(vertices) + pairs[:, 1])
+    return numpy.stack([keys // len(vertices), keys % len(vertices)], axis=1)
+
+
+def deviation(scan, model, tolerance, *, name="deviation", thresholds=None,
+              normal_limit_deg=None, search_mm=None, clusters=10, bridge_mm=None):
     """How far a scan of the real part is from the model, in colour and in figures.
 
         @cache
@@ -1913,6 +2262,57 @@ def deviation(scan, model, tolerance, *, name="deviation", thresholds=None):
         report.maximum           mm, the most positive -- furthest outside it
         report.within            {threshold: fraction of the surface inside it}
         report.points            how many scan vertices were measured
+        report.clusters          the spots off tolerance, most volume first
+        report.found             how many spots there are in all, beyond aside
+        report.dropped           groups under five vertices, left out as noise
+                                 (beyond's are not counted)
+        report.feature_share     of the volume off tolerance, the part in features
+        report.beyond            {"in_model": {"count", "area", "clusters"},
+                                  "out_of_model": {...}} -- see `search_mm`
+        report.normals_flipped   the scan was wound inside out and was turned
+
+    `search_mm` is how far the scan may be from the model and still be the
+    model's surface. A vertex further from every facet is beyond: out of the
+    medians, `within` and the extremes, and reported by side -- `in_model`
+    where it lies inside the model's material (a recess or a hole the model
+    does not have), `out_of_model` outside it (material the model does not
+    have). That far off a facet's normal no longer says which side a point is
+    on, so the side is whether the point is inside the model's closed
+    triangulation (`_winding`); its reading is its distance from the model's
+    surface, signed by that side.
+
+    `normal_limit_deg` (80 suits thin walls; it needs `search_mm`) measures
+    each vertex to a facet facing its own way. The nearest facet to a point of
+    a thin wall's outer face is often the inner face, and read against it the
+    size is wrong and, past the middle of the wall, the sign too. A vertex
+    whose normal (its faces' normals weighted by area) is further than the
+    limit from its nearest facet's is measured to the nearest facet within the
+    limit instead; with none within `search_mm` it is beyond, whatever faces
+    the other way nearer. The scan's faces are first wound alike
+    (`_wound_alike`) for the normals, then turned all together if most
+    vertices face away from their nearest facet: a scan wound inside out.
+
+    A spot is the vertices off tolerance one way, joined through the scan's
+    edges and across gaps up to `bridge_mm` (three median scan edges by
+    default); the same is done for each side of `beyond`. Each is a dict:
+
+        sign          +1 scan outside the model, -1 inside it
+        nature        "feature" at 4 mm2, 25 vertices and a depth of twice the
+                      tolerance, all three; "texture" (roughness, print
+                      layers, a casting's skin) short of any
+        vertices      how many
+        area          mm2, its vertices' share of the scan's area
+        volume        mm3, the sum of (|d| - tolerance) x area, none below
+                      zero: the ranking
+        depth         mm, the median of |d|, weighted by area
+        mean          mm, the mean of d, weighted by area
+        extreme       mm, the reading furthest off, at `extreme_at`
+        centroid      [x, y, z], weighted by area
+        box           [[x, y, z] min, [x, y, z] max]
+
+    `clusters` is how many are listed (most volume first), here and on each
+    side of `beyond`. Take the worst place from the first of them; its
+    centroid and box say where to cut a section.
 
     Both medians are weighted by surface, not vertex, and they are not
     interchangeable: on a part a third 0.6 mm thin, a third 0.05 mm proud and a
@@ -1926,7 +2326,9 @@ def deviation(scan, model, tolerance, *, name="deviation", thresholds=None):
 
     A face is drawn in the band of its worst corner, so the picture errs
     towards showing a deviation; the figures are measured at the points and
-    are the ones to quote.
+    are the ones to quote. A vertex beyond is drawn by its distance to the
+    nearest facet, signed by its side, so one that `normal_limit_deg` sent
+    there from nearer than the tolerance is drawn green.
 
     Nothing here moves the scan: aligning it is the author's decision. Load it
     where it belongs (`mesh.apply_transform`) and pass it in place.
@@ -1945,64 +2347,828 @@ def deviation(scan, model, tolerance, *, name="deviation", thresholds=None):
     at half a metre -- added in one direction to every reading there. Read
     tight bands on large radii against it.
     """
+    where = f"deviation({name})"
     if tolerance <= 0:
         raise ValueError(
-            f"deviation({name}): tolerance is {tolerance!r}. It is the "
+            f"{where}: tolerance is {tolerance!r}. It is the "
             "half-width of the band that counts as agreement, in millimetres, "
             "and at zero or less there is no such band: every face lands in blue "
             "or red on the sign of arithmetic noise, and the picture says "
             "nothing about the part.")
+    if normal_limit_deg is not None and not 0 < normal_limit_deg < 180:
+        raise ValueError(
+            f"{where}: normal_limit_deg is {normal_limit_deg!r}. It is the widest "
+            "angle, in degrees, between a scan vertex's normal and a facet it "
+            "may be measured to: at 0 or less no facet qualifies, at 180 or more "
+            "every one does. None turns the limit off.")
+    if normal_limit_deg is not None and search_mm is None:
+        raise ValueError(
+            f"{where}: normal_limit_deg needs search_mm. A vertex is measured to "
+            "the nearest facet facing its way within search_mm and is beyond "
+            "without one; with no distance given the search reaches any face of "
+            "the part, and an edge of the scan is paired with a face across it.")
+    if search_mm is not None and search_mm <= tolerance:
+        raise ValueError(
+            f"{where}: search_mm is {search_mm!r}, not above the tolerance "
+            f"{tolerance!r}. Further than search_mm the scan is something the "
+            "model does not have and leaves the figures; at the tolerance or "
+            "under it, that takes the deviations the bands are for with it.")
 
     import numpy
-    import trimesh
 
     vertices = numpy.asarray(scan.vertices, dtype=float)
-    at_point = _signed_distance(
-        vertices, *_facets(model, tolerance, None, f"deviation({name})"))
-
-    faces = numpy.asarray(scan.faces)
-    corners = at_point[faces]
-    worst = numpy.take_along_axis(
-        corners, numpy.abs(corners).argmax(axis=1)[:, None], axis=1)[:, 0]
+    faces = numpy.asarray(scan.faces, dtype=numpy.int64)
     area = numpy.asarray(scan.area_faces, dtype=float)
-
-    bands = {}
-    for (suffix, colour, phrase), belongs in zip(
-            _DEVIATION_BANDS,
-            (worst < -tolerance, numpy.abs(worst) <= tolerance, worst > tolerance)):
-        picked = numpy.flatnonzero(belongs)
-        if picked.size == 0:
-            continue
-        # Renumbered onto the vertices this band uses, or every band's leaf
-        # would widen the scene's bounding box to the whole scan
-        # (views._widen_bb).
-        used, renumbered = numpy.unique(faces[picked], return_inverse=True)
-        # `"mock"` spelled out: this module imports no first-party name (see
-        # `_shapes`). A test ties the literal to `parts.KIND_MOCK`.
-        bands[f"{name}_{suffix}"] = {
-            "mesh": trimesh.Trimesh(vertices=vertices[used],
-                                    faces=renumbered.reshape(-1, 3),
-                                    process=False),
-            "kind": "mock",
-            "color": colour,
-            "note": f"{phrase}, {area[picked].sum() / area.sum():.0%} of the area",
-        }
-
     weight = numpy.bincount(faces.reshape(-1), weights=numpy.repeat(area, 3) / 3.0,
-                            minlength=len(at_point))
-    return bands, types.SimpleNamespace(
-        median_signed=_weighted_median(at_point, weight),
-        median_absolute=_weighted_median(numpy.abs(at_point), weight),
-        minimum=float(at_point.min()),
-        maximum=float(at_point.max()),
-        within={float(edge): float(weight[numpy.abs(at_point) <= edge].sum()
-                                   / weight.sum())
+                            minlength=len(vertices))
+    soup, normals, tree, reach = _facets(model, tolerance, None, where)
+    at_point, facet = _signed_distance(vertices, soup, normals, tree, reach)
+
+    beyond = (numpy.abs(at_point) > search_mm if search_mm is not None
+              else numpy.zeros(len(vertices), dtype=bool))
+    flipped = False
+    if normal_limit_deg is not None:
+        along = _vertex_normals(vertices, _wound_alike(faces, len(vertices)))
+        facing = numpy.einsum("ij,ij->i", along, normals[facet])
+        flipped = bool((facing < 0).sum() > (facing > 0).sum())
+        if flipped:
+            along, facing = -along, -facing
+        cos_limit = math.cos(math.radians(normal_limit_deg))
+        # A vertex already beyond has no facet of any kind within search_mm.
+        astray = numpy.flatnonzero(~beyond & (facing < cos_limit))
+        again = _facing_distance(vertices[astray], along[astray], cos_limit,
+                                 search_mm, soup, normals, tree, reach)
+        matched = ~numpy.isnan(again)
+        at_point[astray[matched]] = again[matched]
+        beyond[astray[~matched]] = True
+    inside = numpy.zeros(len(vertices), dtype=bool)
+    if beyond.any():
+        inside[beyond] = _winding(vertices[beyond], soup, normals) > 0.5
+        at_point[beyond] = (numpy.where(inside[beyond], -1.0, 1.0)
+                            * numpy.abs(at_point[beyond]))
+
+    counted = ~beyond
+    if not counted.any():
+        raise ValueError(
+            f"{where}: every one of the {len(vertices)} scan vertices is beyond "
+            "search_mm, so there is nothing left to measure. A scan that is not "
+            "aligned to the model reads like this, and so does a search_mm "
+            "smaller than the scan's distance from it.")
+
+    edges = _scan_edges(vertices, faces)
+    if bridge_mm is None:
+        bridge_mm = _BRIDGE_EDGES * float(numpy.median(numpy.linalg.norm(
+            vertices[edges[:, 0]] - vertices[edges[:, 1]], axis=1)))
+    # A vertex no face with an area touches carries no surface into a spot.
+    off = counted & (numpy.abs(at_point) > tolerance) & (weight > 0)
+    spots, dropped = [], 0
+    for sign in (1, -1):
+        found, small = _spots(numpy.flatnonzero(off & (sign * at_point > 0)), sign,
+                              vertices, edges, at_point, weight, tolerance, bridge_mm)
+        spots += found
+        dropped += small
+    spots.sort(key=lambda spot: -spot["volume"])
+    off_volume = float(((numpy.abs(at_point[off]) - tolerance) * weight[off]).sum())
+    feature_volume = sum(spot["volume"] for spot in spots
+                         if spot["nature"] == "feature")
+
+    sides = {}
+    for side, sign, on_side in (("in_model", -1, beyond & inside),
+                                ("out_of_model", 1, beyond & ~inside)):
+        listed, _ = _spots(numpy.flatnonzero(on_side & (weight > 0)), sign, vertices,
+                           edges, at_point, weight, tolerance, bridge_mm)
+        sides[side] = {"count": int(on_side.sum()),
+                       "area": float(weight[on_side].sum()),
+                       "clusters": listed[:clusters]}
+
+    kept, held = at_point[counted], weight[counted]
+    return _bands(name, vertices, faces, area, at_point, tolerance), types.SimpleNamespace(
+        median_signed=_weighted_median(kept, held),
+        median_absolute=_weighted_median(numpy.abs(kept), held),
+        minimum=float(kept.min()),
+        maximum=float(kept.max()),
+        within={float(edge): float(held[numpy.abs(kept) <= edge].sum() / held.sum())
                 for edge in ((tolerance,) if thresholds is None else thresholds)},
-        points=len(at_point))
+        points=len(at_point),
+        clusters=spots[:clusters],
+        found=len(spots),
+        dropped=dropped,
+        feature_share=feature_volume / off_volume if off_volume > 0 else 0.0,
+        beyond=sides,
+        normals_flipped=flipped)
 
 
 # --------------------------------------------------------------------------
-# 9. How a part moves: a joint, and the positions along it
+# 9. How much material the model and a mesh of it do not share
+# --------------------------------------------------------------------------
+#
+# The methods behind `volume_difference`, by the short names its docstrings
+# cite them by ([Jacobson et al. 2013] is listed under section 8):
+#
+#   [Nooruddin & Turk 2003] F. S. Nooruddin, G. Turk. Simplification and
+#     repair of polygonal models using volumetric techniques. IEEE TVCG 9(2),
+#     191-205.
+#   [Barill et al. 2018] G. Barill, N. G. Dickson, R. Schmidt, D. I. W. Levin,
+#     A. Jacobson. Fast winding numbers for soups and clouds. ACM TOG 37(4).
+#   [Mirtich 1996] B. Mirtich. Fast and accurate computation of polyhedral
+#     mass properties. Journal of Graphics Tools 1(2), 31-50.
+#   [Rosenfeld & Pfaltz 1966] A. Rosenfeld, J. L. Pfaltz. Sequential
+#     operations in digital picture processing. JACM 13(4), 471-494.
+#   [Maurer, Qi & Raghavan 2003] C. R. Maurer, R. Qi, V. Raghavan. A linear
+#     time algorithm for computing exact Euclidean distance transforms of
+#     binary images in arbitrary dimensions. IEEE TPAMI 25(2), 265-270.
+
+# The grid round both bodies: a margin of the larger of a millimetre and ten
+# tolerances, a cell by default the larger of half the tolerance and the
+# model's longest side over this many, and at most this many cells, which is
+# what a build's memory allows; a cell too small for it is grown, and said so.
+# An open mesh's winding number costs time per cell -- 110 to 270 us on the CI
+# runner for four card scans, more the coarser the cell, as each cell then
+# meets more of a hole's fans -- so its grid holds at most the second many:
+# the scans then take 49 to 115 s of a build's 300.
+_GRID_MARGIN = 1.0
+_GRID_MARGIN_TOLERANCES = 10.0
+_CELLS_PER_SIDE = 250
+_GRID_CELLS = 8_000_000
+_OPEN_GRID_CELLS = 400_000
+
+# A winding number of the mesh from the first to the second, both included, is
+# neither inside it nor outside: the cell is "unsure".
+_UNSURE = (0.3, 0.7)
+
+# Further than this fraction between a body's volume on the grid and its exact
+# volume, the fill itself may be wrong, and that is said. At the default cell
+# the grid reads a printed part's volume 0.7 to 2 % off, which the difference
+# does not show, both bodies being read on the same grid; a leaking
+# triangulation or a wrong parity puts it off by far more.
+_GRID_ERROR = 0.05
+
+# A cluster thinner than this many cells plus the tolerance is a layer.
+_LAYER_CELLS = 2.0
+
+# Clusters smaller than the first (mm3) are counted but not listed; those
+# larger than the second are flagged, the size scan.md asks to be explained.
+_LISTED_VOLUME = 0.25
+_FLAGGED_VOLUME = 1.0
+
+# The fast winding number: a node of the tree is taken whole, by the first two
+# terms of its expansion, from further than this many of its radii [Barill et
+# al. 2018]; a leaf holds at most this many facets; a fan over a mesh's hole
+# is cut into slices this many cells long (`_sliced`); the cells walk the tree
+# in cubes of this many on a side. Against the exact sum over every fan, on
+# cells of four card scans, the dipole alone at two radii is up to 0.22 off,
+# a median 0.07 to 0.10 too high on three of them, and moves up to 18 % of the
+# cells round a hole's rim across 0.3 or 0.7; both terms at 2.5 radii stay
+# within 0.03. Leaves of two facets rather than eight cut the solid angles
+# summed facet by facet from 37-185 a cell to 10-54, for 10-25 % more nodes.
+_FAR_RADII = 2.5
+_LEAF_FACETS = 2
+_CAP_SLICE_CELLS = 2.0
+_BLOCK_CELLS = 4
+
+
+def _crossings(soup, lo, size, shape, axis):
+    """Where the grid's columns along `axis` pass through a triangle soup.
+
+    Yields, a pass at a time, `(column, cell, sign)` per crossing: the column's
+    flat index over the two other axes (in their cyclic order after `axis`),
+    the first cell whose centre lies past the crossing, and +1 where the facet
+    faces along the axis, -1 where it faces against it.
+
+    A column through an edge or a vertex shared by facets has to cross exactly
+    one of them, or the count flips the rest of the column. Two things make it
+    so. Each edge's side test is computed from the edge's lexicographically
+    lower end, so the facets sharing it get one number with opposite signs and
+    never two roundings that disagree. And a column exactly on an edge belongs
+    to the facet it would be inside after an infinitesimal step towards +b,
+    then +a -- one direction for every facet -- which puts it inside exactly
+    one of the facets round it, as a rasteriser's fill rule does with a pixel.
+    A facet standing along the column is crossed by none.
+
+    Rows -- (facet, column) pairs over each facet's bounding box -- are held
+    `_DEVIATION_ROWS` at a time, a large facet split across passes.
+    """
+    import numpy
+
+    a, b = (axis + 1) % 3, (axis + 2) % 3
+    flat, rise = soup[:, :, [a, b]], soup[:, :, axis]
+    start, end = flat, flat[:, [1, 2, 0]]
+    swap = (end[..., 0] < start[..., 0]) | (
+        (end[..., 0] == start[..., 0]) & (end[..., 1] < start[..., 1]))
+    base = numpy.where(swap[..., None], end, start)
+    span = numpy.where(swap[..., None], start - end, end - start)
+    turn = numpy.where(swap, -1.0, 1.0)
+    # The edge as the facet runs it, and whether the step (+b, then +a) leaves
+    # it on the inside of a facet wound counter-clockwise, or clockwise.
+    run = turn[..., None] * span
+    ahead = (run[..., 0] > 0) | ((run[..., 0] == 0) & (run[..., 1] < 0))
+    behind = (run[..., 0] < 0) | ((run[..., 0] == 0) & (run[..., 1] > 0))
+
+    across = numpy.array([shape[a], shape[b]])
+    first = numpy.maximum(numpy.ceil(
+        (flat.min(axis=1) - lo[[a, b]]) / size - 0.5), 0).astype(numpy.int64)
+    last = numpy.minimum(numpy.floor(
+        (flat.max(axis=1) - lo[[a, b]]) / size - 0.5), across - 1).astype(numpy.int64)
+    width = numpy.maximum(last - first + 1, 0)
+    counts = width[:, 0] * width[:, 1]
+    ends = numpy.cumsum(counts)
+    total = int(ends[-1]) if len(ends) else 0
+    for begin in range(0, total, _DEVIATION_ROWS):
+        rows = numpy.arange(begin, min(begin + _DEVIATION_ROWS, total))
+        owner = numpy.searchsorted(ends, rows, side="right")
+        local = rows - (ends[owner] - counts[owner])
+        i = first[owner, 0] + local // width[owner, 1]
+        j = first[owner, 1] + local % width[owner, 1]
+        offset = numpy.stack([lo[a] + (i + 0.5) * size, lo[b] + (j + 0.5) * size],
+                             axis=1)[:, None, :] - base[owner]
+        side = turn[owner] * (span[owner, :, 0] * offset[..., 1]
+                              - span[owner, :, 1] * offset[..., 0])
+        on = side == 0
+        counter = ((side > 0) | (on & ahead[owner])).all(axis=1)
+        clock = ((side < 0) | (on & behind[owner])).all(axis=1)
+        hit = counter | clock
+        side, owner = side[hit], owner[hit]
+        # Each corner weighted by the side test of the edge across from it.
+        height = numpy.clip(
+            (side[:, 0] * rise[owner, 2] + side[:, 1] * rise[owner, 0]
+             + side[:, 2] * rise[owner, 1]) / side.sum(axis=1),
+            rise[owner].min(axis=1), rise[owner].max(axis=1))
+        cell = numpy.clip(numpy.ceil((height - lo[axis]) / size - 0.5), 0,
+                          shape[axis]).astype(numpy.int64)
+        yield i[hit] * shape[b] + j[hit], cell, numpy.where(counter[hit], 1.0, -1.0)
+
+
+def _filled(soup, lo, size, shape, signed):
+    """Which cells of the grid a closed soup holds, from its crossings.
+
+    Along the grid's longest axis, so the fewest columns. Unsigned: a cell is
+    inside when an odd number of crossings lies before its centre, the parity
+    fill of [Nooruddin & Turk 2003], whatever way the facets are wound. Signed:
+    the winding number, +1 for each facet the column enters the soup through
+    and -1 for each it leaves through, which is what a soup with fans added
+    over its holes needs (`_cap`).
+    """
+    import numpy
+
+    axis = int(numpy.argmax(shape))
+    a, b = (axis + 1) % 3, (axis + 2) % 3
+    length = shape[axis] + 1
+    toggles = numpy.zeros(shape[a] * shape[b] * length)
+    for column, cell, sign in _crossings(soup, lo, size, shape, axis):
+        toggles += numpy.bincount(column * length + cell,
+                                  weights=-sign if signed else None,
+                                  minlength=toggles.size)
+    counted = numpy.cumsum(toggles.reshape(shape[a], shape[b], length),
+                           axis=2)[..., :-1].transpose(numpy.argsort([a, b, axis]))
+    return counted if signed else counted % 2 == 1
+
+
+def _cap(vertices, faces):
+    """Fans over a mesh's holes as a triangle soup; empty when it has none.
+
+    Each edge counted +1 for every face that runs it one way and -1 for every
+    face that runs it the other: the edges left with a count are the mesh's
+    boundary, as many times as the count says. A closed mesh, wound alike, has
+    none. Each connected run of the boundary is closed by a fan to the mean of
+    its vertices, wound against it, so the mesh and the fans together leave no
+    edge over: a closed surface, whose winding number counts crossings.
+    """
+    import numpy
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    count = len(vertices)
+    tail, head = faces.reshape(-1), faces[:, [1, 2, 0]].reshape(-1)
+    key, inverse = numpy.unique(numpy.minimum(tail, head) * count
+                                + numpy.maximum(tail, head), return_inverse=True)
+    net = numpy.rint(numpy.bincount(inverse, weights=numpy.where(tail < head, 1.0, -1.0))
+                     ).astype(numpy.int64)
+    left = numpy.flatnonzero(net)
+    if left.size == 0:
+        return numpy.zeros((0, 3, 3))
+    low, high, times = key[left] // count, key[left] % count, numpy.abs(net[left])
+    tail = numpy.repeat(numpy.where(net[left] > 0, low, high), times)
+    head = numpy.repeat(numpy.where(net[left] > 0, high, low), times)
+    _, run = connected_components(coo_matrix(
+        (numpy.ones(len(tail)), (tail, head)), shape=(count, count)), directed=False)
+    used = numpy.unique(numpy.concatenate([tail, head]))
+    apex = numpy.stack([numpy.bincount(run[used], weights=vertices[used, k])
+                        for k in range(3)], axis=1)
+    apex /= numpy.maximum(numpy.bincount(run[used]), 1)[:, None]
+    return numpy.stack([vertices[head], vertices[tail], apex[run[tail]]], axis=1)
+
+
+def _sliced(fans, limit):
+    """Each fan triangle of `_cap` cut across its spokes into slices no longer
+    than `limit`, wound as the triangle was.
+
+    A fan from the middle of a long hole is a ring of needles, and bisection
+    along the longest edge splits a needle into needles: on a scan with two
+    holes as long as the part's outline (1 671 and 1 771 edges, spokes up to
+    40 mm), bisection to 0.79 mm made 1.84 M pieces and a tree whose leaves
+    were still up to 3.7 mm across. A slice is as long as the limit and as
+    wide as the hole's edge, so the tree over the slices is as compact as the
+    cap.
+    """
+    import numpy
+
+    rim, other, apex = fans[:, 0], fans[:, 1], fans[:, 2]
+    count = numpy.maximum(numpy.ceil(numpy.maximum(
+        numpy.linalg.norm(rim - apex, axis=1),
+        numpy.linalg.norm(other - apex, axis=1)) / limit), 1).astype(numpy.int64)
+    owner = numpy.repeat(numpy.arange(len(fans)), count)
+    step = numpy.arange(int(count.sum())) - numpy.repeat(numpy.cumsum(count) - count, count)
+    inner, outer = (((step + k) / count[owner])[:, None] for k in (0, 1))
+    hub, spoke, other_spoke = apex[owner], rim[owner] - apex[owner], other[owner] - apex[owner]
+    rim_out, other_out = hub + outer * spoke, hub + outer * other_spoke
+    rim_in, other_in = hub + inner * spoke, hub + inner * other_spoke
+    return numpy.concatenate([numpy.stack([rim_out, other_out, other_in], axis=1),
+                              numpy.stack([rim_out, other_in, rim_in], axis=1)[step > 0]])
+
+
+def _solid_angle(points, triangles):
+    """The signed solid angle each triangle subtends at its point.
+
+    The closed form [Jacobson et al. 2013] use for a triangle: positive where
+    the triangle's normal points away from the point.
+    """
+    import numpy
+
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = (
+        tuple(triangles[:, k, j] - points[:, j] for j in range(3)) for k in range(3))
+    la = numpy.sqrt(ax * ax + ay * ay + az * az)
+    lb = numpy.sqrt(bx * bx + by * by + bz * bz)
+    lc = numpy.sqrt(cx * cx + cy * cy + cz * cz)
+    # Coordinate by coordinate: numpy.cross and norm over (n, 3) arrays take
+    # a quarter more on the CI runner (4 M pairs, 4.9 s against 3.9 s).
+    det = ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)
+    return 2.0 * numpy.arctan2(det, la * lb * lc + (ax * bx + ay * by + az * bz) * lc
+                               + (ax * cx + ay * cy + az * cz) * lb
+                               + (bx * cx + by * cy + bz * cz) * la)
+
+
+def _dipole_tree(soup):
+    """A binary tree over a soup's facets, level by level, for `_fast_winding`.
+
+    `(soup, levels)`: the facets reordered, and per level, from the root,
+    `(start, centre, dipole, radius, moment)` of its nodes: node `n` holds
+    facets `start[n]` to `start[n + 1]` and its children are `2n` and `2n + 1`
+    one level down, its two halves. Each node's facets are sorted along the
+    widest extent of their centres before it is halved, so a node is a median
+    split of its parent and stays compact. The centre is area-weighted, the
+    dipole the sum of the facets' vector areas a, the radius how far the
+    furthest corner is from the centre. The moment is M = sum of a (x) (p - c)
+    over the facets, p a facet's centroid and c the node's centre, as its six
+    terms xx, yy, zz, xy + yx, xz + zx, yz + zy: zero for a flat node, since c
+    is the facets' centroid, and what bends a fan over a hole that is not flat.
+    A leaf holds at most `_LEAF_FACETS`.
+    """
+    import numpy
+
+    depth = max(0, math.ceil(math.log2(len(soup) / _LEAF_FACETS)))
+    middle = soup.mean(axis=1)
+    every = numpy.arange(len(soup))
+    for level in range(depth):
+        start = numpy.arange(2 ** level + 1) * len(soup) // 2 ** level
+        node = numpy.repeat(numpy.arange(2 ** level), numpy.diff(start))
+        axis = (numpy.maximum.reduceat(middle, start[:-1])
+                - numpy.minimum.reduceat(middle, start[:-1])).argmax(axis=1)
+        order = numpy.lexsort((middle[every, axis[node]], node))
+        soup, middle = soup[order], middle[order]
+    vector = numpy.cross(soup[:, 1] - soup[:, 0], soup[:, 2] - soup[:, 0]) / 2.0
+    area = numpy.linalg.norm(vector, axis=1)
+    spread = vector[:, :, None] * middle[:, None, :]
+
+    levels = []
+    for level in range(depth + 1):
+        start = numpy.arange(2 ** level + 1) * len(soup) // 2 ** level
+        weight = numpy.add.reduceat(area, start[:-1])
+        centre = numpy.add.reduceat(area[:, None] * middle, start[:-1]) / numpy.where(
+            weight > 0, weight, 1.0)[:, None]
+        flat = weight == 0
+        centre[flat] = numpy.add.reduceat(middle, start[:-1])[flat] / numpy.diff(
+            start)[flat, None]
+        node = numpy.repeat(numpy.arange(2 ** level), numpy.diff(start))
+        radius = numpy.maximum.reduceat(numpy.linalg.norm(
+            soup - centre[node][:, None, :], axis=2).max(axis=1), start[:-1])
+        dipole = numpy.add.reduceat(vector, start[:-1])
+        moment = (numpy.add.reduceat(spread, start[:-1])
+                  - dipole[:, :, None] * centre[:, None, :])
+        levels.append((start, centre, dipole, radius, numpy.stack([
+            moment[:, 0, 0], moment[:, 1, 1], moment[:, 2, 2], moment[:, 0, 1] + moment[:, 1, 0],
+            moment[:, 0, 2] + moment[:, 2, 0], moment[:, 1, 2] + moment[:, 2, 1]], axis=1)))
+    return soup, levels
+
+
+def _fast_winding(soup, lo, size, shape):
+    """The generalized winding number of a soup at the centre of every cell.
+
+    The sum of the solid angles its facets subtend, over 4 pi [Jacobson et al.
+    2013], fast by [Barill et al. 2018]: a node of `_dipole_tree` further than
+    `_FAR_RADII` of its radii is taken whole, by the first two terms of the
+    expansion of its solid angle round its centre -- the dipole D.r / r^3 and
+    the moment's (tr M - 3 r.M.r / r^2) / r^3, r from the point to the centre
+    -- and a leaf within reach facet by facet.
+
+    The cells walk the tree together, a block of `_BLOCK_CELLS` cubed at a
+    time, a node far from the whole block taken for all its cells at once, and
+    split into single cells where the block meets a node no wider than itself.
+    Blocks go a batch at a time, a batch's (block, node) and (cell, node) pairs
+    one level at a time.
+    """
+    import numpy
+
+    out = numpy.zeros(shape)
+    if not len(soup):
+        return out
+    soup, levels = _dipole_tree(soup)
+    side = _BLOCK_CELLS
+    inner = side ** 3
+    offset = numpy.stack(numpy.unravel_index(numpy.arange(inner), (side,) * 3), axis=1)
+    count = -(-numpy.array(shape) // side)
+    corners = numpy.stack(numpy.unravel_index(
+        numpy.arange(int(count.prod())), tuple(count)), axis=1) * side
+    reach = side * size * math.sqrt(3.0) / 2.0
+
+    def expansion(toward, dipole, moment):
+        # (D.r + tr M - 3 r.M.r / r^2) / r^3 at r, the node's centre less the
+        # point, coordinate by coordinate so a node's terms broadcast over the
+        # cells of a block.
+        x, y, z = toward[..., 0], toward[..., 1], toward[..., 2]
+        squared = x * x + y * y + z * z
+        xx, yy, zz, xy, xz, yz = (moment[..., k] for k in range(6))
+        bent = xx * x * x + yy * y * y + zz * z * z + xy * x * y + xz * x * z + yz * y * z
+        return (dipole[..., 0] * x + dipole[..., 1] * y + dipole[..., 2] * z
+                + xx + yy + zz - 3.0 * bent / squared) / (squared * numpy.sqrt(squared))
+
+    batch = max(1, _DEVIATION_ROWS // (16 * inner))
+    for first in range(0, len(corners), batch):
+        corner = corners[first:first + batch]
+        points = (lo + (corner[:, None, :] + offset + 0.5) * size).reshape(-1, 3)
+        middle = lo + (corner + side / 2.0) * size
+        within = (offset + 0.5 - side / 2.0) * size
+        total = numpy.zeros(len(points))
+        block = numpy.arange(len(corner))
+        bnode = numpy.zeros(len(corner), dtype=numpy.int64)
+        cell = cnode = numpy.zeros(0, dtype=numpy.int64)
+        for level, (start, centre, dipole, radius, moment) in enumerate(levels):
+            last = level + 1 == len(levels)
+            far = (numpy.linalg.norm(centre[bnode] - middle[block], axis=1) - reach
+                   > _FAR_RADII * radius[bnode])
+            node = bnode[far]
+            whole = (block[far][:, None] * inner + numpy.arange(inner)).reshape(-1)
+            total += numpy.bincount(whole, weights=expansion(
+                (centre[node] - middle[block[far]])[:, None, :] - within,
+                dipole[node][:, None, :], moment[node][:, None, :]).reshape(-1),
+                minlength=len(points))
+            split = ~far & ((radius[bnode] <= reach) | last)
+            cell = numpy.concatenate([cell, (block[split][:, None] * inner
+                                             + numpy.arange(inner)).reshape(-1)])
+            cnode = numpy.concatenate([cnode, numpy.repeat(bnode[split], inner)])
+            block, bnode = block[~far & ~split], bnode[~far & ~split]
+
+            gap = numpy.linalg.norm(centre[cnode] - points[cell], axis=1)
+            far = gap > _FAR_RADII * radius[cnode]
+            node = cnode[far]
+            total += numpy.bincount(cell[far], weights=expansion(
+                centre[node] - points[cell[far]], dipole[node], moment[node]),
+                minlength=len(points))
+            cell, cnode = cell[~far], cnode[~far]
+            if not last:
+                block, cell = numpy.repeat(block, 2), numpy.repeat(cell, 2)
+                bnode = (2 * bnode[:, None] + numpy.arange(2)).reshape(-1)
+                cnode = (2 * cnode[:, None] + numpy.arange(2)).reshape(-1)
+                continue
+            held = start[cnode + 1] - start[cnode]
+            ends = numpy.cumsum(held)
+            for begin in range(0, int(ends[-1]) if len(ends) else 0, _DEVIATION_ROWS):
+                rows = numpy.arange(begin, min(begin + _DEVIATION_ROWS, int(ends[-1])))
+                pair = numpy.searchsorted(ends, rows, side="right")
+                facet = start[cnode[pair]] + rows - (ends[pair] - held[pair])
+                total += numpy.bincount(cell[pair], weights=_solid_angle(
+                    points[cell[pair]], soup[facet]), minlength=len(points))
+        index = (corner[:, None, :] + offset).reshape(-1, 3)
+        inside = (index < shape).all(axis=1)
+        out[tuple(index[inside].T)] = total[inside] / (4.0 * math.pi)
+    return out
+
+
+def _near(points, soup, limit):
+    """Whether each point lies closer than `limit` to a triangle soup.
+
+    Only the facets that can come that close to a point are searched: one
+    whose centre is further from every point than `limit` plus its own reach
+    cannot. They are bisected as `_facets` bisects the whole model first,
+    which is the cost: a CAD mesh's flat faces are slivers as long as the
+    face, and bisecting all of them took 6.5 of the 8.1 s of one difference
+    in one corner of a part. A ball query of `limit` plus the widest reach then
+    finds every candidate for each point; a point with none is decided
+    without measuring, so the cost is in the points near a surface, not the
+    points deep in a cluster.
+    """
+    import numpy
+    import trimesh
+    from scipy.spatial import cKDTree
+
+    out = numpy.zeros(len(points), dtype=bool)
+    if not len(points):
+        return out
+    corners = soup.reshape(-1, 3)
+    close = cKDTree(points).query_ball_point(
+        soup.mean(axis=1), limit + _reach(soup), workers=-1, return_length=True) > 0
+    if not close.any():
+        return out
+    soup, _, tree, reach = _searchable(soup[close], float(numpy.linalg.norm(
+        corners.max(axis=0) - corners.min(axis=0))) / _FACET_PER_DIAGONAL)
+    ball = limit + float(reach.max())
+    counts = tree.query_ball_point(points, ball, workers=-1, return_length=True)
+    centres = soup.mean(axis=1)
+    for start, stop in _passes(counts, _DEVIATION_ROWS):
+        wide = counts[start:stop]
+        if not wide.any():
+            continue
+        here = points[start:stop]
+        groups = tree.query_ball_point(here, ball, workers=-1, return_sorted=False)
+        facet = numpy.fromiter((j for g in groups for j in g), numpy.int64,
+                               int(wide.sum()))
+        owner = numpy.repeat(numpy.arange(len(here)), wide)
+        maybe = (numpy.linalg.norm(centres[facet] - here[owner], axis=1)
+                 - reach[facet]) < limit
+        facet, owner = facet[maybe], owner[maybe]
+        span = numpy.linalg.norm(here[owner] - trimesh.triangles.closest_point(
+            soup[facet], here[owner]), axis=1)
+        out[start:stop] = numpy.bincount(owner[span < limit], minlength=len(here)) > 0
+    return out
+
+
+def _cluster(kind, labels, label, at, lo, size, tolerance):
+    """One cluster of cells, measured: the dict `volume_difference` lists."""
+    import numpy
+    from scipy import ndimage
+
+    own = numpy.pad(labels[at] == label, 1)
+    corner = numpy.array([s.start for s in at]) - 1
+    cells = numpy.argwhere(own) + corner
+    volume = len(cells) * size ** 3
+    # Distance from each of its cells to the nearest cell outside it
+    # [Maurer, Qi & Raghavan 2003].
+    inward = ndimage.distance_transform_edt(own, sampling=size)
+    deepest = numpy.array(numpy.unravel_index(int(inward.argmax()), own.shape)) + corner
+    # Cell faces between it and the rest; a layer meets the surfaces with two
+    # faces, so half of this is the area it covers.
+    faces = sum(int(numpy.count_nonzero(numpy.diff(own, axis=k))) for k in range(3))
+    thickness = volume / (faces * size ** 2 / 2.0)
+    return {
+        "kind": kind,
+        "volume": volume,
+        "cells": len(cells),
+        "depth": float(inward.max()),
+        "thickness": thickness,
+        "shape": "layer" if thickness < _LAYER_CELLS * size + tolerance else "lump",
+        "centroid": (lo + (cells.mean(axis=0) + 0.5) * size).tolist(),
+        "box": [(lo + cells.min(axis=0) * size).tolist(),
+                (lo + (cells.max(axis=0) + 1) * size).tolist()],
+        "deepest": (lo + (deepest + 0.5) * size).tolist(),
+        "flagged": volume > _FLAGGED_VOLUME,
+    }
+
+
+def volume_difference(mesh, model, tolerance, *, cell=None, box=None, clusters=10):
+    """How much material the model has that a mesh lacks, and the other way round.
+
+        exported = trimesh.load("ref/export.stl", force="mesh")
+        res = checklib.volume_difference(exported, rebuilt(), tolerance=0.01)
+        print(res.mesh_only, res.model_only, res.warnings)
+        for c in res.clusters:
+            print(c["kind"], c["shape"], f'{c["volume"]:.2f} mm3', c["centroid"])
+
+    The check `references/scan.md` asks of a model rebuilt from a CAD export:
+    the material the two do not share as a share of the model's volume, and
+    each cluster of it with its size, depth and shape. `mesh` is a trimesh
+    mesh placed where the model is (nothing here moves it); `model` is what
+    `deviation` takes; `tolerance` (mm, no default) is how close to a surface
+    a difference is that surface's noise.
+
+    Both bodies are filled into one grid of cubic cells, a column of cells at
+    a time. The model through its closed triangulation, the one `deviation`
+    measures against (`_model_soup`, every body wound outwards): a cell is
+    inside when the facets before its centre along the column, +1 where the
+    column enters a body and -1 where it leaves one, come to one or more, so
+    bodies that overlap -- a screw in its boss -- are material once. The mesh,
+    when it is closed (every edge run once each way by its faces, which says
+    it has no hole and is wound alike), by parity: a cell is inside when an
+    odd number of its facets lies before its centre [Nooruddin & Turk 2003],
+    whatever way they are wound. An
+    open mesh (a scan) is read by its generalized winding number [Jacobson et
+    al. 2013]: fans over its holes make it a closed surface whose winding
+    number is the crossings counted with their sign, and the fans' own winding
+    number, summed fast [Barill et al. 2018], is taken off again. Inside above
+    0.7, outside below 0.3, and in between "unsure" -- by the holes, where the
+    mesh does not say.
+
+    The cell is `cell`, or by default the larger of half the tolerance and the
+    model's longest side over 250; the grid spans `box` (`[[x, y, z] min,
+    [x, y, z] max]`), or by default both bodies with a margin of the larger of
+    1 mm and ten tolerances. Past 8 000 000 cells, or 400 000 for an open
+    mesh, whose winding number costs time per cell, the cell grows to fit,
+    and a warning says so: give a `box` round the zone in question for a finer
+    one.
+
+    The report, a `types.SimpleNamespace`:
+
+        cell            mm, the cell used
+        smallest        mm, the thinnest difference the grid shows: two cells
+        model_volume    mm3, exact, from the kernel, of the bodies fused
+        mesh_volume     mm3, exact for a closed mesh, by the divergence theorem
+                        over its faces [Mirtich 1996]; None for an open one
+        mesh_closed     whether the mesh was read as closed (parity) or open
+                        (winding number)
+        grid_error      {"model": .., "mesh": ..}: |grid volume - exact| over
+                        exact, the grid's own error on that body. None for a
+                        body the box does not hold whole, and for an open mesh
+        mesh_only       {"volume", "share"}: inside the mesh, not the model --
+                        material the model lacks
+        model_only      the same, inside the model and not the mesh -- material
+                        the model has too much of
+        unsure          the same, cells of an open mesh the winding number does
+                        not decide
+        near_surface    the same, cells of either difference whose centre is
+                        closer than `tolerance` to either surface: the
+                        surfaces' noise, kept out of the two above and out of
+                        the clusters
+        clusters        the clusters, largest first
+        warnings        list of str; empty when there is nothing to add
+
+    Every volume is in mm3, every share a fraction of `model_volume`; no cell
+    is in two of the four kinds. A `grid_error` of a percent or two is the
+    cell's and does not show in the difference, both bodies being read on the
+    same grid; over 5 % the fill itself may be wrong, and a warning says so.
+
+    A cluster is a 6-connected run of the cells of one difference [Rosenfeld &
+    Pfaltz 1966]. Those of 0.25 mm3 and more are listed, `clusters` of them;
+    the smaller ones are in the totals only. Each is a dict:
+
+        kind        "mesh_only" or "model_only"
+        volume      mm3
+        cells       how many
+        depth       mm, the furthest any of its cells is from a cell outside
+                    it [Maurer, Qi & Raghavan 2003]
+        thickness   mm, its volume over half its boundary: a layer's thickness
+        shape       "layer" when thinner than two cells plus the tolerance --
+                    a surface standing off by that much all over -- else
+                    "lump", material that is there or is not
+        centroid    [x, y, z]
+        box         [[x, y, z] min, [x, y, z] max], the cells' extent
+        deepest     [x, y, z], the centre of the cell `depth` is measured at
+        flagged     over 1 mm3: the size scan.md asks to be fixed or explained
+
+    The model's triangulation is a floor under every reading, as in
+    `deviation`: it sits inside a convex surface by ~0.22 * R * angle^2 -- 22
+    um at R 10 mm, 110 um at 50 mm -- and an STL meshed finer reads that far
+    proud of it. A tolerance under it puts that band in the clusters.
+
+    Measured on the CI runner: the template's printables against the STLs the
+    hub wrote of them (5 000 triangles, up to 5 M cells), 0.5-1.0 s and up to
+    0.13 GiB over what the process held; with a hole cut into the model, 2.8 s.
+    Four scans of bought parts against their cards' bodies (380 000 to
+    660 000 faces, holes of 16 000 to 48 000 edges, some running round the
+    whole outline) at the 400 000 cells an open mesh is held to, a cell of
+    0.46 to 0.71 mm: 49 to 115 s and up to 1.3 GiB over the process, nearly
+    all of it the winding number. A build has 300 s for everything, the model
+    and `deviation` included (`buildproc.limits`).
+    """
+    where = "volume_difference"
+    if tolerance <= 0:
+        raise ValueError(
+            f"{where}: tolerance is {tolerance!r}. It is how close to a surface "
+            "a difference is the surface's own noise, in millimetres, and the "
+            "grid's margin and the line between a layer and a lump are drawn "
+            "from it: at zero or less every cell a tessellation leaves on the "
+            "wrong side of a face becomes a cluster.")
+
+    import numpy
+    from scipy import ndimage
+
+    model_soup = _model_soup(model, tolerance, where)
+    vertices = numpy.asarray(mesh.vertices, dtype=float)
+    faces = numpy.asarray(mesh.faces, dtype=numpy.int64)
+    mesh_soup = vertices[faces]
+    cap = _cap(vertices, faces)
+    closed = len(cap) == 0
+    warnings = []
+
+    corners = model_soup.reshape(-1, 3)
+    if box is None:
+        margin = max(_GRID_MARGIN, _GRID_MARGIN_TOLERANCES * tolerance)
+        lo = numpy.minimum(corners.min(axis=0), vertices.min(axis=0)) - margin
+        hi = numpy.maximum(corners.max(axis=0), vertices.max(axis=0)) + margin
+    else:
+        lo, hi = (numpy.asarray(end, dtype=float) for end in box)
+    extent = hi - lo
+    size = float(cell) if cell is not None else max(
+        tolerance / 2.0,
+        float((corners.max(axis=0) - corners.min(axis=0)).max()) / _CELLS_PER_SIDE)
+    limit, reason = ((_GRID_CELLS, "a build can hold") if closed else (
+        _OPEN_GRID_CELLS, "an open mesh's winding number can be summed over in "
+        "its share of a build's time"))
+    if numpy.ceil(extent / size).prod() > limit:
+        asked = size
+        size = float((extent.prod() / limit) ** (1.0 / 3.0))
+        while numpy.ceil(extent / size).prod() > limit:
+            size *= 1.001
+        warnings.append(
+            f"a {asked:.4g} mm cell would take {numpy.ceil(extent / asked).prod():.3g} "
+            f"cells, over the {limit} {reason}; the cell is {size:.4g} mm "
+            "instead. Give a box round the zone in question for a finer one.")
+    shape = tuple(int(n) for n in numpy.ceil(extent / size))
+    unit = size ** 3
+
+    def centres(index):
+        return lo + (numpy.stack(numpy.unravel_index(index, shape), axis=1) + 0.5) * size
+
+    in_model = _filled(model_soup, lo, size, shape, signed=True) > 0.5
+    if closed:
+        in_mesh = _filled(mesh_soup, lo, size, shape, signed=False)
+        out_mesh = ~in_mesh
+        mesh_volume = abs(float(numpy.einsum(
+            "ij,ij->i", mesh_soup[:, 0],
+            numpy.cross(mesh_soup[:, 1], mesh_soup[:, 2])).sum()) / 6.0)
+    else:
+        turns = _filled(numpy.concatenate([mesh_soup, cap]), lo, size, shape,
+                        signed=True)
+        turns -= _fast_winding(_sliced(cap, _CAP_SLICE_CELLS * size), lo, size, shape)
+        in_mesh, out_mesh = turns > _UNSURE[1], turns < _UNSURE[0]
+        mesh_volume = None
+    unsure = ~in_mesh & ~out_mesh
+
+    solids = [solid for part in _shapes(model, where) for solid in part.Solids()]
+    model_volume = (solids[0].fuse(*solids[1:]) if len(solids) > 1 else solids[0]).Volume()
+    grid_error = {}
+    for body, inside, exact, ends in (
+            ("model", in_model, model_volume, corners),
+            ("mesh", in_mesh, mesh_volume, vertices)):
+        whole = bool((ends.min(axis=0) >= lo).all() and (ends.max(axis=0) <= hi).all())
+        grid_error[body] = (abs(int(inside.sum()) * unit - exact) / exact
+                            if exact is not None and whole else None)
+        if grid_error[body] is not None and grid_error[body] > _GRID_ERROR:
+            warnings.append(
+                f"the grid reads the {body}'s volume {grid_error[body]:.2%} off its "
+                f"exact volume, over {_GRID_ERROR:.0%}: a fill this far off its "
+                "exact volume may be wrong, and the shares are no finer than "
+                f"that. Give a smaller cell (now {size:.4g} mm), with a box round "
+                "the zone in question if the grid grows past its limit.")
+
+    extra, lacking = in_model & out_mesh, in_mesh & ~in_model
+    index = numpy.flatnonzero(extra | lacking)
+    near = numpy.zeros(index.size, dtype=bool)
+    if index.size:
+        points = centres(index)
+        for soup in (model_soup, mesh_soup):
+            near[~near] = _near(points[~near], soup, tolerance)
+    noise = numpy.zeros(shape, dtype=bool)
+    noise.flat[index[near]] = True
+    extra &= ~noise
+    lacking &= ~noise
+
+    def total(mask):
+        cells = int(numpy.count_nonzero(mask))
+        return {"volume": cells * unit, "share": cells * unit / model_volume}
+
+    found = []
+    for kind, mask in (("mesh_only", lacking), ("model_only", extra)):
+        labels, count = ndimage.label(mask)
+        if not count:
+            continue
+        sizes = numpy.bincount(labels.reshape(-1), minlength=count + 1)[1:]
+        found += [(int(n) * unit, kind, labels, k + 1, at)
+                  for k, (n, at) in enumerate(zip(sizes, ndimage.find_objects(labels)))]
+    found.sort(key=lambda item: -item[0])
+    listed = [item for item in found if item[0] >= _LISTED_VOLUME]
+    if len(listed) > clusters:
+        over = sum(item[0] > _FLAGGED_VOLUME for item in listed[clusters:])
+        warnings.append(
+            f"{len(listed)} clusters of {_LISTED_VOLUME} mm3 or more, {clusters} "
+            f"listed; {over} of the rest are over {_FLAGGED_VOLUME} mm3. Pass a "
+            "larger `clusters` to see them.")
+
+    return types.SimpleNamespace(
+        cell=size,
+        smallest=2.0 * size,
+        model_volume=model_volume,
+        mesh_volume=mesh_volume,
+        mesh_closed=closed,
+        grid_error=grid_error,
+        mesh_only=total(lacking),
+        model_only=total(extra),
+        unsure=total(unsure),
+        near_surface=total(noise),
+        clusters=[_cluster(kind, labels, label, at, lo, size, tolerance)
+                  for _, kind, labels, label, at in listed[:clusters]],
+        warnings=warnings)
+
+
+# --------------------------------------------------------------------------
+# 10. How a part moves: a joint, and the positions along it
 # --------------------------------------------------------------------------
 #
 # A joint is declared once in model.py and used twice: on a reference or a
@@ -2010,10 +3176,12 @@ def deviation(scan, model, tolerance, *, name="deviation", thresholds=None):
 # rebuild, and in checks(), where `sweep` hands `swept_clearance` the part at
 # stops along the same travel. Value 0 is where the view's `at` already puts
 # the part, so every gate sees the joint at 0 and nothing else; the geometry
-# (origin, axis) is in the view's frame with every joint at 0.
+# (origin, axis) is in the view's frame with every joint at 0. A third kind,
+# the explosion, is one percentage slider that moves every entry it sits on
+# along that entry's own vector.
 
 def _three_numbers(value, field, where):
-    """`origin` or `axis` -> a tuple of three finite floats, or a ValueError."""
+    """`origin`, `axis` or `travel` -> three finite floats, or a ValueError."""
     numbers = list(value) if isinstance(value, (list, tuple)) else None
     if (numbers is None or len(numbers) != 3
             or any(isinstance(number, bool)
@@ -2027,26 +3195,30 @@ def _three_numbers(value, field, where):
 
 
 class Joint:
-    """One degree of freedom of a part: a hinge or a slide, with its travel.
+    """One degree of freedom of a part: a hinge, a slide or an explosion.
 
-    Made by `revolute` or `slider`, not directly. Every attribute is plain
-    floats, so the build writes it into the view file without a kernel:
+    Made by `revolute`, `slider` or `explode`, not directly. Every attribute
+    is plain floats, so the build writes it into the view file without a
+    kernel:
 
       * `id` -- the name the view file and the poses call it by;
-      * `type` -- "revolute" or "slider";
-      * `origin` -- a point on the hinge's axis, None on a slider;
-      * `axis` -- a unit vector, normalised here;
+      * `type` -- "revolute", "slider" or "explode";
+      * `origin` -- a point on the hinge's axis, None on a slider and on an
+        explosion;
+      * `axis` -- a unit vector, normalised here; None on an explosion;
       * `limits` -- `(lo, hi)`, degrees on a hinge and millimetres on a slide,
-        with `lo <= 0 <= hi`.
+        with `lo <= 0 <= hi`; always (0, 100) percent on an explosion;
+      * `travel` -- the entry's own vector in millimetres, set by `by()` on an
+        explosion and None on every other kind.
     """
 
     def __init__(self, id, type, *, origin, axis, limits):
         where = f"checklib.{type}({id!r})"
-        if type not in ("revolute", "slider"):
+        if type not in ("revolute", "slider", "explode"):
             raise ValueError(
-                f"Joint({id!r}): type is {type!r}. A joint is a hinge or a "
-                "slide: make it with checklib.revolute(...) or "
-                "checklib.slider(...).")
+                f"Joint({id!r}): type is {type!r}. A joint is a hinge, a "
+                "slide or an explosion: make it with checklib.revolute(...), "
+                "checklib.slider(...) or checklib.explode(...).")
         if not isinstance(id, str) or not id:
             raise ValueError(
                 f"{where}: the id is {id!r}, and it has to be a non-empty "
@@ -2054,12 +3226,14 @@ class Joint:
                 "it moves and in every pose that sets it.")
         if type == "revolute":
             origin = _three_numbers(origin, "origin", where)
-        axis = _three_numbers(axis, "axis", where)
-        length = math.hypot(*axis)
-        if length == 0:
-            raise ValueError(
-                f"{where}: axis is {axis!r}, which names no direction -- a "
-                "part turns ABOUT something and slides ALONG something.")
+        if type != "explode":
+            axis = _three_numbers(axis, "axis", where)
+            length = math.hypot(*axis)
+            if length == 0:
+                raise ValueError(
+                    f"{where}: axis is {axis!r}, which names no direction -- "
+                    "a part turns ABOUT something and slides ALONG "
+                    "something.")
         bounds = list(limits) if isinstance(limits, (list, tuple)) else None
         if (bounds is None or len(bounds) != 2
                 or any(isinstance(bound, bool)
@@ -2083,16 +3257,44 @@ class Joint:
         self.id = id
         self.type = type
         self.origin = origin if type == "revolute" else None
-        self.axis = tuple(component / length for component in axis)
+        self.axis = (None if type == "explode"
+                     else tuple(component / length for component in axis))
         self.limits = (lo, hi)
+        self.travel = None
+
+    def by(self, travel):
+        """This explosion with `travel` as the entry's own vector.
+
+            EXPLODE = checklib.explode("explode")
+            {"group": "board", "parts": [...], "joint": EXPLODE.by((0, 0, 30))}
+
+        `travel` is millimetres in the view's frame with every joint at 0,
+        reached at 100 %. A zero vector keeps the entry in place.
+        """
+        where = f"checklib.{self.type}({self.id!r}).by"
+        if self.type != "explode":
+            raise ValueError(
+                f"{where}: a hinge or a slide moves every entry it is on the "
+                "same way, so it takes no travel of its own. by() belongs to "
+                "checklib.explode(...), where each entry goes its own way.")
+        joint = copy.copy(self)
+        joint.travel = _three_numbers(travel, "travel", where)
+        return joint
 
     def location(self, value):
         """The motion at `value` as a cq.Location, in the view's frame.
 
         A hinge turns `value` degrees about `axis` through `origin`; a slide
         shifts `value` millimetres along `axis`. Apply it on top of where the
-        view puts the part: `shape.moved(joint.location(55))`.
+        view puts the part: `shape.moved(joint.location(55))`. An explosion
+        has no single motion -- each entry moves by its own `by()` vector --
+        so it has no location.
         """
+        if self.type == "explode":
+            raise ValueError(
+                f"checklib.explode({self.id!r}).location: an explosion has no "
+                "single motion, because each entry moves by its own by() "
+                "vector. Place the entry at value/100 of that vector yourself.")
         import cadquery as cq
         from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 
@@ -2163,6 +3365,20 @@ def slider(id, *, axis, limits):
     part.
     """
     return Joint(id, "slider", origin=None, axis=axis, limits=limits)
+
+
+def explode(id):
+    """An explosion: one slider, 0..100 percent, that moves each entry its own way.
+
+        EXPLODE = checklib.explode("explode")
+        {"group": "board", "parts": [...], "joint": EXPLODE.by((0, 0, 30))}
+
+    Put `EXPLODE.by(vector)` on every entry that comes apart. 0 is where the
+    view's `at` puts each entry, 100 is each entry its full vector away, in
+    millimetres in the view's frame. A pose `{"explode": 100}` is the fully
+    exploded picture.
+    """
+    return Joint(id, "explode", origin=None, axis=None, limits=(0, 100))
 
 
 # --------------------------------------------------------------------------

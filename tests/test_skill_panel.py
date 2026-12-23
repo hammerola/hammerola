@@ -1,4 +1,4 @@
-"""The panel scripts in `skill/scripts/`: `panel_rules.py`, `gerbers.sh`, `gerber_diff.py`.
+"""The panel scripts in `skills/hammerola-kicad/scripts/`: `panel_rules.py`, `gerbers.sh`, `gerber_diff.py`.
 
 Pinned here:
 
@@ -33,12 +33,12 @@ import pytest
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / "skill" / "scripts"
+SCRIPTS = ROOT / "skills" / "hammerola-kicad" / "scripts"
 FIXTURES = ROOT / "tests" / "fixtures" / "panel"
 
 _SPEC = importlib.util.spec_from_file_location("skill_gerber_diff", SCRIPTS / "gerber_diff.py")
 gd = importlib.util.module_from_spec(_SPEC)
-# no skill/scripts/__pycache__: the hub packs every file under skill/ into the archive
+# no skills/*/scripts/__pycache__: the hub packs every file under skills/ into the archive
 _bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
 _SPEC.loader.exec_module(gd)
 sys.dont_write_bytecode = _bytecode

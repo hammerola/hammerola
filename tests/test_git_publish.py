@@ -593,7 +593,7 @@ def test_the_queue_wait_goes_in_a_bracket():
 
 
 def test_the_warning_points_at_a_file_and_a_heading_that_exist():
-    checks = (REPO_ROOT / "skill" / "references" / "checks.md").read_text(
+    checks = (REPO_ROOT / "skills" / "hammerola" / "references" / "checks.md").read_text(
         encoding="utf-8")
     assert "references/checks.md" in prereceive.SLOW_BUILD_WARNING
     assert '"Keeping checks fast enough to run"' in prereceive.SLOW_BUILD_WARNING

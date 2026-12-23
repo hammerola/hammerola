@@ -1,11 +1,11 @@
-"""The two printability refusals that live in the GATE rather than in checklib.
+"""The printability refusal that lives in the GATE rather than in checklib.
 
-Both are here for the same reason: the build already knows the answer and needs
-no number from the author. A part whose smallest overall dimension is under one
-extrusion width is not thin, it is a line; a part with no flat bottom of its own
-has nothing for the first layer to stick to. Neither question has a threshold
-somebody has to choose, so neither belongs in `checks()`. And one property of
-the 3MF the gate writes: it is the very mesh the gate passed, welded.
+It is here because the build already knows the answer and needs no number from
+the author: a part with no flat bottom of its own has nothing for the first
+layer to stick to, whatever the machine. How thin a part may be is not here: it
+depends on the nozzle and the layer height, which only the part's own
+`checks()` knows. And one property of the 3MF the gate writes: it is the very
+mesh the gate passed, welded.
 
 WHAT `first_layer_area` MEANS is the load-bearing decision and the half worth
 reading twice: the bed is the part's OWN lowest point, so a box centred on the
@@ -15,7 +15,7 @@ them, and a false red costs more than a miss here.
 
 Half of this file needs no CAD kernel at all: `first_layer_area` reads a
 trimesh.Trimesh, and a Trimesh can be written out by hand. The other half needs
-the kernel, because what it checks is that the two refusals fire from inside
+the kernel, because what it checks is that the gate fires, or stays quiet, inside
 `export_printables` on geometry OCC really meshed -- and it skips where the
 kernel does not import. CI's image carries it.
 """
@@ -30,10 +30,9 @@ import pytest
 import trimesh
 
 from fakes import catalogue
-from src.cadbuild.checklib import minimum_feature
 from src.cadbuild.errors import BuildError
-from src.cadbuild.printables import (export_printables, first_layer_area,
-                                     overhang_area)
+from src.cadbuild.printables import (export_hardware, export_printables,
+                                     first_layer_area, overhang_area)
 from src.cadbuild.threemf import CORE_NAMESPACE, MODEL_PATH
 
 
@@ -230,18 +229,6 @@ def test_a_face_with_no_area_cannot_poison_the_sum():
     assert overhang_area(planted) == pytest.approx(overhang_area(stacked))
 
 
-def test_the_thinnest_dimension_this_nozzle_can_print():
-    """The arithmetic the bbox refusal is made of, at the default nozzle.
-
-    Not a test of `minimum_feature` -- that one is in
-    test_checklib_printability.py -- but of the comparison this gate makes with
-    it: half a millimetre is under one pass of a 0.4 nozzle laid twice, and 0.8
-    is exactly it.
-    """
-    assert 0.5 < minimum_feature()
-    assert not 0.8 < minimum_feature()
-
-
 def _cq():
     return pytest.importorskip(
         "cadquery", exc_type=ImportError,
@@ -262,16 +249,18 @@ def test_a_slab_on_its_edge_is_refused_because_nothing_lies_flat(out_dir):
     assert "'tilted_slab'" in message and "touches the bed at nothing" in message
 
 
-def test_a_half_millimetre_slab_is_refused_on_its_smallest_dimension(out_dir):
+def test_a_half_millimetre_shim_is_published(out_dir):
+    """How thin a part may be is its own `checks()` to judge: half a
+    millimetre is a few layers, and nothing in the gate stands between it and
+    its STL."""
     cq = _cq()
     read = catalogue(shim=("printable", cq.Workplane("XY").box(20, 10, 0.5)))
-    with pytest.raises(BuildError) as refused:
-        export_printables(read, out_dir)
-    message = str(refused.value)
-    assert "'shim'" in message and "0.500" in message and "0.800" in message
+    files, metrics = export_printables(read, out_dir)
+    assert set(files) == {"shim"}
+    assert metrics["shim"]["bbox_mm"] == pytest.approx([20.0, 10.0, 0.5])
 
 
-def test_an_ordinary_part_standing_on_the_bed_passes_both(out_dir):
+def test_an_ordinary_part_standing_on_the_bed_passes(out_dir):
     cq = _cq()
     plate = cq.Workplane("XY").box(20, 10, 4).translate((0, 0, 2))
     files, metrics = export_printables(catalogue(plate=("printable", plate)),
@@ -342,8 +331,6 @@ def _open_box():
                               _box(20.0, 10.0, 4.0)
                               .apply_translation((50.0, 0.0, 0.0))),
      "is 2 disconnected pieces, not one body"),
-    (_box(20.0, 10.0, 0.5),
-     "measures [20.0, 10.0, 0.5] mm, so its smallest dimension is 0.500 mm"),
     (_tilted(_box(20.0, 10.0, 5.0), 45.0), "touches the bed at nothing"),
 ])
 def test_every_gate_that_refuses_a_solid_only_warns_about_a_mesh(
@@ -353,3 +340,29 @@ def test_every_gate_that_refuses_a_solid_only_warns_about_a_mesh(
     assert f"warning: printable 'scan' (a mesh) {said}" in capsys.readouterr().out
     assert set(files["scan"]) == {"stl", "3mf"}
     assert (out_dir / "scan.3mf").is_file()
+
+
+def test_a_half_millimetre_mesh_is_published_without_a_warning(out_dir,
+                                                                capsys):
+    files, _metrics = export_printables(_mesh_catalogue(_box(20.0, 10.0, 0.5)),
+                                        out_dir)
+
+    assert "warning" not in capsys.readouterr().out
+    assert set(files["scan"]) == {"stl", "3mf"}
+    assert (out_dir / "scan.3mf").is_file()
+
+
+def test_a_flagged_hardware_part_of_two_bodies_is_written_to_one_step(out_dir):
+    """Every body on the stack goes in: a device is rarely one solid."""
+    cq = _cq()
+    device = (cq.Workplane("XY").box(10, 10, 10)
+              .add(cq.Workplane("XY").box(10, 10, 10).translate((30, 0, 0))))
+    read = catalogue(device=("hardware", device), screw="hardware",
+                     exported=("device",))
+
+    files = export_hardware(read, out_dir)
+
+    assert files == {"device": {"step": "device.step"}}
+    assert not (out_dir / "screw.step").exists()
+    loaded = cq.importers.importStep(str(out_dir / "device.step"))
+    assert len(loaded.solids().vals()) == 2

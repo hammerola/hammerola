@@ -375,6 +375,35 @@ describe('the BOM on screen', () => {
       expect([...view.looks()]).toEqual([])
     })
 
+    it('magnifies a picture by a pinch, moves it by a swipe, and leaves a swipe over the whole board to the rows', () => {
+      const drawn = []
+      const view = assembled({ board: { getFootprintBoxes: () => BOXES,
+        renderBoardPicture: (canvas, options) => { drawn.push(options); return AFFINES.Top } } })
+      const overlay = document.createElement('canvas')
+      overlay.getContext = () => null
+      overlay.getBoundingClientRect = () => ({ left: 10, top: 20, width: 200, height: 100 })
+      view.setOverlay.Top(overlay)
+      const wheel = (init) => {
+        const event = new WheelEvent('wheel', { clientX: 110, clientY: 45, cancelable: true, ...init })
+        overlay.dispatchEvent(event)
+        return event.defaultPrevented
+      }
+      drawn.length = 0
+      expect([wheel({ deltaY: 30 }), drawn]).toEqual([false, []])
+      expect(wheel({ deltaY: -30, ctrlKey: true })).toBe(true)
+      // the point under the fingers, half across and a quarter down, stays there
+      const { bottom, zoom, x, y } = drawn[0]
+      expect([bottom, x + 0.5 / zoom, y + 0.25 / zoom]).toEqual([false, expect.closeTo(0.5), expect.closeTo(0.25)])
+      expect(zoom).toBeCloseTo(Math.exp(0.3))
+      expect(wheel({ deltaX: 10 })).toBe(true)
+      expect(drawn[1]).toEqual({ bottom: false, zoom, x: expect.closeTo(x + 10 / (200 * zoom)), y: expect.closeTo(y) })
+      // never past the picture's edge, and zoomed out no further than the whole
+      wheel({ deltaX: 5000 })
+      expect(drawn[2].x).toBeCloseTo(1 - 1 / zoom)
+      wheel({ deltaY: 40, ctrlKey: true })
+      expect(drawn[3]).toEqual({ bottom: false, zoom: 1, x: 0, y: 0 })
+    })
+
     it('selects the row that holds the part clicked on a picture, as the table is grouped and filtered, and none off a row', () => {
       const view = assembled()
       clickBoard(view, 'Top', 2, 1)

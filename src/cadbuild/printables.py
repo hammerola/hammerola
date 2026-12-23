@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Export every printable catalogue entry, gating its geometry.
+"""Export every printable catalogue entry, gating its geometry, and the STEP of
+every hardware entry flagged `"export": True`.
 
 A solid goes out as STEP/STL/3MF, a mesh as STL/3MF. What a part is is decided
 by the catalogue (parts.py); this reads the entries whose kind says they go on
-a bed.
+a bed. A flagged hardware part is bought, not printed, so it gets its STEP and
+nothing else: no gates, no metrics, no preview.
 """
 
 import collections
@@ -11,10 +13,9 @@ import math
 
 from .artifacts import (ASSEMBLED_STEM, PREVIEW_SUFFIX, PRINT_VIEW_ID,
                         STL_ANGULAR_TOLERANCE, STL_TOLERANCE)
-from .checklib import minimum_feature
 from .errors import BuildError
 from .geometry import as_shape, drop_mesh
-from .parts import check_stem, printable_keys
+from .parts import check_stem, exported_hardware_keys, printable_keys
 from .threemf import write_3mf
 
 # A part's own 3MF holds it where the model drew it: one build item, no move.
@@ -140,20 +141,6 @@ def _volume_problem(volume):
     return None
 
 
-def _thin_problem(bbox_mm):
-    """The whole part has to be thicker than one extrusion width, or it prints
-    as a line or nothing. `minimum_feature()` is the nozzle default; a model
-    that knows its machine checks in checks()."""
-    thinnest = min(bbox_mm)
-    if thinnest < minimum_feature():
-        return (f"measures {bbox_mm} mm, so its smallest dimension is "
-                f"{thinnest:.3f} mm -- under the {minimum_feature():.3f} mm "
-                "this nozzle can lay down",
-                "The whole part is thinner than the thread it would be "
-                "printed with.")
-    return None
-
-
 Gated = collections.namedtuple(
     "Gated", "volume watertight pieces bed_area problems")
 
@@ -163,17 +150,16 @@ def _gate_mesh(mesh, *, measure_whole):
     on something. -> `Gated`: the facts, and every problem found as a
     `(fact, advice)` pair in the order the gates run.
 
-    `measure_whole` adds the two checks a solid has already passed on its
-    B-rep, before its STL existed (volume, and the box against one extrusion
-    width): a mesh has nothing before the STL, so they are made here, off the
-    triangles.
+    `measure_whole` adds the volume check a solid has already passed on its
+    B-rep, before its STL existed: a mesh has nothing before the STL, so it is
+    made here, off the triangles.
     """
     volume = float(mesh.volume)
     problems = []
     if measure_whole:
-        problems += filter(None, (
-            _volume_problem(volume),
-            _thin_problem([float(extent) for extent in mesh.extents])))
+        problem = _volume_problem(volume)
+        if problem:
+            problems.append(problem)
 
     watertight = bool(getattr(mesh, "is_watertight", False))
     if not watertight:
@@ -263,6 +249,26 @@ def export_printables(catalogue, out_dir):
     return files, metrics
 
 
+def export_hardware(catalogue, out_dir):
+    """Write `<key>.step` for every hardware part flagged `"export": True`.
+
+    Returns `{key: {"step": filename}}`, the shape `export_printables` answers
+    its files in. The STEP is written the way a printable's is: every body on
+    the Workplane's stack goes in, which is what a device made of several
+    separate bodies needs.
+    """
+    import cadquery as cq
+
+    files = {}
+    for name in exported_hardware_keys(catalogue):
+        step_path = out_dir / f"{name}.step"
+        cq.Assembly(catalogue[name]["shape"], name=name).export(
+            str(step_path), exportType="STEP")
+        files[name] = {"step": step_path.name}
+        print(f"  {name}: hardware, STEP written")
+    return files
+
+
 def _export_solid(name, obj, out_dir):
     """STEP, STL and 3MF of one solid, refusing it on any failed gate."""
     import cadquery as cq
@@ -288,11 +294,6 @@ def _export_solid(name, obj, out_dir):
         "edges": len(shape.Edges()),
         "solids": len(shape.Solids()),
     }
-
-    # Gate part 1b -- on the exact box, which the mesh's would inflate.
-    problem = _thin_problem(measured["bbox_mm"])
-    if problem:
-        raise BuildError(_say(name, problem, warn_only=False))
 
     assembly = cq.Assembly(obj, name=name)
     step_path = out_dir / f"{name}.step"
