@@ -926,6 +926,29 @@ def _nothing():
     return np.zeros((0, 3)), np.zeros((0, 3), dtype=int)
 
 
+def test_a_slit_in_a_pads_wetted_region_leaves_no_mark_on_its_fillet():
+    """The mask cut out of the copper leaves a hole 1e-14 mm wide in a wetted
+    region; this one is from Wiren Board 7.4.1. The fillet covers all of the
+    pad round the lead, and reaches the copper only at the pad's edge."""
+    import numpy as np
+    import shapely
+
+    land = shapely.box(158.369, -59.436, 159.639, -58.42)
+    slit = [(159.0917, -59.015699999999995), (159.0917, -59.01570000000001), (159.512, -59.436)]
+    contact = shapely.box(158.404, -58.989, 159.604, -58.944)
+    low_x, low_y, high_x, high_y = contact.bounds
+    lead = (np.array([(x, y, z) for z in (0.0, 0.5) for y in (low_y, high_y) for x in (low_x, high_x)]),
+            _lead(0)[1])
+    pad = {"number": "1", "shape": "rect", "size": (1.016, 1.27)}
+    ((vertices, faces, _), _), missed = kicadsolder._fillets(
+        [(land, shapely.Polygon(land.exterior.coords, [slit]), "SOIC", 8, pad)], [lead], 0.0, 1, "U1")
+    assert not missed
+    drawn = shapely.area(shapely.polygons(vertices[faces][:, :, :2])).sum()
+    assert drawn == pytest.approx(land.area - contact.area, abs=1e-4)
+    inside = shapely.distance(shapely.points(vertices[:, :2]), land.exterior) > 0.01
+    assert vertices[inside, 2].min() > kicadsolder.LIFT
+
+
 def test_a_board_without_a_pad_layer_has_no_solder_and_skips_every_pad():
     """A GLB with no pads: nothing to draw on, and each pad that should have
     solder is counted as skipped rather than failing the build."""
