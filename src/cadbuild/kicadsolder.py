@@ -58,8 +58,8 @@ END_CAP_PACKAGES = ("R_Array_Convex_", "R_Array_Concave_")
 # How far round a pad, in mm, the exposed copper is looked for: solder wets a
 # track or a zone no further than this.
 REACH = 0.3
-# The grid, in mm, an overlay of the layers' faces is done again on when it
-# fails in double precision (`_overlay`). A nanometre, KiCad's own unit.
+# The grid, in mm, an overlay is done again on when it fails in double
+# precision (`_overlay`). A nanometre, KiCad's own unit.
 LAYER_GRID = 1e-6
 # The grid the cuts' points are put on, in mm, so the segments of one loop
 # meet end to end.
@@ -79,7 +79,8 @@ BANDS = (0.05, 0.15, 0.4, 1.5)
 # STEP_SHARE, within STEP_MIN..STEP_MAX (Boger's 8, 0.035..0.08). Along a long
 # thin pad the fillet hardly changes, and his step put most of its points there.
 STEP_MIN, STEP_MAX, STEP_SHARE = 0.1, 0.2, 6
-# The grid the fillet's points are put on, in mm, before it is triangulated.
+# The grid, in mm, a fillet's outline is put on, and its points before they
+# are triangulated.
 FILLET_GRID = 1e-5
 # A point this near the contact, in mm, is on it, at the full height.
 TOUCH = 1e-7
@@ -274,7 +275,12 @@ def _fillets(lands, pieces, level, sign, reference):
         bases[row], wetted[row] = outline, region
         end_cap.append((reference.startswith(END_CAP_PREFIX) and count == 2)
                        or package == END_CAP_PACKAGE or package.startswith(END_CAP_PACKAGES))
-    outlines = _overlay(shapely.intersection, bases, wetted)
+    # The mask cut out of the copper leaves holes 1e-14 mm wide in a wetted
+    # region; the grid closes them. The fillet would sink to the copper along
+    # each, as at the pad's edge, and `_fillet` splits and rounds its bands:
+    # the sides of a hole split at different points cross when rounded, and
+    # GEOS fails on them ("unable to assign free hole to a shell").
+    outlines = shapely.set_precision(_overlay(shapely.intersection, bases, wetted), FILLET_GRID)
     areas = shapely.area(outlines)
     triangles = _near(pieces, outlines, sizes, level, sign)
     contacts = np.empty((len(lands), len(HEIGHTS)), dtype=object)
@@ -282,8 +288,8 @@ def _fillets(lands, pieces, level, sign, reference):
     for column, height in enumerate(HEIGHTS):
         if height > FIRST_CONTACT and not (covered > areas[:, None] * CONTACT_SHARE).any():
             break
-        contacts[:, column] = shapely.intersection(
-            _section(triangles, level + sign * height), outlines)
+        contacts[:, column] = _overlay(
+            shapely.intersection, _section(triangles, level + sign * height), outlines)
         covered[:, column] = shapely.area(contacts[:, column])
     made, missed = [], []
     for row, (outline, size, cap, (*_, pad)) in enumerate(zip(outlines, sizes, end_cap, lands)):
@@ -292,7 +298,7 @@ def _fillets(lands, pieces, level, sign, reference):
             missed.append(pad["number"])
             continue
         contact = contacts[row, chosen]
-        if shapely.area(shapely.difference(outline, contact)) < FILLET_AREA:
+        if shapely.area(_overlay(shapely.difference, outline, contact)) < FILLET_AREA:
             missed.append(pad["number"])
             continue
         made.append(_fillet(outline, contact, HEIGHTS[chosen], size, level, sign))
@@ -342,7 +348,7 @@ def _section(triangles, level):
             region = shapely.Polygon(coords)
             if region.is_valid and region.area > SECTION_AREA:
                 regions.append(region)
-    return shapely.union_all(regions)
+    return _overlay(shapely.union_all, regions)
 
 
 def _choose(contact, area, size, end_cap):
@@ -365,11 +371,11 @@ def _fillet(outline, contact, height, size, level, sign):
     """The fillet over `outline` round `contact`, climbing to `height`: its
     (vertices, faces, normals), facing away from the board."""
     step = max(STEP_MIN, min(STEP_MAX, min(size) / STEP_SHARE))
-    grown = shapely.intersection(
-        shapely.buffer(contact, max(size) * np.array(BANDS), quad_segs=4), outline)
+    grown = _overlay(shapely.intersection,
+                     shapely.buffer(contact, max(size) * np.array(BANDS), quad_segs=4), outline)
     inner = np.empty(len(BANDS), dtype=object)
     inner[0], inner[1:] = contact, grown[:-1]
-    bands = shapely.difference(grown, inner)
+    bands = _overlay(shapely.difference, grown, inner)
     bands = shapely.set_precision(shapely.segmentize(bands, step), FILLET_GRID)
     points, faces = _triangulate(bands)
     edge = shapely.boundary(outline)
