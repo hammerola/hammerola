@@ -136,9 +136,15 @@ def test_removing_an_account_takes_its_sessions_and_roles(store):
     store.create("alice", hash_password("right-password"))
     session, _ = store.sign_in("alice", "right-password", None)
     assert store.set_role("p1", "alice", "write")
+    assert store.set_hub_role("alice", "read")
+    store.set_company("example.com", "read")
+    store.sign_in_google("sub", "alice", "example.com")
     assert store.delete("alice") and not store.delete("alice")
     assert store.identify(session) == (None, None)
-    assert store.members("p1") == []
+    assert store.members("p1") == [] and store.hub_roles() == []
+    # Nothing of the old account is waiting for one of the same login.
+    store.create("alice")
+    assert store.role_of("alice", "p1") is None
 
 
 def test_a_role_goes_to_an_account_that_exists_and_is_changed_in_place(store):
@@ -147,9 +153,38 @@ def test_a_role_goes_to_an_account_that_exists_and_is_changed_in_place(store):
     store.set_role("p1", "alice", "read")
     store.set_role("p1", "alice", "write")
     assert store.members("p1") == [{"login": "alice", "role": "write"}]
-    assert store.roles_of("alice") == {"p1": "write"}
+    assert store.roles_of("alice", ["p1", "p2"]) == {"p1": "write"}
     store.remove_project("p1")
     assert store.role_of("alice", "p1") is None
+
+
+def test_the_strongest_of_the_three_sources_is_the_role(store):
+    store.create("alice")
+    store.create("bob")
+    store.set_role("p1", "alice", "write")
+    assert store.set_hub_role("alice", "read")
+    assert not store.set_hub_role("ghost", "read")
+    assert store.roles_of("alice", ["p1", "p2"]) == {"p1": "write",
+                                                     "p2": "read"}
+    assert store.role_of("alice", "p1") == "write"
+    assert store.role_of("alice", "p2") == "read"
+    # The company's role, over the two the admin gave by hand.
+    store.set_company("example.com", "write")
+    store.sign_in_google("sub-a", "alice", "example.com")
+    assert store.role_of("alice", "p2") == "write"
+    store.sign_in_google("sub-c", "carol@example.com", "example.com")
+    store.set_role("p1", "bob", "read")
+    assert sorted(store.holders("p1")) == ["alice", "bob", "carol@example.com"]
+    assert sorted(store.holders("p2")) == ["alice", "carol@example.com"]
+    rows = {row["login"]: (row["role"], row["company"])
+            for row in store.listing()}
+    assert rows == {"alice": ("read", "write"), "bob": (None, None),
+                    "carol@example.com": (None, "write")}
+    store.set_company(None, None)
+    assert store.company() is None
+    assert store.holders("p2") == ["alice"]
+    assert store.set_hub_role("alice", None)
+    assert store.roles_of("alice", ["p1", "p2"]) == {"p1": "write"}
 
 
 def test_the_listing_says_who_has_what(store):
@@ -159,8 +194,9 @@ def test_the_listing_says_who_has_what(store):
     store.set_role("p1", "alice", "read")
     assert store.listing() == [
         {"login": "alice", "one_time": False, "has_token": True,
-         "projects": {"p1": "read"}},
-        {"login": "bob", "one_time": True, "has_token": False, "projects": {}}]
+         "projects": {"p1": "read"}, "role": None, "company": None},
+        {"login": "bob", "one_time": True, "has_token": False, "projects": {},
+         "role": None, "company": None}]
 
 
 @pytest.mark.parametrize("damage", ["truncated", "foreign"])

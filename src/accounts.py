@@ -5,10 +5,17 @@
   * `accounts`: a login, its password (a PBKDF2 hash, or NULL), whether that
     password is a one-time one still unused, the personal token itself and the
     Google account bound to it (`google_sub`, bound by the first Google
-    sign-in, `sign_in_google`);
+    sign-in, `sign_in_google`, which also makes the account of somebody from
+    the company's domain);
   * `sessions`: the sha256 of each browser sign-in's token;
   * `members`: `read` or `write` on one project. The hub's admin is not written
     here; the admin may do everything (`HUB_ADMIN`, `ensure_admin`);
+  * `hub_roles`: `read` or `write` the admin gave on EVERY project;
+  * `company`: at most one row, the Google Workspace domain whose people hold
+    `read` or `write` on every project;
+  * `workspaces`: the Workspace domain of an account's last Google sign-in,
+    which is what ties it to `company`. The role is joined at each question,
+    so a change of the company's row acts at once;
   * `guests`: a row per project whose guest view is on, a page anyone with a
     link may open without an account. No row, no guest view.
 
@@ -39,6 +46,8 @@ from src.store import atomic_write_bytes
 # browser before it was sent. The apostrophe is there for Google Workspace
 # addresses, which may carry one.
 LOGIN_RE = re.compile(r"\A[a-z0-9][a-z0-9._@+'-]{0,127}\Z")
+# A domain name, lower case: at least two labels.
+DOMAIN_RE = re.compile(r"\A[a-z0-9-]+(\.[a-z0-9-]+)+\Z")
 
 # PBKDF2-HMAC-SHA256 at the iteration count OWASP's Password Storage Cheat
 # Sheet gives. A module constant so a test can lower it; a stored hash carries
@@ -50,7 +59,7 @@ MIN_PASSWORD_CHARS = 8
 
 ROLE_READ = "read"
 ROLE_WRITE = "write"
-ROLES = (ROLE_READ, ROLE_WRITE)
+ROLES = (ROLE_READ, ROLE_WRITE)  # weak to strong
 # What a request's role is for the admin; never stored in `members`.
 ROLE_ADMIN = "admin"
 
@@ -84,10 +93,32 @@ CREATE TABLE IF NOT EXISTS members (
     role  TEXT NOT NULL CHECK (role IN ('read', 'write')),
     PRIMARY KEY (pid, login)
 );
+CREATE TABLE IF NOT EXISTS hub_roles (
+    login TEXT PRIMARY KEY REFERENCES accounts(login) ON DELETE CASCADE,
+    role  TEXT NOT NULL CHECK (role IN ('read', 'write'))
+);
+CREATE TABLE IF NOT EXISTS company (
+    domain TEXT PRIMARY KEY,
+    role   TEXT NOT NULL CHECK (role IN ('read', 'write'))
+);
+CREATE TABLE IF NOT EXISTS workspaces (
+    login  TEXT PRIMARY KEY REFERENCES accounts(login) ON DELETE CASCADE,
+    domain TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS guests (
     pid TEXT PRIMARY KEY   -- a row: guest view is on for this project
 );
 """
+
+# Who holds what, as `(login, pid, role)`; a NULL pid is every project. The one
+# definition of it: what an account may do is read from these as a subquery. An
+# account may appear several times for one project, and then the strongest role
+# is the one it has (`_strongest`).
+COMPANY_GRANTS = ("SELECT login, NULL AS pid, role "
+                  "FROM workspaces JOIN company USING (domain)")
+GRANTS = ("SELECT login, pid, role FROM members "
+          "UNION ALL SELECT login, NULL, role FROM hub_roles "
+          "UNION ALL " + COMPANY_GRANTS)
 
 
 class AccountsUnreadable(Exception):
@@ -105,6 +136,20 @@ def normalize_login(raw) -> str | None:
         return None
     login = raw.lower()
     return login if LOGIN_RE.match(login) else None
+
+
+def normalize_domain(raw) -> str | None:
+    """The domain `raw` stands for, stripped and lower-cased, or None when it
+    is not one."""
+    if not isinstance(raw, str):
+        return None
+    domain = raw.strip().lower()
+    return domain if DOMAIN_RE.match(domain) else None
+
+
+def _strongest(roles) -> str | None:
+    """The strongest of `roles`, None when there are none."""
+    return max(roles, key=ROLES.index, default=None)
 
 
 def hash_password(password: str, iterations: int | None = None) -> str:
@@ -330,7 +375,7 @@ class AccountStore:
             return None, LOGIN_WRONG
         return token, None
 
-    def sign_in_google(self, sub: str, email: str):
+    def sign_in_google(self, sub: str, email: str, domain: str | None):
         """-> `(session token, None)` or `(None, why)`, `why` one of
         `GOOGLE_NO_ACCOUNT` and `GOOGLE_OTHER_ACCOUNT`.
 
@@ -338,7 +383,11 @@ class AccountStore:
         login is `email` (lower case, verified by Google) and which has no
         Google account yet: `sub` is bound to it. A login equal to `email` that
         is bound to another `sub` is refused: the person made a new Google
-        account with the same address.
+        account with the same address. Where there is no account at all and
+        `domain` (the Workspace domain of the Google account, None without one)
+        is the company's, the account `email` is made, without a password.
+
+        `domain` replaces what the last sign-in left in `workspaces`.
 
         An unused one-time password is spent by this: it lasts until the first
         sign-in, and this is one.
@@ -353,13 +402,28 @@ class AccountStore:
                     "SELECT login, google_sub FROM accounts WHERE login = ?",
                     (email,)).fetchone()
                 if row is None:
-                    return None, GOOGLE_NO_ACCOUNT
-                if row[1] is not None:
+                    login = normalize_login(email)
+                    if login is None or connection.execute(
+                            "SELECT 1 FROM company WHERE domain = ?",
+                            (domain,)).fetchone() is None:
+                        return None, GOOGLE_NO_ACCOUNT
+                    connection.execute(
+                        "INSERT INTO accounts (login, google_sub) "
+                        "VALUES (?, ?)", (login, sub))
+                    row = (login,)
+                elif row[1] is not None:
                     return None, GOOGLE_OTHER_ACCOUNT
-                connection.execute(
-                    "UPDATE accounts SET google_sub = ? WHERE login = ?",
-                    (sub, row[0]))
+                else:
+                    connection.execute(
+                        "UPDATE accounts SET google_sub = ? WHERE login = ?",
+                        (sub, row[0]))
             login = row[0]
+            connection.execute("DELETE FROM workspaces WHERE login = ?",
+                               (login,))
+            if domain is not None:
+                connection.execute(
+                    "INSERT INTO workspaces (login, domain) VALUES (?, ?)",
+                    (login, domain))
             connection.execute(
                 "UPDATE accounts SET password = NULL, one_time = 0 "
                 "WHERE login = ? AND one_time = 1", (login,))
@@ -442,12 +506,17 @@ class AccountStore:
                 "ORDER BY login").fetchall()
             roles = connection.execute(
                 "SELECT login, pid, role FROM members").fetchall()
+            hub = dict(connection.execute(
+                "SELECT login, role FROM hub_roles").fetchall())
+            company = {login: role for login, _pid, role
+                       in connection.execute(COMPANY_GRANTS)}
         projects: dict[str, dict] = {}
         for login, pid, role in roles:
             projects.setdefault(login, {})[pid] = role
         return [{"login": login, "one_time": bool(one_time),
                  "has_token": bool(has_token),
-                 "projects": projects.get(login, {})}
+                 "projects": projects.get(login, {}),
+                 "role": hub.get(login), "company": company.get(login)}
                 for login, one_time, has_token in accounts]
 
     def delete(self, login: str) -> bool:
@@ -459,18 +528,33 @@ class AccountStore:
     # -- roles on projects -----------------------------------------
     def role_of(self, login: str, pid: str) -> str | None:
         with self._connect() as connection:
-            row = connection.execute(
-                "SELECT role FROM members WHERE pid = ? AND login = ?",
-                (pid, login)).fetchone()
-        return row[0] if row is not None else None
+            rows = connection.execute(
+                f"SELECT role FROM ({GRANTS}) "
+                "WHERE login = ? AND (pid = ? OR pid IS NULL)",
+                (login, pid)).fetchall()
+        return _strongest(role for role, in rows)
 
-    def roles_of(self, login: str) -> dict:
-        """`{pid: role}` of every project `login` has a role on."""
+    def roles_of(self, login: str, pids) -> dict:
+        """`{pid: role}` of those of `pids` that `login` has a role on."""
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT pid, role FROM members WHERE login = ?",
+                f"SELECT pid, role FROM ({GRANTS}) WHERE login = ?",
                 (login,)).fetchall()
-        return dict(rows)
+        held: dict = {}
+        for pid, role in rows:
+            held.setdefault(pid, []).append(role)
+        everywhere = held.get(None, [])
+        roles = {pid: _strongest(held.get(pid, []) + everywhere)
+                 for pid in pids}
+        return {pid: role for pid, role in roles.items() if role is not None}
+
+    def holders(self, pid: str) -> list[str]:
+        """The logins with any role on `pid`."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"SELECT DISTINCT login FROM ({GRANTS}) "
+                "WHERE pid = ? OR pid IS NULL", (pid,)).fetchall()
+        return [login for login, in rows]
 
     def members(self, pid: str) -> list[dict]:
         with self._connect() as connection:
@@ -501,6 +585,46 @@ class AccountStore:
         with self._transaction() as connection:
             connection.execute("DELETE FROM members WHERE pid = ?", (pid,))
             connection.execute("DELETE FROM guests WHERE pid = ?", (pid,))
+
+    # -- roles on every project ------------------------------------
+    def set_hub_role(self, login: str, role: str | None) -> bool:
+        """Give, change or (None) remove the role on every project. False when
+        there is no such account."""
+        with self._transaction() as connection:
+            if connection.execute(
+                    "SELECT 1 FROM accounts WHERE login = ?",
+                    (login,)).fetchone() is None:
+                return False
+            connection.execute("DELETE FROM hub_roles WHERE login = ?",
+                               (login,))
+            if role is not None:
+                connection.execute(
+                    "INSERT INTO hub_roles (login, role) VALUES (?, ?)",
+                    (login, role))
+        return True
+
+    def hub_roles(self) -> list[dict]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT login, role FROM hub_roles ORDER BY login").fetchall()
+        return [{"login": login, "role": role} for login, role in rows]
+
+    def company(self) -> dict | None:
+        """`{"domain", "role"}` of the company, None when none is set."""
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT domain, role FROM company").fetchone()
+        return {"domain": row[0], "role": row[1]} if row is not None else None
+
+    def set_company(self, domain: str | None, role: str | None) -> None:
+        """Make `domain` the company with `role`, in place of any other; a
+        `role` of None leaves no company."""
+        with self._transaction() as connection:
+            connection.execute("DELETE FROM company")
+            if role is not None:
+                connection.execute(
+                    "INSERT INTO company (domain, role) VALUES (?, ?)",
+                    (domain, role))
 
     # -- guest view ------------------------------------------------
     def guest_view(self, pid: str) -> bool:

@@ -639,12 +639,14 @@ length in the file itself:
   hand. The volume's real name is `<stack>_<key>`, composed at deploy time —
   getting it wrong does not fail, it silently starts the service from a fresh
   empty one with all the state still sitting in the volume nothing references.
-* **Accounts to get in, and `HUB_ADMIN` names the first.** An account has a role on each
+* **Accounts to get in, and `HUB_ADMIN` names the first.** An account has a role on a
   project: `read` clones and looks, `write` also pushes, comments, renames, removes and
-  hands out roles. Publishing, the repositories, the log, the comment queue, renaming
-  and removing all check it; the person a project is shared with clones it with plain
-  `git clone https://<hub>/git/<pid>.git` and the token as the password (git's
-  `could not read Username` means the hub wants an account: run `hammerola login`).
+  hands out roles. The admin can give a role on every project at once, to an account or, with
+  Google sign-in set up, to everybody of the company's Google domain. Publishing, the
+  repositories, the log, the comment queue, renaming and removing all check it; the person a
+  project is shared with clones it with plain `git clone https://<hub>/git/<pid>.git` and the
+  token as the password (git's `could not read Username` means the hub wants an account: run
+  `hammerola login`).
   Everything else is optional or has a default in `src/settings.py`. Without `HUB_ADMIN`
   the service refuses to start and says which variable is missing, rather than coming up
   half-configured.

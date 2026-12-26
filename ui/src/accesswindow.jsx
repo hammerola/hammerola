@@ -9,9 +9,12 @@
 //
 // A role is `read` (clone) or `write` (clone and push, and hand out roles); the
 // hub's admin has every project and is named in a line above the list, not in
-// it. Changing a role is a POST at once, Remove a DELETE, Add a POST for the
-// login typed. Accounts are not listed here: only the hub's admin makes them
-// (accountswindow.jsx), so a login that is not one answers 404.
+// it. So are the accounts with a role on every project and the company domain
+// whose Google accounts have one; both are given in the Accounts window
+// (accountswindow.jsx), not here. Changing a role is a POST at once, Remove a
+// DELETE, Add a POST for the login typed. Accounts are not listed here: the hub's
+// admin makes them (accountswindow.jsx), and so does a first Google sign-in from
+// the company domain, so a login that is not one yet answers 404.
 //
 // A member may take away their own role or lower it to `read`. The list the
 // hub then answers is a refusal (404 with no role, 403 as a reader): the window
@@ -24,6 +27,7 @@ import React from 'react';
 import { closeOnEscape, NO_ANSWER } from './dialog.js';
 import { AccountRefused, loadMembers, removeMember, setGuestView, setMember } from './hub.js';
 import { CHECK, DIALOG_BOX, DIALOG_BUTTON, DIALOG_FIELD, DIALOG_OVERLAY } from './panelstyle.js';
+import { ROW, ROW_FIRST, roleSelect } from './roleselect.jsx';
 import { css, SANS } from './style.jsx';
 
 /** The two roles, as the dropdown says them. */
@@ -45,6 +49,14 @@ export const LOST_ACCESS = 'You no longer manage access to this project';
 /** The line over the list. */
 export const adminLine = (login) => `The hub's admin (${login}) has access to every project`;
 
+/** Under it, what the Google accounts of the company domain hold, `{domain, role}`. */
+export const companyLine = ({ domain, role }) => (
+  `Google accounts of ${domain} ${role === 'write' ? 'read and write' : 'read'} every project`);
+
+/** And the accounts with a role on every project, `[{login, role}]`. */
+export const hubLine = (accounts) => (
+  `On every project: ${accounts.map(({ login, role }) => `${login} (${role})`).join(', ')}`);
+
 /**
  * What to say of a call that failed: the hub's own sentence for an answer it
  * gave, `NO_SUCH_ACCOUNT` for Add's answer that the login has no account, and
@@ -60,39 +72,14 @@ export function accessTrouble(error, adding) {
 /** Whether the list of members was refused for want of a role to read it with. */
 const lostAccess = (error) => error instanceof AccountRefused && (error.status === 404 || error.status === 403);
 
-// The role dropdown is drawn as the Login field is. A native select is grey
-// and bevelled in Safari and as wide as the option chosen, so its own look is
-// turned off and the arrow is drawn over it. A member's row and the Add row are
-// built alike (`ROW`, `ROW_FIRST`), so their dropdowns line up in columns.
-const SELECT_BOX = 'position:relative;flex:1 0 184px';
-// A row: the login, the dropdown, the button. When the three do not fit (a
-// phone), the login takes a line of its own and the dropdown and the button go
-// under it, the dropdown filling the line, rather than the login squeezing to a
-// few letters.
-const ROW = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px';
-const ROW_FIRST = 'flex:1 1 120px;min-width:0';
-const SELECT = `${DIALOG_FIELD};width:100%;padding-right:28px;appearance:none;-webkit-appearance:none;`
-  + `font:500 12px ${SANS};cursor:pointer`;
-const ARROW = 'position:absolute;right:10px;top:50%;transform:translateY(-50%);pointer-events:none;'
-  + 'display:flex;color:var(--text-soft)';
+// A member's row and the Add row are built alike (`ROW`, `ROW_FIRST`), so their
+// dropdowns line up in columns.
 // Remove and Add, one width, so the dropdowns over them end at one edge.
 const ROW_BUTTON = `${DIALOG_BUTTON};flex:none;width:80px;box-sizing:border-box;justify-content:center`;
+// A line over the list: who has a role without being in it.
+const FACT = `font:400 12px/1.6 ${SANS};color:var(--text-muted)`;
 // The switch's label may take two lines; the box stays by the first one.
 const GUEST = `display:flex;align-items:flex-start;gap:8px;font:500 12.5px/18px ${SANS};cursor:pointer`;
-
-/** A role dropdown. `disabled` while a change is on its way. */
-const roleSelect = (value, disabled, onChange) => (
-  <div style={css(SELECT_BOX)}>
-    <select value={value} disabled={disabled} style={css(SELECT)} onChange={(event) => onChange(event.target.value)}>
-      {Object.keys(ROLE_LABELS).map((role) => <option key={role} value={role}>{ROLE_LABELS[role]}</option>)}
-    </select>
-    <span style={css(ARROW)}>
-      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6">
-        <path d="M4 6l4 4 4-4" />
-      </svg>
-    </span>
-  </div>
-);
 
 /**
  * The window. Props: `pid`, `token` (the account's, which the hub reads the
@@ -176,7 +163,7 @@ export class AccessWindow extends React.Component {
         <span style={css(`${ROW_FIRST};overflow:hidden;text-overflow:ellipsis;font:500 12.5px ${SANS}`)}>
           {member.login}
         </span>
-        {roleSelect(member.role, this.state.busy, (role) => this.setRole(member.login, role))}
+        {roleSelect(member.role, ROLE_LABELS, this.state.busy, (role) => this.setRole(member.login, role))}
         <div onClick={() => this.remove(member.login)} style={css(`${ROW_BUTTON};color:var(--danger)`)}>Remove</div>
       </div>
     );
@@ -188,9 +175,9 @@ export class AccessWindow extends React.Component {
       <div onClick={this.props.onClose} style={css(DIALOG_OVERLAY)}>
         <div onClick={(event) => event.stopPropagation()} style={css(DIALOG_BOX)}>
           <div style={css(`font:700 15px ${SANS}`)}>Access</div>
-          {list && (
-            <div style={css(`font:400 12px/1.6 ${SANS};color:var(--text-muted)`)}>{adminLine(list.admin)}</div>
-          )}
+          {list && <div style={css(FACT)}>{adminLine(list.admin)}</div>}
+          {list && list.company && <div style={css(FACT)}>{companyLine(list.company)}</div>}
+          {list && list.hub.length > 0 && <div style={css(FACT)}>{hubLine(list.hub)}</div>}
           {list && (
             <label style={css(GUEST)}>
               <input type="checkbox" checked={!!list.guest} disabled={this.state.busy} style={css(`${CHECK};margin-top:2px`)}
@@ -199,7 +186,7 @@ export class AccessWindow extends React.Component {
             </label>
           )}
           {list && list.members.map((member) => this.row(member))}
-          {list && !list.members.length && (
+          {list && !list.members.length && !list.hub.length && !list.company && (
             <div style={css(`font:400 12px ${SANS};color:var(--text-muted)`)}>Nobody else has a role on this project.</div>
           )}
           {lost && (
@@ -210,7 +197,7 @@ export class AccessWindow extends React.Component {
                    onChange={(event) => this.setState({ login: event.target.value })}
                    onKeyDown={(event) => { if (event.key === 'Enter') this.add(); }}
                    style={css(`${DIALOG_FIELD};${ROW_FIRST}`)} />
-            {roleSelect(role, false, (value) => this.setState({ role: value }))}
+            {roleSelect(role, ROLE_LABELS, false, (value) => this.setState({ role: value }))}
             <div onClick={this.add} style={css(ROW_BUTTON)}>Add</div>
           </div>
           <div style={css(failed ? `font:400 11px/1.5 ${SANS};color:var(--danger)` : 'display:none')}>{failed}</div>

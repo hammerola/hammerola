@@ -14,11 +14,12 @@ class Settings(BaseSettings):
     # The login of the hub's admin, without a default: if HUB_ADMIN is missing
     # from the environment, Settings() fails at startup. The admin is an account
     # like any other (`src/accounts.py`) that may do everything and is the only
-    # one who starts projects and makes accounts. Every start makes the account
-    # if it is not there and, while it has no password of its own, prints a
+    # one who starts projects and makes accounts by hand. Every start makes the
+    # account if it is not there and, while it has no password of its own, prints a
     # one-time one to stderr — unless it is bound to a Google account on a hub
     # with Google set up. Anybody else comes in with an account the admin
-    # made; MIRROR_CREDENTIALS below is only for going out.
+    # made, or one a Google sign-in from the company's domain made
+    # (`src/accounts.py`); MIRROR_CREDENTIALS below is only for going out.
     hub_admin: str = Field(min_length=1)
 
     @field_validator("hub_admin")
@@ -30,10 +31,10 @@ class Settings(BaseSettings):
         return login
 
     # The OAuth client of this hub at Google: both set turns on `Sign in with
-    # Google` for the accounts the admin made (`src/googleauth.py`), neither
-    # leaves the hub as it is. One without the other is a mistake in the stack,
-    # not a hub that happens to have no Google. A blank value is "not set", like
-    # KICAD_URL below. The check sits on the second field, so the error names it.
+    # Google` (`src/googleauth.py`), neither leaves the hub as it is. One
+    # without the other is a mistake in the stack, not a hub that happens to
+    # have no Google. A blank value is "not set", like KICAD_URL below. The
+    # check sits on the second field, so the error names it.
     google_client_id: str | None = None
     google_client_secret: str | None = Field(default=None, validate_default=True)
 

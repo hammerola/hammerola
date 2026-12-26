@@ -11,9 +11,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { READ_ONLY, accessOf } from '../src/access.js'
 import {
-  AccessWindow, GUEST_LABEL, LOST_ACCESS, NO_SUCH_ACCOUNT, NO_SUCH_ACCOUNT_ERROR, accessTrouble,
+  AccessWindow, GUEST_LABEL, LOST_ACCESS, NO_SUCH_ACCOUNT, NO_SUCH_ACCOUNT_ERROR, accessTrouble, companyLine, hubLine,
 } from '../src/accesswindow.jsx'
-import { AccountsWindow, projectsLine, sendLine } from '../src/accountswindow.jsx'
+import { AccountsWindow, hubRoleChoice, projectsLine, sendLine } from '../src/accountswindow.jsx'
 import { headerView } from '../src/Header.jsx'
 import Header from '../src/Header.jsx'
 import HammerolaViewer from '../src/HammerolaViewer.jsx'
@@ -156,8 +156,10 @@ describe('the one-time link', () => {
   })
 
   it('lists the roles of an account', () => {
-    expect(projectsLine({ b: 'write', a: 'read' })).toBe('a: read, b: write')
-    expect(projectsLine({})).toBe('no projects')
+    expect(projectsLine({ projects: { b: 'write', a: 'read' } })).toBe('a: read, b: write')
+    expect(projectsLine({ projects: {}, role: null, company: null })).toBe('no projects')
+    expect(projectsLine({ projects: {}, role: 'read', company: null })).toBe('')
+    expect(projectsLine({ projects: {}, role: null, company: 'read' })).toBe('')
   })
 })
 
@@ -210,7 +212,7 @@ describe('the Access calls', () => {
     expect(GUEST_LABEL).toBe('Guest view — anyone with a link sees the model, without an account')
     const drawn = (guest) => {
       const w = window_()
-      w.state = { ...w.state, list: { admin: 'owner', members: [], guest } }
+      w.state = { ...w.state, list: { admin: 'owner', members: [], guest, hub: [], company: null } }
       return w.render()
     }
     const box = (guest) => collect(drawn(guest), (el) => (el.type === 'input' && el.props.type === 'checkbox' ? el : undefined))
@@ -219,6 +221,25 @@ describe('the Access calls', () => {
     expect(texts(drawn(false))).toContain(GUEST_LABEL)
     // Nothing of it before the list is read.
     expect(texts(window_().render())).not.toContain(GUEST_LABEL)
+  })
+
+  it.each([
+    ['there is nobody', {}, true],
+    ['there is a member', { members: [{ login: 'alice', role: 'read' }] }, false],
+    ['an account has every project', { hub: [{ login: 'bob', role: 'write' }] }, false],
+    ['the company domain has a role', { company: { domain: 'company.com', role: 'read' } }, false],
+  ])('says nobody else has a role only when that is so: %s', (_name, held, said) => {
+    const w = window_()
+    w.state = { ...w.state, list: { admin: 'owner', members: [], guest: false, hub: [], company: null, ...held } }
+    expect(texts(w.render()).includes('Nobody else has a role on this project.')).toBe(said)
+  })
+
+  it('names who has every project', () => {
+    expect(companyLine({ domain: 'company.com', role: 'read' })).toBe('Google accounts of company.com read every project')
+    expect(companyLine({ domain: 'company.com', role: 'write' }))
+      .toBe('Google accounts of company.com read and write every project')
+    expect(hubLine([{ login: 'alice', role: 'read' }, { login: 'bob', role: 'write' }]))
+      .toBe('On every project: alice (read), bob (write)')
   })
 
   it('says what a failed switch was refused with, in the hub\'s words', async () => {
@@ -414,6 +435,108 @@ describe('the Accounts window', () => {
     await w.proceed()
     expect(fetch.mock.calls[0][0]).toBe('/api/v1/accounts/alice/password')
     expect(w.state.issued.password).toBe('0011223344556677')
+  })
+
+  const ALL = { read: 'Read all projects', write: 'Write all projects' }
+
+  it.each([
+    [null, null, '', { '': 'Chosen projects only', ...ALL }],
+    ['write', null, 'write', { '': 'Chosen projects only', ...ALL }],
+    [null, 'read', '', { '': 'As company.com: read all', write: ALL.write }],
+    ['read', 'read', '', { '': 'As company.com: read all', write: ALL.write }],
+    ['write', 'read', 'write', { '': 'As company.com: read all', write: ALL.write }],
+    ['read', 'write', '', { '': 'As company.com: write all' }],
+  ])('offers for own role %s and company role %s only what changes something', (role, company, value, options) => {
+    expect(hubRoleChoice({ role, company }, 'company.com')).toEqual({ value, options })
+  })
+
+  /** A hub that answers every GET with what it holds; `company` is its `/api/v1/company` answer. */
+  const hub = (company) => {
+    const fetch = vi.fn(async (url, init) => {
+      if (init.method !== 'GET') return reply(200, {})
+      return url === '/api/v1/company' ? company : reply(200, [])
+    })
+    vi.stubGlobal('fetch', fetch)
+    return fetch
+  }
+  const UNSET = reply(200, { domain: null, role: null })
+  const posted = (fetch) => [fetch.mock.calls[0][0], fetch.mock.calls[0][1].method, JSON.parse(fetch.mock.calls[0][1].body)]
+
+  it('gives a role on every project with a POST, and takes it away with null', async () => {
+    const fetch = hub(UNSET)
+    await win().setRole('a+b', 'write')
+    expect(posted(fetch)).toEqual(['/api/v1/accounts/a%2Bb/role', 'POST', { role: 'write' }])
+    fetch.mockClear()
+    await win().setRole('alice', '')
+    expect(posted(fetch)[2]).toEqual({ role: null })
+  })
+
+  it('keeps the one-time password on screen over a change of role', async () => {
+    hub(UNSET)
+    const w = win()
+    const issued = { login: 'alice', password: 'aabbccdd11223344' }
+    w.state = { ...w.state, issued }
+    await w.setRole('alice', 'read')
+    expect(w.state.issued).toEqual(issued)
+  })
+
+  it('saves the company domain once it differs from the hub\'s, and then shows the hub\'s', async () => {
+    const fetch = hub(reply(200, { domain: 'company.com', role: 'read' }))
+    const w = win()
+    await w.load()
+    fetch.mockClear()
+    await w.save()
+    expect(fetch).not.toHaveBeenCalled()
+    w.editCompany({ role: 'write' })
+    await w.save()
+    expect(posted(fetch)).toEqual(['/api/v1/company', 'POST', { domain: 'company.com', role: 'write' }])
+    expect(w.companyFields()).toEqual({ domain: 'company.com', role: 'read' })
+  })
+
+  it('has nothing to save for a domain without a role, and saves taking the role away', async () => {
+    const unset = win()
+    hub(UNSET)
+    await unset.load()
+    unset.editCompany({ domain: 'company.com' })
+    expect(unset.companyChanged()).toBe(false)
+
+    hub(reply(200, { domain: 'company.com', role: 'read' }))
+    const set = win()
+    await set.load()
+    set.editCompany({ role: '' })
+    expect(set.companyChanged()).toBe(true)
+  })
+
+  it.each([
+    ['another account', 'bob', { login: 'alice', password: 'aabbccdd11223344' }],
+    ['its own account', 'alice', null],
+  ])('deleting %s (%s) takes only that account\'s one-time password off the screen', async (_, login, left) => {
+    hub(UNSET)
+    const w = win()
+    w.state = { ...w.state, issued: { login: 'alice', password: 'aabbccdd11223344' } }
+    w.ask('delete', login)
+    w.state = { ...w.state, typed: login }
+    await w.proceed()
+    expect(w.state.issued).toEqual(left)
+  })
+
+  it.each([['read', true], [null, false]])(
+    'says before deleting an account with company role %s that it comes back: %s', (role, back) => {
+      const w = win()
+      w.state = {
+        ...w.state, company: { domain: 'company.com', role: 'read' },
+        list: [{ login: 'alice', one_time: false, has_token: false, projects: {}, role: null, company: role }],
+      }
+      w.ask('delete', 'alice')
+      expect(texts(w.render()).join(' ').includes('makes the account again')).toBe(back)
+    })
+
+  it('draws no company row and no error on a hub without Google sign-in', async () => {
+    hub(reply(404, { error: 'not found' }))
+    const w = win()
+    await w.load()
+    expect(w.state).toMatchObject({ list: [], company: null, failed: '' })
+    expect(texts(w.render())).not.toContain('Google accounts of')
   })
 })
 

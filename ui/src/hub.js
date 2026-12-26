@@ -368,7 +368,11 @@ export const changePassword = (token, password, newPassword) => accountCall(
 const accountUrl = (login) => `/api/v1/accounts/${encodeURIComponent(login)}`;
 const membersUrl = (pid) => `/api/v1/projects/${encodeURIComponent(pid)}/members`;
 
-/** `GET /api/v1/accounts` (admin): `[{login, one_time, has_token, projects: {pid: role}}]`. */
+/**
+ * `GET /api/v1/accounts` (admin): `[{login, one_time, has_token, projects: {pid: role},
+ * role, company}]`. `role` is the account's own role on every project and
+ * `company` the one it holds through the company domain, each null without one.
+ */
 export const loadAccounts = (token) => accountCall('/api/v1/accounts', token, 'GET');
 
 /** `POST /api/v1/accounts` (admin): a new account, `{login, password}` with the one-time password. */
@@ -380,6 +384,18 @@ export const resetAccountPassword = (token, login) => accountCall(`${accountUrl(
 /** `DELETE /api/v1/accounts/<login>` (admin); the hub's own account answers 422. */
 export const deleteAccount = (token, login) => accountCall(accountUrl(login), token, 'DELETE');
 
+/** `POST /api/v1/accounts/<login>/role` (admin): the role on every project, null takes it away. */
+export const setHubRole = (token, login, role) => accountCall(`${accountUrl(login)}/role`, token, 'POST', { role });
+
+/**
+ * `GET /api/v1/company` (admin): `{domain, role}`, both null when unset; 404 on
+ * a hub with neither Google sign-in nor a company.
+ */
+export const loadCompany = (token) => accountCall('/api/v1/company', token, 'GET');
+
+/** `POST /api/v1/company` (admin): the role of the domain's Google accounts; a null role removes it. */
+export const saveCompany = (token, domain, role) => accountCall('/api/v1/company', token, 'POST', { domain, role });
+
 /**
  * The link that carries a one-time password to the person it is for. Read by
  * `parseLoginLink` on the front page; the fragment is never sent to the hub.
@@ -388,7 +404,11 @@ export const deleteAccount = (token, login) => accountCall(accountUrl(login), to
 export const oneTimeLink = (login, password) => (
   `${window.location.origin}/#login=${encodeURIComponent(login)}&otp=${password}`);
 
-/** `GET /api/v1/projects/<pid>/members` (`write`): `{admin, members: [{login, role}], guest}`. */
+/**
+ * `GET /api/v1/projects/<pid>/members` (`write`): `{admin, members: [{login, role}],
+ * guest, hub: [{login, role}], company}`. `hub` is the accounts with a role on
+ * every project, `company` is `{domain, role}` or null.
+ */
 export const loadMembers = (token, pid) => accountCall(membersUrl(pid), token, 'GET');
 
 /** `POST /api/v1/projects/<pid>/guest` (`write`): guest view on or off, `{guest}`. */

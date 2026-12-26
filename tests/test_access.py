@@ -421,6 +421,86 @@ def test_every_refusal_is_one_line_with_the_login_and_never_a_token(world):
                    for line in lines)
 
 
+# -- roles on every project ---------------------------------------------------
+def hub_role(hub, login, role, who=TOKEN):
+    return call(hub, "POST", f"/api/v1/accounts/{login}/role", who,
+                json={"role": role})
+
+
+def test_a_reader_of_every_project_reads_one_started_later_and_pushes_to_none(
+        world, tmp_path):
+    hub = world.hub
+    carol = world.carol.token
+    assert hub_role(hub, "Carol", "read").json() == {"login": "carol",
+                                                     "role": "read"}
+    hub.publish("proj3", "fed987", good_build(
+        "c", extra_files={"scene.obj": b"o z\n"}))
+    assert hub.post_comment("proj3", "fed987",
+                            comment_payload()).status_code == 201
+    cards = {card["pid"]: card["role"] for card in
+             call(hub, "GET", "/index.json", carol).json()}
+    assert cards == {"proj1": "read", "proj2": "read", "proj3": "read"}
+    seen = call(hub, "GET", "/api/v1/comments?project=proj3", carol)
+    assert len(seen.json()["comments"]) == 1
+    page = "/project/proj3/fed987/"
+    assert call(hub, "GET", page, carol).status_code == 200
+    assert call(hub, "GET", f"{page}scene.obj", carol).status_code == 200
+    link = call(hub, "GET", "/project/proj3/builds.json",
+                carol).json()["files_keys"]["fed987"]
+    assert hub.get(f"{page}scene.obj?files={link}").status_code == 200
+
+    work = tmp_path / "work"
+    cloned = git("-c", header(carol), "clone", url_of(hub, "proj3"), work,
+                 check=False)
+    assert cloned.returncode == 0, cloned.stderr
+    pushed = git("-C", work, "-c", header(carol), "push", "origin",
+                 "HEAD:refs/heads/other", check=False)
+    assert pushed.returncode != 0
+    assert "read-only access to this project" in pushed.stderr, pushed.stderr
+    members = call(hub, "GET", "/api/v1/projects/proj1/members", TOKEN).json()
+    assert members["hub"] == [{"login": "carol", "role": "read"}]
+    assert members["company"] is None
+
+    assert hub_role(hub, "carol", None).json()["role"] is None
+    assert call(hub, "GET", "/index.json", carol).json() == []
+    assert hub.get(f"{page}scene.obj?files={link}").status_code != 200
+
+
+def test_a_writer_of_every_project_pushes_and_starts_none(world, tmp_path):
+    hub = world.hub
+    carol = world.carol.token
+    assert hub_role(hub, "carol", "write").status_code == 200
+    work = tmp_path / "work"
+    git("-c", header(carol), "clone", url_of(hub, "proj2"), work)
+    write_files(work, project_files("proj2", "c"))
+    commit_all(work, "x")
+    pushed = git("-C", work, "-c", header(carol), "push", "origin",
+                 "HEAD:refs/heads/main", check=False)
+    assert pushed.returncode == 0, pushed.stderr
+    assert hub.get("/git/fresh1.git/info/refs?service=git-receive-pack",
+                   headers={HEADER: carol}).status_code == 404
+    assert not hub.store.repo_dir("fresh1").exists()
+
+
+def test_the_role_on_every_project_is_the_admin_s_to_give(world):
+    hub = world.hub
+    path = "/api/v1/accounts/carol/role"
+    assert hub_role(hub, "carol", "read",
+                    who=world.bob.token).status_code == 403
+    for body in ({}, {"role": "admin"}, {"role": ["read"]}):
+        assert call(hub, "POST", path, TOKEN,
+                    json=body).status_code == 422, body
+    assert hub_role(hub, "owner", "read").status_code == 422
+    ghost = hub_role(hub, "ghost", "read")
+    assert (ghost.status_code, ghost.json()) == (
+        404, {"error": NO_SUCH_ACCOUNT_ERROR})
+    assert hub.server.accounts.hub_roles() == []
+    # Without Google there is no company to set.
+    for method, kw in (("GET", {}), ("POST", {"json": {"role": None}})):
+        assert call(hub, method, "/api/v1/company", TOKEN,
+                    **kw).status_code == 404
+
+
 # -- git ----------------------------------------------------------------------
 def url_of(hub, pid, login=None, token=None):
     host = hub.url.removeprefix("http://")

@@ -1,9 +1,11 @@
 """Signing in with a Google account (SPEC 7.5): OpenID Connect, code flow.
 
-Google is a second way into an account the admin already made, never a way to
-get one. The hub sends the browser to Google, Google sends it back to
-`/auth/google/callback` with a code, and the hub exchanges the code for an ID
-token over its own HTTPS connection to Google's token endpoint.
+Google is a second way into an account the admin made, and for people of the
+company's Workspace domain, when the admin has set one, also the way an account
+of theirs gets made (`AccountStore.sign_in_google`). The hub sends the browser
+to Google, Google sends it back to `/auth/google/callback` with a code, and the
+hub exchanges the code for an ID token over its own HTTPS connection to
+Google's token endpoint.
 
 The token's signature is not checked: OIDC Core 1.0 3.1.3.7 item 6 lets the TLS
 validation of that direct connection stand in for it, and Google's guide says
@@ -178,9 +180,13 @@ def _error_field(body: bytes) -> str:
 
 
 def check_id_token(id_token: str, client_id: str, nonce: str,
-                   now: float | None = None) -> tuple[str, str]:
-    """`(sub, email)` of an ID token that passed every check, else
-    `IdTokenRefused`. The email is lower-cased.
+                   now: float | None = None) -> tuple[str, str, str | None]:
+    """`(sub, email, domain)` of an ID token that passed every check, else
+    `IdTokenRefused`. The email and the domain are lower-cased.
+
+    `domain` is the `hd` claim, None for an account that belongs to no Google
+    Workspace or Cloud organization. The domain of `email` says nothing about
+    that, and Google's documentation says to use `hd` instead.
 
     The signature is not one of the checks (see the module's docstring).
     """
@@ -210,4 +216,6 @@ def check_id_token(id_token: str, client_id: str, nonce: str,
     sub, email = claims.get("sub"), claims.get("email")
     if not (isinstance(sub, str) and sub and isinstance(email, str) and email):
         raise IdTokenRefused("sub and email")
-    return sub, email.lower()
+    domain = claims.get("hd")
+    domain = domain.lower() if isinstance(domain, str) and domain else None
+    return sub, email.lower(), domain
