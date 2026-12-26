@@ -61,7 +61,7 @@ its tsconfig. Its `docs/`, `examples/` and `tests/` are not vendored.
 
 ## What we changed, and why
 
-Nine files, all of them but `package.json` carrying the reason in a comment of
+Fourteen files, all of them but `package.json` carrying the reason in a comment of
 their own:
 
 * `viewer/src/index.ts` re-exports three's namespace, so the page can name the
@@ -84,6 +84,25 @@ their own:
   the opaque depth after its own material's polygon offset, as pass A's depth
   test compares it. `ui/tests/peeling.test.js` asserts the bundle still does all
   of it;
+* leaves that look alike drawn as one, because the library draws every leaf by
+  itself in every pass, the peel passes and the pick passes included, and a
+  board gives a view a thousand leaves of a few dozen colours:
+  `viewer/src/rendering/leaf-batches.ts` is ours,
+  `viewer/src/scene/nestedgroup.ts` holds it as `batches`, and the two places
+  that render the model go through its `draw`, `depth-peeling.ts` and
+  `viewer/src/rendering/id-picking.ts`. The tree of leaves is what it was
+  outside a frame, so nothing else in the library knows of it.
+  `viewer/src/rendering/tree-model.ts` leaves a node already in the asked state
+  alone, because the page hides one leaf by writing the states of all.
+  `ui/tests/leafbatches.test.js` and `ui/tests/treemodel.test.js` run both out
+  of the bundle;
+* the caps of the section: `viewer/src/scene/clipping.ts` caps closed surfaces
+  only and grows a cap to reach a solid moved past it, and it builds the
+  stencils and the cap of a solid for a plane on the first frame that plane cuts
+  it, calling `onCapsCreated`, where the page hatches and tints them
+  (`ui/src/viewport/element.js`); a hidden solid is not capped, so
+  `viewer/src/scene/objectgroup.ts` leaves its stencils to that file.
+  `ui/tests/clipping.test.js` runs it out of the bundle;
 * the studio look behind the page's Studio button: `viewer/src/rendering/studio-look.ts`
   is ours (the room the faces reflect, the lights that follow the camera, the
   shadow under the model), `viewer/src/core/viewer.ts` switches it with

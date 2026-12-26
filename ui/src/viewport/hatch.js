@@ -297,9 +297,9 @@ function patchCapMaterial(material, params) {
   if (!material) return false;
   if (material.onBeforeCompile === hatchShader) {
     // Same function, same cache key, same program, and no `needsUpdate`, so a
-    // re-render does not recompile. The numbers reach only the next compile,
-    // not the live uniforms; `setCutHatch` writes both. `safeHatch` runs once
-    // per `show()` on fresh caps, so no path reaches here with new numbers.
+    // second pass over the caps does not recompile. The numbers reach only the
+    // next compile, not the live uniforms; `setCutHatch` writes both. They hang
+    // on the part alone, so no path reaches here with new ones.
     material.userData.hatch = params;
     return true;
   }
@@ -339,12 +339,10 @@ function capUniforms(key) {
 /**
  * Hatch every cut face in the scene, one field per part. Safe to call again.
  *
- * Called after `render()`, when the cap meshes exist: the library builds them
- * in `Clipping._createStencils`, one per (plane, solid), grouped per solid into
- * `_capUnits`. The library's other rebuild path, `rebuildStencils` (from
- * `addPart`/`updatePart` and `ensureStencilSize`), is not used here, since
- * changing the scene is `clear()` plus `render()`; if it ever is, the hatch has
- * to be re-applied there too.
+ * Called whenever the library has built caps: it builds a solid's cap on the
+ * first frame a plane cuts the solid, in `Clipping.cull`, which reports it
+ * through `onCapsCreated` (element.js), and keeps the caps per solid in
+ * `_capUnits`. A solid no plane has cut has none.
  *
  * `_capUnits` is a private field, so this reads it defensively and gives up
  * quietly. `on` is the checkbox's current state: a scene rendered with the box
@@ -354,8 +352,8 @@ function capUniforms(key) {
 export function hatchSectionCaps(g, on = true) {
   const units = g && g.clipping && g.clipping._capUnits;
   if (!Array.isArray(units) || units.length === 0) {
-    // Not an error on its own: `hatchSectionCaps` is called on every render and
-    // a scene the library built no units for is a scene with no solids in it.
+    // Not an error on its own: a scene the library built no units for is a scene
+    // with no solids in it.
     return 0;
   }
   const flag = on ? 1 : 0;
@@ -363,6 +361,7 @@ export function hatchSectionCaps(g, on = true) {
   let total = 0;
   for (const unit of units) {
     const caps = unit && unit.capMeshes;
+    if (Array.isArray(caps) && caps.length === 0) continue;
     const solid = unit && unit.solid;
     const key = solid && typeof solid.name === "string" && solid.name;
     // ONE FIELD PER PART: the hash runs once per unit, so every cap of the
@@ -434,10 +433,10 @@ export function setCutHatch(g, on) {
  * `hatchSectionCaps` wrapped so it cannot throw — the one the viewport calls.
  *
  * Reaching into the library's private shape can throw (a getter, a proxy, a
- * revoked reference). The call site is inside `show()`, whose catch draws the
- * error panel instead of the model and sets `loadFailed`, so an escaped error
- * would take the viewer down. The guard lives here rather than at the call site
- * so a test can make the patching throw and check it.
+ * revoked reference). The library calls it in the middle of a frame, so an
+ * escaped error would cost every frame that cuts a part for the first time. The
+ * guard lives here rather than at the call site so a test can make the patching
+ * throw and check it.
  */
 export function safeHatch(g, on) {
   try {

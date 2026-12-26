@@ -38,7 +38,7 @@ function library() {
   }
   const end = source.indexOf('\n}\n', last) + 3
   return new Function(`${source.slice(start, end)}
-return { PEEL_LAYER, OVERLAY_LAYER, translucentGroups, assignPassLayers, restorePassLayers };`)()
+return { PEEL_LAYER, OVERLAY_LAYER, assignPassLayers, restorePassLayers };`)()
 }
 
 const lib = library()
@@ -82,8 +82,8 @@ function part(opacity) {
   return group
 }
 
-/** A translucent case, an opaque board, a translucent part that is hidden, and
- *  a widget whose own mesh is ordered below its group's band. */
+/** A translucent case, an opaque board and a widget whose own mesh is ordered
+ *  below its group's band. */
 function stage() {
   const scene = new THREE.Scene()
   const camera = new THREE.OrthographicCamera()
@@ -91,35 +91,24 @@ function stage() {
   const root = new THREE.Group()
   const glass = part(0.5)
   const board = part(1)
-  const hidden = part(0.5)
-  hidden.front.material.visible = false
   const widget = new THREE.Group()
   widget.renderOrder = 1021
   const handle = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial())
   handle.renderOrder = -1
   widget.add(handle)
-  root.add(glass, board, hidden)
+  root.add(glass, board)
   scene.add(light, root, widget)
-  const groups = { '/a': root, '/a/glass': glass, '/a/board': board, '/a/hidden': hidden }
-  return { scene, camera, light, root, glass, board, hidden, widget, handle, groups }
+  const translucent = { faces: [glass.front, glass.back], lines: [glass.edges] }
+  return { scene, camera, light, root, glass, board, widget, handle, translucent }
 }
 
 /** `stage()` with this frame's layers assigned. */
 function split() {
   const s = stage()
   s.snapshot = { objects: [], masks: [] }
-  lib.assignPassLayers(s.scene, s.camera, lib.translucentGroups(s.groups), s.snapshot)
+  lib.assignPassLayers(s.scene, s.camera, s.translucent, s.snapshot)
   return s
 }
-
-describe('which parts are translucent', () => {
-  it('takes a part whose front face is shown below full opacity, and nothing else', () => {
-    const s = stage()
-    expect(lib.translucentGroups(s.groups)).toEqual([s.glass])
-    s.glass.front.visible = false
-    expect(lib.translucentGroups(s.groups)).toEqual([])
-  })
-})
 
 describe('which pass draws what', () => {
   it('peels the faces of a translucent part and nothing else', () => {
@@ -128,7 +117,6 @@ describe('which pass draws what', () => {
     expect(passes(s.glass.back)).toEqual(['PEEL'])
     expect(passes(s.board.front)).toEqual(['A'])
     expect(passes(s.board.back)).toEqual(['A'])
-    expect(passes(s.hidden.front)).toEqual(['A'])
   })
 
   it('draws a translucent part`s edges and everything from 1000 up over the peeled layers', () => {
@@ -164,7 +152,7 @@ describe('the end of the frame', () => {
     const cameraMask = s.camera.layers.mask
     const snapshot = { objects: [], masks: [] }
 
-    lib.assignPassLayers(s.scene, s.camera, lib.translucentGroups(s.groups), snapshot)
+    lib.assignPassLayers(s.scene, s.camera, s.translucent, snapshot)
     s.camera.layers.set(lib.PEEL_LAYER)
     s.camera.layers.set(lib.OVERLAY_LAYER)
     lib.restorePassLayers(snapshot)
@@ -225,6 +213,7 @@ function cube(at = [0, 0, 0]) {
   group.vertices = null
   group.add(group.front)
   group.position.set(...at)
+  group.updateMatrixWorld(true)
   return group
 }
 
@@ -239,7 +228,7 @@ describe('the rectangle the peel passes are cut to', () => {
 
   it('holds the projected part and a 2 px margin, not the whole buffer', () => {
     const rect = new THREE.Vector4()
-    expect(peeling.peelRect([cube()], topCamera(), size, rect)).toBe(true)
+    expect(peeling.peelRect([cube().front], topCamera(), size, rect)).toBe(true)
     // The cube spans NDC -0.1..0.1: pixels 450..550 across, 360..440 up.
     expect(rect.x).toBeGreaterThanOrEqual(447)
     expect(rect.x).toBeLessThanOrEqual(448)
@@ -249,16 +238,16 @@ describe('the rectangle the peel passes are cut to', () => {
     expect(rect.y + rect.w).toBeGreaterThanOrEqual(442)
   })
 
-  it('follows a part the interface moved without updating its matrix', () => {
+  it('is empty when the part stands off the screen', () => {
     const rect = new THREE.Vector4()
-    expect(peeling.peelRect([cube([100, 0, 0])], topCamera(), size, rect)).toBe(false)
+    expect(peeling.peelRect([cube([100, 0, 0]).front], topCamera(), size, rect)).toBe(false)
   })
 
   it('takes the whole buffer when a corner is behind a perspective camera', () => {
     const camera = new THREE.PerspectiveCamera(50, 1.25, 0.1, 100)
     camera.position.set(0, 0, 0.5)
     const rect = new THREE.Vector4()
-    expect(peeling.peelRect([cube()], camera, size, rect)).toBe(true)
+    expect(peeling.peelRect([cube().front], camera, size, rect)).toBe(true)
     expect(rect.toArray()).toEqual([0, 0, 1000, 800])
   })
 })
@@ -284,7 +273,9 @@ describe('every frame is peeled', () => {
     const part = cube()
     const scene = new THREE.Scene()
     scene.add(part)
-    const nestedGroup = { groups: { '/a': part }, peelUniforms: peeling.createPeelUniforms() }
+    // The leaves as leaf-batches.ts hands them to the passes: one translucent part.
+    const batches = { draw: vi.fn((_scene, _root, run) => run({ faces: [part.front], lines: [] })) }
+    const nestedGroup = { rootGroup: part, batches, peelUniforms: peeling.createPeelUniforms() }
     peeling.patchPeelMaterial(part.front.material, nestedGroup.peelUniforms)
     const camera = topCamera()
     const peel = new peeling.DepthPeeling(renderer)
@@ -293,8 +284,15 @@ describe('every frame is peeled', () => {
       peel.render(scene, camera, nestedGroup)
       return renderer.setRenderTarget.mock.calls.length > 0 ? 'peeled' : 'unpeeled'
     }
-    return { camera, part, nestedGroup, frame }
+    return { scene, camera, part, nestedGroup, frame }
   }
+
+  it('has the leaves batched once for all the passes of a frame', () => {
+    const s = stage()
+    s.frame()
+    const { draw } = s.nestedGroup.batches
+    expect(draw.mock.calls.map((call) => call.slice(0, 2))).toEqual([[s.scene, s.part]])
+  })
 
   it('peels a moving camera`s frame as it peels a still one`s', () => {
     // A cheaper frame for a moving camera would disagree with the peeled one,

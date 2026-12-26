@@ -547,7 +547,8 @@ class ObjectGroup extends THREE.Group {
   }
 
   /**
-   * Set visibility of the shape (front face and clipping caps).
+   * Set visibility of the shape (its front and back faces). The clipping caps
+   * follow the front face, see `Clipping.cull`.
    */
   setShapeVisible(flag: boolean): void {
     if (this.front) {
@@ -556,22 +557,6 @@ class ObjectGroup extends THREE.Group {
         this.front.visible = flag;
       } else {
         this.front.material.visible = flag;
-      }
-    }
-    for (const clippingGroup of this.clipping.values()) {
-      const child0 = clippingGroup.children[0];
-      const child1 = clippingGroup.children[1];
-      if (isMesh(child0)) {
-        if (Array.isArray(child0.material)) {
-          throw new Error("Multi-material meshes are not supported");
-        }
-        child0.material.visible = flag;
-      }
-      if (isMesh(child1)) {
-        if (Array.isArray(child1.material)) {
-          throw new Error("Multi-material meshes are not supported");
-        }
-        child1.material.visible = flag;
       }
     }
     if (this.back) {

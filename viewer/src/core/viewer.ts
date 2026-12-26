@@ -1049,9 +1049,10 @@ class Viewer {
       );
     }
 
-    // Bound the clip stencil/cap draw work to the on-screen, large-enough solids
-    // (or gate it off entirely when the clip tab is inactive). Without this, a
-    // large assembly zoomed out renders ~12000 stencil/cap draws/frame → GPU
+    // Build the stencils and the cap of each solid a plane has just reached, and
+    // bound the stencil/cap draw work to the on-screen, large-enough solids (or
+    // gate it off entirely when the clip tab is inactive): one for every solid
+    // and plane of a large assembly zoomed out is ~12000 draws/frame → GPU
     // watchdog → context loss on clip+rotate.
     this.rendered.clipping.cull(
       this.rendered.camera.getCamera(),
@@ -1723,7 +1724,7 @@ class Viewer {
     // GPU id-based picker over the compact registry. Attached to the live scene +
     // camera; sized to the canvas. Re-rendered lazily and clip-synced in update().
     this.idPicker = new IdPicker(this.renderer, nestedGroup.registry);
-    this.idPicker.attach(scene, camera);
+    this.idPicker.attach(scene, camera, nestedGroup);
     this.idPicker.setSize(
       this.state.get("cadWidth"),
       this.state.get("height"),
