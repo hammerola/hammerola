@@ -6,9 +6,9 @@ description. It is not the SMALLEST model the hub will build -- a catalogue
 holding a single part is that -- it is the one that works all three kinds
 of part and both view ids that mean something. What it does NOT demonstrate is
 described where each of them belongs, in the docstrings below, and used by
-nothing here: a group, `deformed`, `alpha`, `color`, and the `print` view's
-`nested_ok`. `hammerola build` on this directory publishes; replace the
-geometry with your own and keep the three entry points:
+nothing here: `deformed`, `alpha`, `color`, and the `print` view's `nested_ok`.
+`hammerola build` on this directory publishes; replace the geometry with your
+own and keep the three entry points:
 
     parts()       the catalogue: every part of the model, under the name it is
                   known by, and the one place its geometry lives
@@ -495,9 +495,12 @@ def views():
         place. Not used here, and not allowed in `print`.
 
     A reference is not the only thing a `parts` list may hold, though: an entry
-    can also be a GROUP, `{"group": "housing", "parts": [...]}`, nested, which
-    is presentation and nothing else -- the hub's `cadbuild.views` is where its
-    rules are written down. Not used here, and nothing needs one.
+    can also be a GROUP, `{"group": "screws", "parts": [...]}`, nested. No gate
+    sees it; it is a branch of the tree beside the model, where a reader finds a
+    part and hides a whole unit. Group a model of more than a few parts by the
+    units the product comes apart into (case, battery, board), never by a loop
+    over the catalogue, which is one flat list. The hub's `cadbuild.views` is
+    where the rules of a group are written down.
 
     One key may be referenced as many times as it is used: the screws below are
     one catalogue entry referenced once per axis.
@@ -524,10 +527,12 @@ def views():
                 "base",
                 {"part": "lid", "at": LID_SEATED},
                 # One reference per screw, each placed with the underside of
-                # its head on the lid's outer face.
-                *[{"part": "screw",
-                   "at": cq.Location((x, y, HEIGHT + LID_THICKNESS))}
-                  for x, y in screw_axes()],
+                # its head on the lid's outer face. The group is one row of the
+                # tree that hides them all; its name may not be a catalogue key.
+                {"group": "screws",
+                 "parts": [{"part": "screw",
+                            "at": cq.Location((x, y, HEIGHT + LID_THICKNESS))}
+                           for x, y in screw_axes()]},
                 "board",
             ],
             # The declaration this view exists to demonstrate. The shank is
