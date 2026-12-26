@@ -162,6 +162,15 @@ board of the project, which the hub exports on every build
     or solids that a reader picks as one (a sticker split by ink, a board split
     by colour); the tree still opens it onto its parts.
 
+  **Group the tree the way the product comes apart.** The top level of a view
+  is the product's units (case, battery, board, display), each part sits inside
+  the unit it belongs to, and a unit made of units nests. Never fill a view by
+  looping over the catalogue: that is a flat list in which nobody can find a
+  part or hide a unit. Keys sharing a prefix (`charger`, `charger_inductor`,
+  `charger_input_caps`) are a group already; its name may not be a catalogue
+  key, so call it `charger_stage`. Every view of the product keeps the same
+  groups. Only a model of a few parts stays flat.
+
   One part may be referenced any number of times — five pins, five references.
 
   **A joint moves a part in the viewer, by a slider, without a rebuild.**
