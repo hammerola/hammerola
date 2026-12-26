@@ -70,7 +70,9 @@ const SMALL = `${DIALOG_BUTTON};height:28px;padding:0 10px;font:600 11.5px ${SAN
 const UNARMED = `${DIALOG_BTN}font:600 12px ${SANS};user-select:none;${SUNKEN};color:var(--text-faint);cursor:default`;
 // The accounts alone scroll when there are many, so what a click in a row opens
 // under them (the confirmation, the one-time password, a refusal) is in sight.
+// One or two rows are shorter than that floor and would leave a gap under them.
 const LIST = 'flex:0 1 auto;min-height:140px;overflow:auto';
+const SHORT_LIST = 'flex:none';
 // The login of a row, wide enough that on a phone the controls go under it.
 const LOGIN_CELL = `${ROW_FIRST};flex-basis:220px;display:flex;flex-direction:column;gap:2px`;
 
@@ -279,7 +281,7 @@ export class AccountsWindow extends React.Component {
         <div onClick={(event) => event.stopPropagation()} style={css(`${DIALOG_BOX};width:680px`)}>
           <div style={css(`font:700 15px ${SANS}`)}>Accounts</div>
           {company && this.drawCompany()}
-          {list && <div style={css(LIST)}>{list.map((account) => this.row(account))}</div>}
+          {list && <div style={css(list.length > 2 ? LIST : SHORT_LIST)}>{list.map((account) => this.row(account))}</div>}
           {confirm && this.drawConfirm()}
           {issued && this.drawIssued()}
           <div style={css('display:flex;align-items:center;gap:8px;margin-top:6px')}>
