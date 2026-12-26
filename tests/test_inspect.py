@@ -99,15 +99,10 @@ def test_a_view_the_build_does_not_have_is_404_naming_the_ones_it_has(hub):
     assert reply.json()["error"].endswith(f"its views are {VIEW}")
 
 
-@pytest.mark.parametrize("kind,body", [
-    ("measure", {"parts": ["lid", "bolt"]}),
-    ("snapshot", {"angle": "iso", "hide": ["bolt"]}),
-])
-def test_a_part_the_view_does_not_show_is_404_naming_the_ones_it_does(
-        hub, kind, body):
+def test_a_part_the_view_does_not_show_is_404_naming_the_ones_it_does(hub):
     """Refused before a job exists, and without echoing the caller's word."""
     published(hub)
-    reply = ask(hub, kind, body)
+    reply = ask(hub, "measure", {"parts": ["lid", "bolt"]})
     assert reply.status_code == 404
     error = reply.json()["error"]
     assert error.endswith(f"its parts are {', '.join(PARTS)}")
@@ -119,6 +114,7 @@ def test_a_part_the_view_does_not_show_is_404_naming_the_ones_it_does(
     ("measure", {"parts": "lid,pin"}),
     ("snapshot", {"hide": []}),
     ("snapshot", {"angle": "iso", "hide": "lid"}),
+    ("snapshot", {"angle": "iso", "hide": [["lid"]]}),
     ("snapshot", ["iso"]),
 ])
 def test_a_request_shaped_wrong_is_422(hub, kind, body):

@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { boardsOf, findOverlaps } from '../src/overlaps/index.js'
 
 describe('boardsOf', () => {
-  const keys = ['case', 'b_pcb', 'a_pcb', 'a_mask', 'a_silk', 'a_copper', 'a_parts_00ff00',
-    'a_parts_xyz', 'a_other', 'b_parts_aaaaaa', 'label']
+  const keys = ['case', 'b_pcb', 'a_pcb', 'a_mask', 'a_silk', 'a_copper', 'a_parts_U1_00ff00',
+    'a_parts_J_2_00ff00', 'a_parts_xyz', 'a_other', 'b_parts_aaaaaa', 'label']
 
   it('finds a board by its laminate and sorts them by prefix', () => {
     expect(boardsOf(keys).map((board) => board.prefix)).toEqual(['a', 'b'])
@@ -14,12 +14,12 @@ describe('boardsOf', () => {
 
   it('lists the members of a board, and only those, in the order given', () => {
     expect(boardsOf(keys)[0].keys).toEqual(
-      ['a_pcb', 'a_mask', 'a_silk', 'a_copper', 'a_parts_00ff00'])
+      ['a_pcb', 'a_mask', 'a_silk', 'a_copper', 'a_parts_U1_00ff00', 'a_parts_J_2_00ff00'])
     expect(boardsOf(keys)[1].keys).toEqual(['b_pcb', 'b_parts_aaaaaa'])
   })
 
   it('finds none in a view that has no laminate', () => {
-    expect(boardsOf(['case', 'a_mask', 'a_parts_00ff00'])).toEqual([])
+    expect(boardsOf(['case', 'a_mask', 'a_parts_U1_00ff00'])).toEqual([])
   })
 })
 

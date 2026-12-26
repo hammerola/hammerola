@@ -51,13 +51,15 @@ PLATE_NUMBER = re.compile(r"\A[1-9][0-9]*\Z")
 # title, short enough that one push cannot push every other card off the screen.
 MAX_TEXT = 200
 
-# How many parts one build's catalogue may carry. Every record is legal at its
-# own ceilings, so 100 000 of them would make a 20 MB meta.json served under a
-# year of `immutable`; it also bounds the validation loop per push. It counts
+# How many parts one build's catalogue may carry: a board gives a record for each
+# colour of each fitted part, 1324 for a device of three boards and 485 parts.
+# Every record is legal at its own ceilings, so 100 000 of them would make a
+# 20 MB meta.json served under a year of `immutable`; it also bounds the
+# validation loop per push. It counts
 # records, not notes: records without a note cost the same megabytes. Equal to
 # `cadbuild.hubspec.MAX_PARTS` (tests/cadbuild/test_naming.py). The number of
 # FILES the catalogue points at is bounded by `_spend_file_budget`.
-MAX_PARTS = 200
+MAX_PARTS = 10_000
 
 # What a catalogue entry may say a part is. A transcription of
 # `cadbuild.parts.KINDS`, not an import: the serving side never imports the
@@ -615,7 +617,7 @@ def _spend_file_budget(left: int, count: int, where: str, files: dict) -> int:
 
     The bound `_check_map_size` applies to a list, applied across records. Per
     record it would be far weaker: MAX_PARTS records could each point at
-    `len(files)` names, a fifty-megabyte meta.json.
+    `len(files)` names, gigabytes of meta.json.
 
     An honest build spends less than it is given: every pointer names a
     published file, a printable owns its three exports plus its picture, no two

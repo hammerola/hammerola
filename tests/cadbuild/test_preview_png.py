@@ -539,6 +539,28 @@ def test_a_snapshot_with_a_part_hidden_is_not_the_snapshot_without_it(tmp_path):
         preview_png.render_scene(FIXTURE, tmp_path / "none.png", hide=keys)
 
 
+def test_a_snapshot_hides_a_group_with_everything_in_it(tmp_path):
+    """A group's name takes its leaves at any depth, and no other's; a name the
+    view has nowhere is refused with the names at the top of the tree."""
+    document = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    leaves = {leaf["key"]: leaf for leaf in document["parts"]}
+    inner = {"name": "lid", "parts": [leaves["cap"]]}
+    document["parts"] = [leaves["plate"], leaves["reference_spacer"],
+                         {"name": "tower", "parts": [leaves["post"], inner]}]
+    scene = tmp_path / "grouped.json"
+    scene.write_text(json.dumps(document), encoding="utf-8")
+
+    def drawn(name, hide):
+        preview_png.render_scene(scene, tmp_path / name, title="t", hide=hide,
+                                 resolution=120)
+        return (tmp_path / name).read_bytes()
+
+    assert drawn("group.png", ["tower"]) == drawn("keys.png", ["post", "cap"])
+    assert drawn("inner.png", ["lid"]) == drawn("key.png", ["cap"])
+    with pytest.raises(ValueError, match="are plate, reference_spacer, tower$"):
+        drawn("none.png", ["towr"])
+
+
 def _without_lettering(image):
     pixels = np.asarray(image).copy()
     pixels[pixels.max(axis=2) < 40] = 255

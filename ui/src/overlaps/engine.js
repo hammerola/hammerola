@@ -6,10 +6,10 @@
 // `manifold-3d`'s, passed in so that node and the browser each load their own.
 //
 // The bodies. A board is one laminate plus its fitted parts, and the parts are
-// cut across colour records (a connector's body is one colour, its pins
-// another), so ALL the board's `_parts_*` records are welded into one mesh and
-// split into connected pieces; welding per record leaves open shells that are
-// not solids. A view may place one board several times (one record, several
+// cut into colour records (a connector's body is one, its pins another), so ALL
+// the board's `_parts_*` records are welded into one mesh and split into
+// connected pieces; welding per record leaves open shells that are not solids.
+// A view may place one board several times (one record, several
 // leaves), so a board here is an INSTANCE: one laminate leaf, and the fitted
 // leaves of its prefix that carry the same `at`. Neither `loc` tells which:
 // the hub's groups stand at the identity, the laminate's `loc` adds the board's

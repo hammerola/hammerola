@@ -17,7 +17,7 @@ Both read only what the build already wrote -- the view document
 nothing. Stdout is the answer and becomes the job's log; a snapshot also
 writes its PNG to `--out`, a path the parent chose in the job's directory.
 
-A question the revision cannot answer (a part the view does not show, every
+A question the revision cannot answer (a name the view does not show, every
 part hidden, a STEP that is not one solid) is one sentence and
 EXIT_BUILD_FAILED; a request composed wrongly is EXIT_INVOCATION, as in
 `child.py`.

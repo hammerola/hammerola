@@ -2,17 +2,18 @@
 //
 // `Board.records(prefix)` in src/cadbuild/kicadboard.py writes a board as
 // `<prefix>_pcb` (the laminate), `<prefix>_mask`, `<prefix>_silk`,
-// `<prefix>_copper` and `<prefix>_parts_<rrggbb>` (the fitted parts, one record
-// per colour; `<prefix>_parts_apart_<rrggbb>` for the parts the model asked to
-// keep apart, to colour them its own way). The suffixes are spelt here and nowhere else in the UI;
-// tests/test_ui_source.py fails when the two spellings drift apart.
+// `<prefix>_copper` and `<prefix>_parts_<reference>_<rrggbb>` (a fitted part,
+// one record for each of its colours). A published revision never changes, and
+// those built with a board's parts merged by colour name them
+// `<prefix>_parts_<rrggbb>`. The suffixes are spelt here and nowhere else in
+// the UI; tests/test_ui_source.py fails when the two spellings drift apart.
 //
 // Pure and free of the geometry kernel, so the page can ask whether a view has
 // boards without starting the worker that computes the overlaps.
 
 export const BOARD_LAMINATE = '_pcb'
 export const BOARD_LAYERS = ['_mask', '_silk', '_copper']
-export const BOARD_PARTS = /^_parts_(apart_)?[0-9a-f]{6}$/
+export const BOARD_PARTS = /^_parts_(.+_)?[0-9a-f]{6}$/
 
 const isMember = (key, prefix) => {
   const rest = key.startsWith(prefix) ? key.slice(prefix.length) : null

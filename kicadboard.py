@@ -72,11 +72,13 @@ _impl = _implementation()
 Board = _impl.Board
 Footprint = _impl.Footprint
 Pad = _impl.Pad
+entries = _impl.entries
 load = _impl.load
 
 __all__ = [
     "Board",
     "Footprint",
     "Pad",
+    "entries",
     "load",
 ]
