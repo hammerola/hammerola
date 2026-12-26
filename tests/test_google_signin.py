@@ -390,12 +390,89 @@ def test_no_refusal_logs_the_code_the_secret_or_a_token(hub, google):
         assert secret not in text
 
 
+# -- the company --------------------------------------------------------------
+def test_a_sign_in_from_the_company_s_domain_makes_the_account_and_its_role_is_live(
+        hub, google):
+    accounts_ = hub.server.accounts
+    accounts_.set_company("example.com", "read")
+    session = where(sign_in(hub, google, email="Dan@example.com",
+                            hd="Example.com")).removeprefix("/#session=")
+    me = hub.get("/api/v1/me", headers={HEADER: session}).json()
+    assert (me["login"], me["has_password"]) == ("dan@example.com", False)
+    assert google_sub_of(hub, "dan@example.com") == SUB
+    assert accounts_.role_of("dan@example.com", "p1") == "read"
+    accounts_.set_company("example.com", "write")
+    assert accounts_.role_of("dan@example.com", "p1") == "write"
+    accounts_.set_company(None, None)
+    assert accounts_.role_of("dan@example.com", "p1") is None
+
+
+@pytest.mark.parametrize("hd", [{}, {"hd": "example.org"}])
+def test_the_domain_of_the_address_is_not_the_company_s_domain(hub, google, hd):
+    hub.server.accounts.set_company("example.com", "read")
+    sent, _ = refusal(hub, google, email="dan@example.com", **hd)
+    assert sent.startswith("/#signin=no-account")
+    assert "dan@example.com" not in [row["login"] for row in
+                                     hub.server.accounts.listing()]
+
+
+def test_an_account_the_admin_made_holds_the_company_role_while_google_says_so(
+        hub, google):
+    make_account(hub, "alice@gmail.com")
+    hub.server.accounts.set_company("example.com", "write")
+    sign_in(hub, google, hd="example.com")
+    assert hub.server.accounts.role_of("alice@gmail.com", "p1") == "write"
+    sign_in(hub, google)
+    assert hub.server.accounts.role_of("alice@gmail.com", "p1") is None
+
+
+def test_the_admin_sets_and_removes_the_company(hub):
+    as_owner = {HEADER: hub.server.accounts.issue_token("owner")}
+    post = lambda body, headers=as_owner: hub.request(  # noqa: E731
+        "POST", "/api/v1/company", headers=headers, json=body)
+    read = lambda: hub.get("/api/v1/company",  # noqa: E731
+                           headers=as_owner).json()
+    unset = {"domain": None, "role": None}
+    assert read() == unset
+    stored = {"domain": "example.com", "role": "write"}
+    assert post({"domain": " Example.COM ", "role": "write"}).json() == stored
+    assert read() == stored
+    for body in ({"domain": "example.com"},
+                 {"domain": "example.com", "role": "admin"},
+                 {"domain": "localhost", "role": "read"},
+                 {"domain": "a@example.com", "role": "read"},
+                 {"domain": "example..com", "role": "read"},
+                 {"role": "read"}):
+        assert post(body).status_code == 422, body
+    hub.server.accounts.create("bob")
+    as_bob = {HEADER: hub.server.accounts.issue_token("bob")}
+    assert post(stored, as_bob).status_code == 403
+    assert hub.get("/api/v1/company", headers=as_bob).status_code == 403
+    assert read() == stored
+    assert post({"domain": "", "role": None}).json() == unset
+
+
+def test_a_company_left_from_a_hub_with_google_is_shown_and_removed_without_it(
+        hub_factory):
+    hub = hub_factory()
+    as_owner = {HEADER: hub.server.accounts.issue_token("owner")}
+    url = "/api/v1/company"
+    assert hub.get(url, headers=as_owner).status_code == 404
+    hub.server.accounts.set_company("example.com", "read")
+    assert hub.get(url, headers=as_owner).json() == {
+        "domain": "example.com", "role": "read"}
+    assert hub.request("POST", url, headers=as_owner, json={
+        "domain": None, "role": None}).status_code == 200
+    assert hub.server.accounts.company() is None
+    assert hub.get(url, headers=as_owner).status_code == 404
+
+
 # -- the one-time password of the admin ---------------------------------------
 def test_an_admin_bound_to_google_gets_no_one_time_password_where_google_is_set(
         tmp_path):
     store = AccountStore(tmp_path / "accounts.db")
     assert store.ensure_admin("root", google=True) is not None
-    token, _ = store.sign_in_google(SUB, "root")
+    token, _ = store.sign_in_google(SUB, "root", None)
     assert token
     # Bound now, and its one-time password spent: no password at all.
     assert store.has_password("root") is False
@@ -411,7 +488,7 @@ def test_the_start_line_is_not_printed_for_a_bound_admin(tmp_path, capsys,
                       google_client_secret=CLIENT_SECRET)
     try:
         assert "one-time password for root" in capsys.readouterr().err
-        first.server.accounts.sign_in_google(SUB, "root")
+        first.server.accounts.sign_in_google(SUB, "root", None)
     finally:
         stop_hub(first)
     second = start_hub(data, hub_admin="root", google_client_id=CLIENT_ID,

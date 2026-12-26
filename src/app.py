@@ -167,6 +167,15 @@ Routing (SPEC 3, 7.4):
                                               one-time password        admin
     POST /api/v1/accounts/<login>/password    reset the password       admin
     DELETE /api/v1/accounts/<login>           remove the account       admin
+    POST /api/v1/accounts/<login>/role        `{"role"}`: the role on
+                                              every project, or null   admin
+    GET  /api/v1/company                      the company's domain and
+                                              role; 404 on a hub
+                                              without Google and
+                                              without a company        admin
+    POST /api/v1/company                      `{"domain","role"}`: set
+                                              them, a null role
+                                              removes; 404 likewise    admin
     GET  /api/v1/projects/<pid>/members       who may do what here     write
     POST /api/v1/projects/<pid>/members/<login>
                                               give a role, or change
@@ -180,13 +189,18 @@ ACCOUNTS guard every write and every private read (SPEC 7.5). An account is a
 login with a password and a personal token, kept in `data/accounts.db`
 (`src/accounts.py`); its role on a project is `read` (clone and look) or
 `write` (push, comment, rename, remove, hand out roles), and the hub's admin,
-the account `HUB_ADMIN` names, may do everything and alone starts projects and
-makes accounts. A request is an account when `TOKEN_HEADER` holds a personal
-token or a browser sign-in; under `/git/` plain git's `Authorization: Basic`
-does, its password being the personal token. The last column above names what
-a route needs. On every closed route the order is the same: an account (403),
-the project, the role on it (404 when there is none, as for a project that is
-not there; 403 when `read` is not enough).
+the account `HUB_ADMIN` names, may do everything, makes accounts and alone
+starts projects. An account may also hold `read` or `write` on EVERY project,
+those started later included: given by the admin, or, where the admin set the
+company's Google Workspace domain, held by whoever signed in with Google from
+it, and such a sign-in makes the account by itself. The strongest of an
+account's roles on a project is the one it has. A request is an account when
+`TOKEN_HEADER` holds a personal token or a browser sign-in; under `/git/`
+plain git's `Authorization: Basic` does, its password being the personal
+token. The last column above names what a route needs. On every closed route
+the order is the same: an account (403), the project, the role on it (404 when
+there is none, as for a project that is not there; 403 when `read` is not
+enough).
 
 The line is not "pages public, API private". While the project's GUEST VIEW is
 on (a row in `guests`, switched by `write` and the admin) a BUILD can be LOOKED
@@ -288,7 +302,7 @@ from src.accounts import (ACCOUNTS_FILE, GOOGLE_NO_ACCOUNT,
                           LOGIN_TOO_SHORT, ROLE_ADMIN, ROLE_READ, ROLE_WRITE, ROLES,
                           AccountStore, LoginTaken,
                           announce_one_time_password, hub_secret,
-                          normalize_login)
+                          normalize_domain, normalize_login)
 from src.comments import (PHOTO_KIND, SHOT_KIND, CommentError, CommentStore,
                           normalize_since, validate_payload)
 from src.buildproc import INSPECT_MEASURE, INSPECT_SNAPSHOT
@@ -432,6 +446,10 @@ SHORT_PASSWORD_ERROR = "the new password is shorter than 8 characters"
 INVALID_LOGIN_ERROR = ("a login is lower-case letters, digits and . _ @ + ' -, "
                        "starts with a letter or a digit, at most 128 long")
 NO_SUCH_ACCOUNT_ERROR = "no such account"
+ADMIN_HAS_ACCESS_ERROR = "the hub's admin has access to every project"
+INVALID_DOMAIN_ERROR = "a domain looks like example.com"
+# `role` of the routes about every project, where null takes the role away.
+INVALID_HUB_ROLE_ERROR = f"`role` must be one of {', '.join(ROLES)}, or null"
 ADMIN_ONLY_ERROR = "this takes the hub's admin"
 # The text of the refusals under `/git/`: git prints a `text/plain` body as
 # `remote: ...` before its own `fatal`, and shows a JSON one not at all.
@@ -847,6 +865,9 @@ GET_ROUTES = (
     ((("api", "v1", "accounts"), 3),
      lambda handler, rest, query, trailing_slash, with_body:
          handler._serve_accounts(with_body)),
+    ((("api", "v1", "company"), 3),
+     lambda handler, rest, query, trailing_slash, with_body:
+         handler._serve_company(with_body)),
     ((("api", "v1", "projects"), 5), _route_members_get),
     ((("api", "v1", "comments"), None),
      lambda handler, rest, query, trailing_slash, with_body:
@@ -884,6 +905,9 @@ POST_ROUTES = (
     ((("api", "v1", "accounts"), None),
      lambda handler, rest, query, trailing_slash, with_body:
          handler._handle_accounts(rest)),
+    ((("api", "v1", "company"), 3),
+     lambda handler, rest, query, trailing_slash, with_body:
+         handler._handle_company()),
     # Two routes share this shape: `<pid>/<commit>` to leave a
     # comment and `<id>/resolve` to close one. A build named
     # `resolve` can be published and served but not commented on.
@@ -1082,10 +1106,7 @@ class HubHandler(BaseHTTPRequestHandler):
             return self._json(200, [], CACHE_NONE, with_body=with_body)
         try:
             cards = json.loads(path.read_bytes())
-            if login == self.server.settings.hub_admin:
-                roles = {card["pid"]: ROLE_ADMIN for card in cards}
-            else:
-                roles = self.server.accounts.roles_of(login)
+            roles = self._roles(login, [card["pid"] for card in cards])
             cards = [card for card in cards if card["pid"] in roles]
             for card in cards:
                 card["status"] = self._draft_status(card["pid"])
@@ -1429,8 +1450,7 @@ class HubHandler(BaseHTTPRequestHandler):
             return False
         secret = self.server.files_secret
         admin = self.server.settings.hub_admin
-        holders = [admin, *(member["login"] for member
-                            in self.server.accounts.members(pid))]
+        holders = [admin, *self.server.accounts.holders(pid)]
         keys = [files_key(secret, pid, address)]
         keys += [files_key(secret, pid, member_address(address, holder))
                  for holder in holders]
@@ -1799,10 +1819,8 @@ class HubHandler(BaseHTTPRequestHandler):
                     with_body=with_body)
         records = self.server.comment_store.list(project=project,
                                                  status=status, since=since)
-        if login != self.server.settings.hub_admin:
-            roles = self.server.accounts.roles_of(login)
-            records = [record for record in records
-                       if record["pid"] in roles]
+        roles = self._roles(login, {record["pid"] for record in records})
+        records = [record for record in records if record["pid"] in roles]
         return self._json(200, {"comments": records}, CACHE_NONE,
                           with_body=with_body)
 
@@ -1906,6 +1924,13 @@ class HubHandler(BaseHTTPRequestHandler):
         if login == self.server.settings.hub_admin:
             return ROLE_ADMIN
         return self.server.accounts.role_of(login, pid)
+
+    def _roles(self, login: str, pids) -> dict:
+        """`_role` for many projects at once: `{pid: role}` of those of `pids`
+        that `login` has a role on."""
+        if login == self.server.settings.hub_admin:
+            return {pid: ROLE_ADMIN for pid in pids}
+        return self.server.accounts.roles_of(login, pids)
 
     def _refuse(self, reason: str, login: str | None = None):
         who = "" if login is None else f" by {login}"
@@ -2972,7 +2997,7 @@ class HubHandler(BaseHTTPRequestHandler):
                          f"({asked['error']})")
             return self._google_back(with_body, googleauth.CANCELLED)
         try:
-            sub, email = googleauth.check_id_token(
+            sub, email, domain = googleauth.check_id_token(
                 googleauth.exchange_code(
                     asked.get("code", ""), settings.google_client_id,
                     settings.google_client_secret, self._google_redirect_uri()),
@@ -2988,7 +3013,7 @@ class HubHandler(BaseHTTPRequestHandler):
         except googleauth.IdTokenRefused as error:
             self._refuse(f"google sign-in: id_token failed {error.check}")
             return self._google_back(with_body, googleauth.REFUSED)
-        token, why = self.server.accounts.sign_in_google(sub, email)
+        token, why = self.server.accounts.sign_in_google(sub, email, domain)
         if why == GOOGLE_NO_ACCOUNT:
             self._refuse(f"google sign-in: no account for {email}")
             return self._google_back(with_body, googleauth.NO_ACCOUNT,
@@ -3055,6 +3080,7 @@ class HubHandler(BaseHTTPRequestHandler):
         password, shown once, to the admin who made it — and
         POST /api/v1/accounts/<login>/password, which resets one: a new
         one-time password, every browser sign-in of it gone, its token kept.
+        POST /api/v1/accounts/<login>/role goes on to `_handle_hub_role`.
         """
         if self._require(None, NEED_ADMIN, close=True) is None:
             return None
@@ -3073,8 +3099,11 @@ class HubHandler(BaseHTTPRequestHandler):
             logger.info(f"account {login} made")
             return self._json(200, {"login": login, "password": password})
         login = normalize_login(rest[0])
-        if len(rest) != 2 or rest[1] != "password" or login is None:
+        if len(rest) != 2 or rest[1] not in ("password", "role") \
+                or login is None:
             return self._error(404, "not found", {"Connection": "close"})
+        if rest[1] == "role":
+            return self._handle_hub_role(login)
         password = accounts.reset_password(login)
         if password is None:
             return self._error(404, NO_SUCH_ACCOUNT_ERROR,
@@ -3082,6 +3111,65 @@ class HubHandler(BaseHTTPRequestHandler):
         logger.info(f"password of {login} reset")
         return self._json(200, {"login": login, "password": password},
                           CACHE_NONE, {"Connection": "close"})
+
+    def _handle_hub_role(self, login: str):
+        """POST /api/v1/accounts/<login>/role `{"role"}` — give the account a
+        role on every project, change it, or with null take it away."""
+        payload = self._json_body("role body is too large")
+        if payload is None:
+            return None
+        if "role" not in payload or payload["role"] not in (None, *ROLES):
+            return self._error(422, INVALID_HUB_ROLE_ERROR)
+        role = payload["role"]
+        if login == self.server.settings.hub_admin:
+            return self._error(422, ADMIN_HAS_ACCESS_ERROR)
+        if not self.server.accounts.set_hub_role(login, role):
+            return self._error(404, NO_SUCH_ACCOUNT_ERROR)
+        logger.info(f"{login} is {role} on every project" if role else
+                    f"{login} has no role on every project any more")
+        return self._json(200, {"login": login, "role": role})
+
+    def _company_state(self) -> dict:
+        return self.server.accounts.company() or {"domain": None, "role": None}
+
+    def _has_company(self) -> bool:
+        """Whether there is a company domain to speak of. One that is set holds
+        its roles on a hub without Google too, so there it is shown and can be
+        removed."""
+        return (self.server.settings.google_enabled
+                or self.server.accounts.company() is not None)
+
+    def _serve_company(self, with_body: bool):
+        """GET /api/v1/company — the domain whose people hold a role on every
+        project, and the role; both null when unset. 404 without
+        `_has_company`."""
+        if self._require(None, NEED_ADMIN, with_body) is None:
+            return None
+        if not self._has_company():
+            return self._error(404, "not found", with_body=with_body)
+        return self._json(200, self._company_state(), CACHE_NONE,
+                          with_body=with_body)
+
+    def _handle_company(self):
+        """POST /api/v1/company `{"domain", "role"}` — set the company, in
+        place of any other; a null role removes it, whatever the domain."""
+        if self._require(None, NEED_ADMIN, close=True) is None:
+            return None
+        if not self._has_company():
+            return self._error(404, "not found", {"Connection": "close"})
+        payload = self._json_body("company body is too large")
+        if payload is None:
+            return None
+        if "role" not in payload or payload["role"] not in (None, *ROLES):
+            return self._error(422, INVALID_HUB_ROLE_ERROR)
+        role = payload["role"]
+        domain = normalize_domain(payload.get("domain"))
+        if role is not None and domain is None:
+            return self._error(422, INVALID_DOMAIN_ERROR)
+        self.server.accounts.set_company(domain, role)
+        logger.info(f"everybody at {domain} is {role} on every project" if role
+                    else "there is no company domain any more")
+        return self._json(200, self._company_state())
 
     def _remove_account(self, login: str):
         """DELETE /api/v1/accounts/<login> — with its roles and sign-ins. The
@@ -3119,13 +3207,16 @@ class HubHandler(BaseHTTPRequestHandler):
         return True
 
     def _serve_members(self, pid: str, with_body: bool):
-        """GET /api/v1/projects/<pid>/members — who may do what here, and
-        whether guest view is on."""
+        """GET /api/v1/projects/<pid>/members — who may do what here (`members`
+        on this project, `hub` and `company` on every one), and whether guest
+        view is on."""
         if not self._members_of(pid, with_body):
             return None
         return self._json(
             200, {"admin": self.server.settings.hub_admin,
                   "members": self.server.accounts.members(pid),
+                  "hub": self.server.accounts.hub_roles(),
+                  "company": self.server.accounts.company(),
                   "guest": self.server.accounts.guest_view(pid)},
             CACHE_NONE, with_body=with_body)
 
@@ -3158,8 +3249,7 @@ class HubHandler(BaseHTTPRequestHandler):
             return self._error(422, f"`role` must be one of {', '.join(ROLES)}")
         login = normalize_login(login)
         if login == self.server.settings.hub_admin:
-            return self._error(422, "the hub's admin has access to every "
-                                    "project")
+            return self._error(422, ADMIN_HAS_ACCESS_ERROR)
         if login is None or not self.server.accounts.set_role(pid, login,
                                                               role):
             return self._error(404, NO_SUCH_ACCOUNT_ERROR)

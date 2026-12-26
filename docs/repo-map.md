@@ -116,8 +116,10 @@
   `builds.json` and the card are the ordinary path
 - `src/accounts.py` — the accounts (issue #162): `AccountStore` over
   `data/accounts.db` (sqlite, one connection per operation; tables `accounts`,
-  `sessions`, `members`, `guests`), the password hash, the personal token, the
-  sessions, the roles on projects, which projects have guest view on (issue #165),
+  `sessions`, `members`, `hub_roles`, `company`, `workspaces`, `guests`), the
+  password hash, the personal token, the sessions, the roles: on one project, on
+  every project, and through the company's Google domain (the strongest counts),
+  which projects have guest view on (issue #165),
   `ensure_admin` for the account `HUB_ADMIN` names, and
   `hub_secret` — `data/hub-secret`, the secret the files' keys are derived from
   (`files_key` in `src/app.py`). A file it cannot read stops the start
@@ -656,8 +658,10 @@
   control a `read` account may not use; `AccessContext` hands `readOnly` to the
   rename pencil. `accesswindow.jsx` is the Access window of a project (the
   header's `Access`: the members, their roles, Add), `accountswindow.jsx` the
-  admin's Accounts window on the front page (the account menu's `Accounts`:
-  New account with its one-time link, Reset password, Delete); `copytext.js` is
+  admin's Accounts window on the front page (the account menu's `Accounts`: the
+  company's Google domain and its role, an account's role on every project, New
+  account with its one-time link, Reset password, Delete); `roleselect.jsx` is the
+  role dropdown of both; `copytext.js` is
   the clipboard helper the front page's blocks and that window share;
   `dialog.js` is what the Access and Accounts windows share (the Escape key, the
   line for a hub that did not answer)
