@@ -21,6 +21,7 @@ import time
 from .artifacts import ASSEMBLED_VIEW_ID, PRINT_VIEW_ID
 from .errors import BuildError
 from .geometry import as_shapes, mesh_extent
+from .outline import Outline
 from .palette import INVISIBLE_ALPHA
 from .parts import KIND_MOCK, KIND_PRINTABLE, printable_keys
 
@@ -336,6 +337,10 @@ def check_interference(prepared, catalogue):
     float comparisons. Body pairs that cannot overlap must never reach a
     boolean (see `_intersection_volume`).
 
+    Bodies whose boxes overlap may still be plainly apart: the chips on a board
+    inside a case, all of them in the case's box. `Outline` tells most of those
+    by the boxes of their faces.
+
     An exemption is by catalogue key, so it covers every instance: five
     references to `pin` are ten pairs and one declaration covers all ten,
     as with `nested_ok` on the plate.
@@ -366,6 +371,13 @@ def check_interference(prepared, catalogue):
     resolved = [None if is_scenery or is_mesh else _bodies(node,
                                                            ASSEMBLED_VIEW_ID)
                 for node, is_scenery, is_mesh in zip(nodes, scenery, meshed)]
+    outlines = {}
+
+    def outline(body):
+        if id(body) not in outlines:
+            outlines[id(body)] = Outline(body)
+        return outlines[id(body)]
+
     problems = []
     tested = 0
     unmeasured = 0
@@ -393,7 +405,8 @@ def check_interference(prepared, catalogue):
             pairs = [(left, right)
                      for left, left_box in zip(left_bodies, left_boxes)
                      for right, right_box in zip(right_bodies, right_boxes)
-                     if min(_overlap(left_box, right_box)) > 0.0]
+                     if min(_overlap(left_box, right_box)) > 0.0
+                     and not outline(left).clear_of(outline(right))]
             if not pairs:
                 continue
             tested += 1
