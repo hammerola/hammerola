@@ -2,10 +2,9 @@
 """A 3MF package of several objects, each placed on the bed by a build item:
 a bed of the `print` view, and each printable's own `<key>.3mf`.
 
-Our own writer, on the standard library alone (`zipfile` for the package,
-ElementTree for the XML): trimesh's 3MF exporter needs lxml, which the image
-does not carry, and cadquery's `ThreeMFWriter` wraps every mesh into one
-component object under one build item, which a slicer loads as one part, and
+Our own writer, on `zipfile` and text: trimesh's 3MF exporter needs lxml, which
+the image does not carry, and cadquery's `ThreeMFWriter` wraps every mesh into
+one component object under one build item, which a slicer loads as one part, and
 meshes every face apart, each with its own copy of its edges' vertices, which
 Bambu Studio slices with holes filled.
 
@@ -14,6 +13,7 @@ every member of the zip carries one fixed timestamp.
 """
 
 import xml.etree.ElementTree as ET
+from xml.sax.saxutils import quoteattr
 import zipfile
 
 # The 3MF Core Specification's names for the three parts of a package.
@@ -28,6 +28,9 @@ MODEL_PATH = "3D/3dmodel.model"
 
 # The earliest moment a zip member can be stamped with, for every member.
 ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
+
+# What ElementTree opens the package's other two parts with.
+XML_DECLARATION = b"<?xml version='1.0' encoding='utf-8'?>\n"
 
 
 def write_3mf(path, objects, items):
@@ -45,7 +48,10 @@ def write_3mf(path, objects, items):
     with zipfile.ZipFile(path, "w") as package:
         _write_xml(package, "[Content_Types].xml", _content_types())
         _write_xml(package, "_rels/.rels", _relationships())
-        _write_xml(package, MODEL_PATH, _model(objects, items))
+        with package.open(_member(MODEL_PATH), "w") as stream:
+            stream.write(XML_DECLARATION)
+            for piece in _model(objects, items):
+                stream.write(piece.encode("utf-8"))
 
 
 def _content_types():
@@ -70,33 +76,34 @@ def _relationships():
 
 
 def _model(objects, items):
-    # `xmlns` and `xml:lang` as plain attributes rather than through
-    # `ET.register_namespace`, which would change a registry every other user
-    # of ElementTree in the process shares.
-    model = ET.Element("model", {"unit": "millimeter", "xml:lang": "en-US",
-                                 "xmlns": CORE_NAMESPACE})
-    resources = ET.SubElement(model, "resources")
+    """The model part as pieces of XML text.
+
+    Written as text rather than built as a tree: a mesh has hundreds of
+    thousands of vertices and triangles, and ElementTree makes an object of
+    each and then serialises it attribute by attribute.
+    """
+    import numpy
+
+    yield (f'<model unit="millimeter" xml:lang="en-US" '
+           f'xmlns="{CORE_NAMESPACE}"><resources>')
     ids = {}
     for number, (name, (vertices, faces)) in enumerate(objects.items(), 1):
-        ids[name] = str(number)
-        mesh = ET.SubElement(
-            ET.SubElement(resources, "object",
-                          {"id": ids[name], "name": name, "type": "model"}),
-            "mesh")
-        listed = ET.SubElement(mesh, "vertices")
-        for x, y, z in vertices:
-            ET.SubElement(listed, "vertex", {"x": _number(x), "y": _number(y),
-                                             "z": _number(z)})
-        triangles = ET.SubElement(mesh, "triangles")
-        for a, b, c in faces:
-            ET.SubElement(triangles, "triangle", {"v1": str(int(a)),
-                                                  "v2": str(int(b)),
-                                                  "v3": str(int(c))})
-    build = ET.SubElement(model, "build")
+        ids[name] = number
+        yield (f'<object id="{number}" name={quoteattr(name)} type="model">'
+               '<mesh><vertices>')
+        yield "".join([
+            f'<vertex x="{x!r}" y="{y!r}" z="{z!r}" />'
+            for x, y, z in numpy.asarray(vertices, dtype=float).tolist()])
+        yield "</vertices><triangles>"
+        yield "".join([
+            f'<triangle v1="{a}" v2="{b}" v3="{c}" />'
+            for a, b, c in numpy.asarray(faces, dtype=int).tolist()])
+        yield "</triangles></mesh></object>"
+    yield "</resources><build>"
     for name, matrix in items:
-        ET.SubElement(build, "item", {"objectid": ids[name],
-                                      "transform": _transform(matrix)})
-    return model
+        yield (f'<item objectid="{ids[name]}" '
+               f'transform="{_transform(matrix)}" />')
+    yield "</build></model>"
 
 
 def _transform(matrix):
@@ -120,11 +127,15 @@ def _number(value):
     return repr(float(value))
 
 
-def _write_xml(package, name, root):
-    """One member of the package: the tree, serialised straight into the zip
-    member without a second whole copy of it as bytes."""
+def _member(name):
+    """The zip's record of one member, the same on every build."""
     member = zipfile.ZipInfo(name, date_time=ZIP_TIMESTAMP)
     member.compress_type = zipfile.ZIP_DEFLATED
-    with package.open(member, "w") as stream:
+    return member
+
+
+def _write_xml(package, name, root):
+    """One small member of the package, from its tree."""
+    with package.open(_member(name), "w") as stream:
         ET.ElementTree(root).write(stream, encoding="utf-8",
                                    xml_declaration=True)
