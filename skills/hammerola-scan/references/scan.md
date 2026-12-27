@@ -326,6 +326,13 @@ holder was measured once at the end and handed over at 62 % within T, its map
 unseen. A fan reached 88.9 % with its blade roots removed and its blades
 0.5 mm off, and was called done.)
 
+Done, the comparison comes out of the model: the builder that calls
+`checklib.deviation`, its bands in `parts()`, the `deviation` view and the
+target in `checks()`. From then on neither the part nor the scan changes, and
+every later build would spend its time on the same answer. The checks step 3
+left stay in `checks()`, and the scan stays in `ref/`: when the part's form is
+worked on again, the comparison goes back in for that time.
+
 ### 8. His comments on the part
 
 He holds the part; you hold its mesh.
