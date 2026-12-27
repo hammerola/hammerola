@@ -175,14 +175,14 @@ export function applyGhost(viewer, ghost, opacity = GHOST_OPACITY) {
  * Paint the cut faces of the selected parts, and put every other one back.
  *
  * A cap is not in the shader's state texture (it is a quad the library builds
- * per (plane, solid) with no `componentId`), so `selectSolid` does not reach
- * it. Units are matched by group identity (see `capOwnerAt` in picking.js). The
- * tint is read off the library's uniform so it matches the body's; the cap
- * shows it flat, since hatch.js replaces `gl_FragColor` on every cap. Guarded
- * on its own like `safeHatch`: it reaches into private library fields, and a
- * moved one must cost only this tint.
+ * for a solid and the plane that cuts it, with no `componentId`), so
+ * `selectSolid` does not reach it. Units are matched by group identity (see
+ * `capOwnerAt` in picking.js). The tint is read off the library's uniform so it
+ * matches the body's; the cap shows it flat, since hatch.js replaces
+ * `gl_FragColor` on every cap. Guarded on its own like `safeHatch`: it reaches
+ * into private library fields, and a moved one must cost only this tint.
  */
-function paintCutFaces(g, list) {
+export function paintCutFaces(g, list) {
   try {
     const units = g.clipping && g.clipping._capUnits;
     const groups = g.nestedGroup && g.nestedGroup.groups;

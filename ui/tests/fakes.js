@@ -425,9 +425,9 @@ export function fakeViewer({
     clipping: {
       clipPlanes: planes,
       setVisible: vi.fn(),
-      // `Clipping` starts this as `[]` (viewer/src/scene/clipping.ts:493) and
-      // `_createStencils` fills it, so an empty array is what a scene with no
-      // solids in it looks like — not a missing field.
+      // `Clipping` starts this as `[]` and `_listSolids`
+      // (viewer/src/scene/clipping.ts) fills it, so an empty array is what a
+      // scene with no solids in it looks like — not a missing field.
       _capUnits: capUnits,
     },
     // `localClippingEnabled` is the renderer flag `Viewer.setLocalClipping`
@@ -452,6 +452,9 @@ export function fakeViewer({
     idPicker: { setDirty: vi.fn(), setSize: vi.fn() },
     nestedGroup: {
       groups,
+      // The group the whole model hangs under. The fakes carry their
+      // `matrixWorld` as a value, so composing it does nothing here.
+      rootGroup: { updateWorldMatrix: vi.fn() },
       // `NestedGroup` carries the viewport size its edge materials are
       // resolution'd against — the constructor takes width/height and
       // `_renderEdges` feeds them to `createEdgeMaterial`.
@@ -626,13 +629,13 @@ export function fakeGroup(position = [0, 0, 0]) {
 // -- the section caps, for the hatch -------------------------------------------
 //
 // Transcribed from the library's own source in viewer/, not invented: the
-// `PlaneMesh` constructor (viewer/src/scene/clipping.ts:380-399) and
-// `Clipping._createStencils` (viewer/src/scene/clipping.ts:614-699), which is
-// what builds `Clipping._capUnits` — one entry PER SOLID,
-// `{ solid, stencilGroups, capMeshes, radiusPx, closed }`, with `capMeshes` pushed
-// plane-major so they are ordered by plane within the unit. The solids' tree
-// paths arrive with `/` already replaced by `|`, as the library spells it
-// (`group.name = path.replaceAll("/", this.delim)`, delim `|`).
+// `PlaneMesh` constructor (viewer/src/scene/clipping.ts) and, beside it,
+// `Clipping._listSolids`, which lists `_capUnits` — one entry PER SOLID,
+// `{ solid, stencilGroups, capMeshes, radiusPx, closed, … }` — and `_addCut`,
+// which pushes a solid's cap for a plane into `capMeshes` when the plane first
+// cuts it. The solids' tree paths arrive with `/` already replaced by `|`, as
+// the library spells it (`group.name = path.replaceAll("/", this.delim)`,
+// delim `|`).
 
 /** A world matrix as `Object3D.matrixWorld` carries one: column-major, as the
  *  bundle's `makeReflectionMatrix`/`compose` results are read back. Diagonal
@@ -685,7 +688,7 @@ export function fakeCap(index, size, normal = [0, 0, 1], color = PLANE_COLORS[in
     size,
     center: [0, 0, 0],
     // `Object3D.visible`, which is what `Clipping.cull`
-    // (viewer/src/scene/clipping.ts:830) writes to take a cap off the screen —
+    // (viewer/src/scene/clipping.ts) writes to take a cap off the screen —
     // so a cap that has not been culled starts true, the way every Object3D
     // does.
     visible: true,
@@ -693,7 +696,7 @@ export function fakeCap(index, size, normal = [0, 0, 1], color = PLANE_COLORS[in
   }
 }
 
-/** An `ObjectGroup` as `_createStencils` reads one: `name` is the tree path,
+/** An `ObjectGroup` as the caps are built from one: `name` is the tree path,
  *  and `front` carries the LOCAL bounding box the library computes at build
  *  time (`front.geometry.computeBoundingBox()`,
  *  viewer/src/scene/nestedgroup.ts:851) plus the `matrixWorld` that takes it to
@@ -713,14 +716,13 @@ export function fakeSolidObject(name, { min = [0, 0, 0], max = [10, 10, 10], mat
   }
 }
 
-/** `Clipping._createStencils`' answer for a scene: one unit per solid, each
- *  holding one cap per plane, planes in the library's own order.
+/** `Clipping._capUnits` of a scene every plane has cut: one unit per solid,
+ *  each holding one cap per plane.
  *
  *  `omit` leaves the named PLANE INDICES out of every unit while the caps that
- *  remain keep their own `index`. That is the case the cap lookup's comment is
- *  about: `capMeshes` is filled plane-major, so a unit the loop skipped for one
- *  plane has the rest shifted along, and reading `capMeshes[SECTION_INDEX]`
- *  would then hand back another plane's cap with nothing to say it had.
+ *  remain keep their own `index`: a solid has a cap only for the planes that
+ *  have cut it, so reading `capMeshes[SECTION_INDEX]` can hand back another
+ *  plane's cap with nothing to say it had.
  *
  *  `colors` is one hex PER SOLID, which is the scene `clipObjectColors` builds:
  *  `setObjectColorCaps(true)` writes each solid's own colour over every cap of

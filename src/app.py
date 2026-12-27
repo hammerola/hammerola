@@ -749,11 +749,13 @@ def inspection(kind: str, payload, meta: dict) -> dict:
     """What a snapshot or a measurement asks of one build, checked against that
     build's meta.json. -> `{"view", "angle", "hide", "parts"}`.
 
-    The view and every part name are held to what meta.json declares (a view's
-    `parts` are exactly the keys its file shows, `render._match_selection`),
-    so a name that is not there is refused before anything is queued, with a
-    sentence listing what is; the caller's own words are not echoed. The angle
-    goes on as it came: `preview_png.camera_angles` reads it, in the child.
+    The view and the two parts of a measurement are held to what meta.json
+    declares (a view's `parts` are exactly the keys its file shows,
+    `render._match_selection`), so a name that is not there is refused before
+    anything is queued, with a sentence listing what is; the caller's own words
+    are not echoed. The angle and the names to hide go on as they came: a name
+    may be a group's, which only the view's file knows, and
+    `preview_png.render_scene` reads both, in the child.
     """
     if not isinstance(payload, dict):
         raise InspectRefused(422, "the body must be a JSON object")
@@ -769,23 +771,24 @@ def inspection(kind: str, payload, meta: dict) -> dict:
     if view not in ids or not Store.valid_view_id(view):
         raise InspectRefused(404, f"this build has no such view; its views "
                                   f"are {', '.join(map(str, ids))}")
-    shown = views[ids.index(view)].get("parts") or []
     asked = {"view": view, "angle": None, "hide": (), "parts": ()}
     if kind == INSPECT_SNAPSHOT:
-        angle, named = payload.get("angle"), payload.get("hide", [])
-        if not isinstance(angle, str) or not isinstance(named, list):
-            raise InspectRefused(422, "a snapshot takes `angle`, a string, "
-                                      "and `hide`, a list of part names")
-        asked.update(angle=angle, hide=tuple(named))
-    else:
-        named = payload.get("parts")
-        if not isinstance(named, list) or len(named) != 2:
-            raise InspectRefused(422, "a measurement takes `parts`, a list "
-                                      "of two part names")
-        asked["parts"] = tuple(named)
+        angle, hide = payload.get("angle"), payload.get("hide", [])
+        if (not isinstance(angle, str) or not isinstance(hide, list)
+                or not all(isinstance(name, str) for name in hide)):
+            raise InspectRefused(422, "a snapshot takes `angle`, a string, and "
+                                      "`hide`, a list of part and group names")
+        asked.update(angle=angle, hide=tuple(hide))
+        return asked
+    shown = views[ids.index(view)].get("parts") or []
+    named = payload.get("parts")
+    if not isinstance(named, list) or len(named) != 2:
+        raise InspectRefused(422, "a measurement takes `parts`, a list "
+                                  "of two part names")
     if any(name not in shown for name in named):
         raise InspectRefused(404, f"view {view} shows no such part; its parts "
                                   f"are {', '.join(map(str, shown))}")
+    asked["parts"] = tuple(named)
     return asked
 
 

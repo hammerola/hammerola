@@ -42,7 +42,7 @@ import { fitPanSpeed, follow, measureChrome, refit, sized, throttled, treeWidth 
 import { coalesceRenders, synchronously } from "./frames.js";
 import { muteStatusLine } from "./statusline.js";
 import { jointNodes } from "./joints.js";
-import { applyGhost, applyHidden, applyJoints, applySelected, partTop,
+import { applyGhost, applyHidden, applyJoints, applySelected, paintCutFaces, partTop,
   reconcileMoves, restageMoves, statesOf, treeFromShapes } from "./parts.js";
 import { applySection, keepSectionCut, suspendSectionCut } from "./section.js";
 import { GHOST_OPACITY, STUDIO_GHOST_OPACITY, displayOptions, renderOptions,
@@ -847,17 +847,19 @@ export class HmrViewport extends HTMLElement {
       refit(this);
       const g = internals(this.viewer);
       if (g) muteStatusLine(this, g.display);
-      // The cut faces are hatched here only: the library builds its cap meshes
-      // per (plane, solid) inside `render()` and drops them on `clear()` (see
-      // hatch.js for the other path that rebuilds them).
+      // The library builds the cap of a cut face on the first frame that cuts
+      // the part, and each is hatched, and tinted when its part is selected,
+      // before that frame is drawn. Both are guarded inside (`safeHatch`,
+      // `paintCutFaces`): a throw here would cost the frame that builds the caps.
       //
-      // `safeHatch`, the guarded entry point: this method's catch replaces the
-      // model with the error panel and sets `loadFailed`, so a decoration must
-      // not throw here. The guard lives in hatch.js so a test can make it throw.
-      //
-      // A scene rendered with `cutHatch` off comes up patched but hatching
-      // nothing, so the toggle stays a uniform write.
-      safeHatch(g, this.state.cutHatch);
+      // A cap built with `cutHatch` off comes up patched but hatching nothing, so
+      // the toggle stays a uniform write.
+      if (g && g.clipping) {
+        g.clipping.onCapsCreated = () => {
+          safeHatch(g, this.state.cutHatch);
+          paintCutFaces(g, this.state.selected);
+        };
+      }
       // Parts flush in one plane are given a fixed winner here: `render()` has
       // just built fresh materials, and the offset lives on them. Guarded
       // inside, like the hatch. The beds go behind the deepest of them.

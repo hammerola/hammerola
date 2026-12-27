@@ -106,9 +106,14 @@ import kicadboard
 
 AMP = kicadboard.load("kicad/amp.kicad_pcb")  # once, at module level
 
+BOARD = AMP.records("amp", at=cq.Location((0, 0, STANDOFF_H)))  # its bottom face on the standoffs
+
 def parts():
-    at = cq.Location((0, 0, STANDOFF_H))      # the board's bottom face on the standoffs
-    return {**AMP.records("amp", at=at), "case": {"shape": case(), "kind": "printable"}}
+    return {**BOARD, "case": {"shape": case(), "kind": "printable"}}
+
+def views():
+    board = {"group": "amp", "parts": kicadboard.entries(BOARD)}
+    return [{"id": "assembled", "parts": ["case", board]}]
 ```
 
 - **The board's frame** is KiCad's STEP frame, in millimetres: x is KiCad's x, y is
@@ -123,8 +128,8 @@ def parts():
   as KiCad renders it, except that the copper past the board's edge and in its cut-outs
   is cut away, as milling cuts it (a pad off the board goes, a ring on the edge keeps its
   half on the board; the copper round a drill stays), with the plating of every open
-  plated hole as its wall (half a wall in a half-hole on the edge), `<prefix>_parts_<rrggbb>`, the fitted parts as meshes merged
-  by colour rounded to 16 levels a channel (the key names the rounded colour), and
+  plated hole as its wall (half a wall in a half-hole on the edge), `<prefix>_parts_<reference>_<rrggbb>`, each fitted part as a mesh for
+  each of its colours, rounded to 16 levels a channel (the key names the rounded colour), and
   `<prefix>_solder` (a board loaded with `solder=True`, below), the solder of the fitted
   parts in solder grey: a fillet on each SMD
   pad with paste, from the pad's edge up to where the part's lead or end cap stands on
@@ -152,10 +157,13 @@ def parts():
   axis board B lands turned 180° with only pin 1 in place. Check it in `checks()`, not on
   the picture: for every pad number of J1, its pad and P1's, both moved into the model's
   frame, share x and y.
-- **`kicadboard.load(path, apart={"U1", "Y1"})`** puts those parts in records of their
-  own, `<prefix>_parts_apart_<rrggbb>`, merged by colour like the rest, so that the
-  model can give them a colour of its own (a part whose 3D model is a guess, shown red)
-  and still knows each one's colour from its key.
+- **`kicadboard.entries(records)`** is what a view lists for those records: the board's
+  layers one by one, then each fitted part as one row named by its reference (`U1`), a
+  group of its colours that a click picks and Hide takes whole. Listed without it, a part
+  of three colours is three rows. Do not mark the board's own group `"whole"`: a click
+  takes the outermost `whole` group, so it would take the board and never the part. A
+  character a key may not hold is a dash in both names (`U$1` is `U-1`). To show a part your own way (one whose 3D model is a guess, in
+  red), change the `color` of its records; to leave one out, leave its records out.
 - **`kicadboard.load(path, solder=True)`** draws the solder; without it `AMP.solder` is
   empty and there is no `<prefix>_solder`, and the build spends nothing on it.
   **`AMP.solder`** is that solder by reference, `{"U1": (vertices, faces, normals)}` in

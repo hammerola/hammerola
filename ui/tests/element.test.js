@@ -48,6 +48,8 @@ vi.mock('../src/viewport/parts.js', () => ({
   // offsets on real groups — and taking back the ones the document stopped
   // claiming — is parts.test.js's subject.
   reconcileMoves: vi.fn(),
+  // What it paints is parts.test.js's subject; here, that new caps reach it.
+  paintCutFaces: vi.fn(),
   // A re-stage reaches it after `restageMoves`; this file does not ask what it
   // does to the groups.
   applyJoints: vi.fn(),
@@ -111,7 +113,7 @@ import { settleCoplanar } from '../src/viewport/coplanar.js'
 import { safeHatch, setCutHatch } from '../src/viewport/hatch.js'
 import { loadMeshoptDecoder, loadViewerLibrary } from '../src/viewport/library.js'
 import {
-  applyGhost, applyHidden, applySelected, reconcileMoves, restageMoves,
+  applyGhost, applyHidden, applySelected, paintCutFaces, reconcileMoves, restageMoves,
 } from '../src/viewport/parts.js'
 import { applySection, suspendSectionCut } from '../src/viewport/section.js'
 import { GHOST_OPACITY, STUDIO_GHOST_OPACITY } from '../src/viewport/options.js'
@@ -1088,8 +1090,9 @@ describe('show', () => {
     return { vp, viewer }
   }
 
-  it('hatches the cut faces of the scene it has just rendered', async () => {
+  it('hatches the cut faces when the library has built some, and tints those of the selection', async () => {
     const { vp, viewer } = rendering()
+    vp.state = { ...vp.state, selected: ['/model/plate'] }
     await vp.show({ parts: [] }, { view: 'a', token: 0 })
 
     // It really reached the end — the model event, not the error panel. Without
@@ -1100,17 +1103,19 @@ describe('show', () => {
     expect(types).not.toContain(EVENT_ERROR)
     expect(vp.loadFailed).toBeNull()
 
-    // The guarded entry point, once, on THIS scene's internals — carrying the
-    // checkbox's current answer, so a scene never renders hatched against the
-    // reader's setting.
+    // A scene has no cap until a plane cuts a part of it, on any later frame, so
+    // there is nothing to hatch yet and the library calls back when there is.
+    expect(safeHatch).not.toHaveBeenCalled()
+    paintCutFaces.mockClear()
+    vp.state = { ...vp.state, selected: ['/model/post'] }
+    viewer.clipping.onCapsCreated()
+
+    // The guarded entry points, once, on THIS scene's internals — carrying the
+    // checkbox's and the selection's answer of the moment, not of the render.
     expect(safeHatch).toHaveBeenCalledTimes(1)
     expect(safeHatch.mock.calls[0][0].clipping).toBe(viewer.clipping)
     expect(safeHatch.mock.calls[0][1]).toBe(vp.state.cutHatch)
-    // ...and AFTER `render()`, which is the whole of when it is possible: the
-    // library builds the cap meshes in there and throws them away on `clear()`,
-    // so the same call one line earlier would patch nothing and say nothing.
-    expect(safeHatch.mock.invocationCallOrder[0])
-      .toBeGreaterThan(viewer.render.mock.invocationCallOrder[0])
+    expect(paintCutFaces.mock.calls).toEqual([[safeHatch.mock.calls[0][0], ['/model/post']]])
   })
 
   it('draws the model once on the next frame, however many renders were asked for in this one', async () => {
@@ -1396,12 +1401,13 @@ describe('show', () => {
       .toBeLessThan(viewer.render.mock.invocationCallOrder[0])
   })
 
-  it('renders a scene unhatched when the box is unticked', async () => {
+  it('leaves the cut faces unhatched when the box is unticked', async () => {
     // The flag is the point of the wire: without it the viewport would hatch
     // every cut face whatever the section popover says.
     const { vp, viewer } = rendering()
     vp.state = { ...vp.state, cutHatch: false }
     await vp.show({ parts: [] }, { view: 'a', token: 0 })
+    viewer.clipping.onCapsCreated()
 
     const types = vp.dispatchEvent.mock.calls.map(([event]) => event.type)
     expect(types).toContain(EVENT_MODEL)

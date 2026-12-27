@@ -174,7 +174,7 @@ def _placed(parent, loc):
             rotation @ np.asarray(translation, dtype=np.float64) + offset)
 
 
-def _collect(node, placement, into):
+def _collect(node, placement, into, inside=()):
     """Append every drawable leaf under `node` to `into`, placed where it stands.
 
     A node with a `parts` list is a group and carries nothing of its own; a node
@@ -182,7 +182,8 @@ def _collect(node, placement, into):
     the placement composes down through it.
 
     Each leaf also carries who it is -- `key`, the catalogue's name for the part,
-    and `name`, the leaf's own (`pin(2)` for a repeat) -- and, for measuring
+    `name`, the leaf's own (`pin(2)` for a repeat), and `groups`, the names of
+    the groups it is in, outermost first and the root left out -- and, for measuring
     (`cadbuild.measure`), its `at`, the `parent` placement it was composed
     onto, whether it is `deformed` (a shape the view brought, not the
     catalogue's body), and its `extent`: x + y + z of its own vertices' box,
@@ -192,7 +193,7 @@ def _collect(node, placement, into):
     children = node.get("parts")
     if isinstance(children, list):
         for child in children:
-            _collect(child, here, into)
+            _collect(child, here, into, (*inside, child.get("name")))
         return
     shape = node.get("shape") or {}
     if "vertices" not in shape:
@@ -206,6 +207,7 @@ def _collect(node, placement, into):
                  "alpha": float(node["alpha"]),
                  "key": node.get("key"),
                  "name": node.get("name"),
+                 "groups": inside[:-1],
                  "at": node.get("at"),
                  "deformed": bool(node.get("deformed")),
                  "parent": placement,
@@ -742,18 +744,27 @@ def render_scene(scene, output_path, angle="iso", hide=(), title=None,
 
     What `hammerola snapshot` asks for (`buildproc.inspectchild`): the view a
     published revision already stores, from any camera, nothing rebuilt.
-    `hide` holds catalogue keys and takes every leaf of each, out of the
-    picture and out of its framing, so the parts that remain fill the frame.
+    `hide` holds catalogue keys and the names of the view's groups and takes
+    every leaf of each, out of the picture and out of its framing, so the parts
+    that remain fill the frame.
 
     The footer describes what is drawn, measured on the drawn leaves' own
     triangles: a scene with parts taken out of it has no STL of its own.
 
-    ValueError when `camera_angles` refuses the angle, or nothing is left to
-    draw.
+    ValueError when `camera_angles` refuses the angle, `hide` holds a name the
+    view does not have, or nothing is left to draw.
     """
     tiles = camera_angles(angle)
     hidden = set(hide)
-    drawn = [part for part in load_scene(scene) if part["key"] not in hidden]
+    parts = load_scene(scene)
+    known = {name for part in parts for name in (part["key"], *part["groups"])}
+    unknown = [name for name in dict.fromkeys(hide) if name not in known]
+    if unknown:
+        top = dict.fromkeys((*part["groups"], part["key"])[0] for part in parts)
+        raise ValueError("the view shows no part or group "
+                         f"{', '.join(map(repr, unknown))}; at the top of its "
+                         f"tree are {', '.join(top)}")
+    drawn = [part for part in parts if hidden.isdisjoint((part["key"], *part["groups"]))]
     visible = [part for part in drawn if part["alpha"] > 0.0]
     if not visible:
         raise ValueError("every part of this view is hidden, so there is "

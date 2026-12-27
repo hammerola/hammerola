@@ -132,7 +132,10 @@ board of the project, which the hub exports on every build
   `meta.json`; there is no display name. Letters, digits, dot, dash and
   underscore, a letter or digit first, up to 128 characters; `assembled`,
   `print` and `print-<number>` (the files of the beds) are reserved. An unknown key in a record (a misspelt `colour`) is a
-  warning, and the part is painted by its kind.
+  warning, and the part is painted by its kind. The viewer draws parts of one
+  `color` together, so a view of thousands of parts turns smoother in a few
+  colours than in hundreds: a hint for choosing them, never a reason to merge
+  parts, which stay one record each.
 * **`kind` is required and has no default**: `printable` is exported with
   download buttons; `hardware` is bought and goes into the product (a screw, a
   bearing, a heat-set insert); `mock` is scenery (the wall, the board the case
@@ -159,8 +162,8 @@ board of the project, which the hub exports on every build
     only: **no gate sees a group**. Its name obeys the key rule and may not be a
     catalogue key; nesting past 64 levels is refused. `"whole": True` on a group
     makes the scene pick it as one object — for a thing made of several meshes
-    or solids that a reader picks as one (a sticker split by ink, a board split
-    by colour); the tree still opens it onto its parts.
+    or solids that a reader picks as one (a sticker split by ink, a board's part
+    split by colour); the tree still opens it onto its parts.
 
   **Group the tree the way the product comes apart.** The top level of a view
   is the product's units (case, battery, board, display), each part sits inside
@@ -242,7 +245,7 @@ board of the project, which the hub exports on every build
   what the geometry cannot say (catalogue name, datasheet, the fit taken, why a
   number is what it is). One line of **plain text**: nothing in it is parsed, a
   link is not clickable, and `<`, `>` and control characters are refused. At
-  most 200 characters, at most 200 records a catalogue; an empty note is an
+  most 200 characters, at most 10 000 records a catalogue; an empty note is an
   error, so leave the key out. It is neither the viewer's own note nor a
   comment.
 * **What a `printable` owes.** It becomes `<key>.stl`, `<key>.step` and
@@ -377,10 +380,12 @@ build what it published.
 hub, without building it again: `--view VIEW` (default `assembled`), `--angle`
 one of `iso`, `front`, `right`, `back`, `top`, `bottom`, `multi` for all six on
 one sheet, or `ELEV,AZIM` in degrees (a negative one as `--angle=-30,45`),
-`--hide NAME` for each part in the way, `--output FILE` (default
+`--hide NAME` for each part or group in the way, `--output FILE` (default
 `.hammerola/snapshots/`). It prints where the PNG landed. A part's name is its
-key in the catalogue, as the view lists it; a wrong one is refused with the
-list.
+key in the catalogue, a group's the one `views()` gives it, and a group goes
+with everything in it: `--hide amp` takes a whole board out. Every group of
+that name goes, so with several boards in the view hide one board's `U1` by its
+keys (`amp_parts_U1_…`). A wrong name is refused.
 
 **`hammerola measure <build> <a> <b>`** prints the smallest distance between two
 parts of one view (`--view`, default `assembled`), the two closest points and

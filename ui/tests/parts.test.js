@@ -611,7 +611,7 @@ describe('applySelected and the cut face', () => {
   })
 
   it('leaves the cut faces alone when there is no cut in the scene', () => {
-    // `Clipping` starts `_capUnits` as `[]` and `_createStencils` fills it, so an
+    // `Clipping` starts `_capUnits` as `[]` and `_listSolids` fills it, so an
     // empty array is a scene with no solids rather than a missing field.
     const viewer = fakeViewer({ states: statesFor(PATHS) })
     const highlight = internals(viewer).nestedGroup.highlight

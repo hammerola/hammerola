@@ -2,7 +2,7 @@ import * as THREE from '/_v/three.module.js';
 import { InstancedBufferGeometry, Float32BufferAttribute, InstancedInterleavedBuffer, InterleavedBufferAttribute, WireframeGeometry, Box3, Sphere, Vector3, ShaderMaterial, ShaderLib, UniformsUtils, Vector2, UniformsLib, Mesh, Vector4, Line3, Matrix4, MathUtils, LineSegments, BufferGeometry, LineBasicMaterial, Matrix3, ShapePath, Controls as Controls$1, MOUSE, TOUCH, Quaternion, Spherical, Ray, Plane, Scene, BoxGeometry, MeshStandardMaterial, BackSide, PointLight, MeshLambertMaterial, DataTextureLoader, HalfFloatType, FloatType, DataUtils, LinearSRGBColorSpace, LinearFilter, UnsignedByteType, SRGBColorSpace, DepthTexture, DepthStencilFormat, UnsignedInt248Type, WebGLRenderTarget, Uniform, LinearMipmapLinearFilter, REVISION, Color, LoadingManager, Texture, NearestFilter, BasicDepthPacking, OrthographicCamera, DoubleSide, FrontSide, EventDispatcher, NoColorSpace, NoBlending, PerspectiveCamera, AlwaysDepth, Material, BufferAttribute, RGBAFormat, DataTexture, RepeatWrapping, RedFormat, UnsignedIntType } from '/_v/three.module.js';
 export { THREE };
 
-const _box$1 = new Box3();
+const _box$2 = new Box3();
 const _vector = new Vector3();
 
 /**
@@ -225,9 +225,9 @@ let LineSegmentsGeometry$1 = class LineSegmentsGeometry extends InstancedBufferG
 
 			this.boundingBox.setFromBufferAttribute( start );
 
-			_box$1.setFromBufferAttribute( end );
+			_box$2.setFromBufferAttribute( end );
 
-			this.boundingBox.union( _box$1 );
+			this.boundingBox.union( _box$2 );
 
 		}
 
@@ -996,7 +996,7 @@ const _mvMatrix = new Matrix4();
 const _line = new Line3();
 const _closestPoint = new Vector3();
 
-const _box = new Box3();
+const _box$1 = new Box3();
 const _sphere$1 = new Sphere();
 const _clipToWorldVector = new Vector4();
 
@@ -1342,7 +1342,7 @@ class LineSegments2 extends Mesh {
 
 		}
 
-		_box.copy( geometry.boundingBox ).applyMatrix4( matrixWorld );
+		_box$1.copy( geometry.boundingBox ).applyMatrix4( matrixWorld );
 
 		// increase the box bounds by the worst case line width
 		let boxMargin;
@@ -1352,14 +1352,14 @@ class LineSegments2 extends Mesh {
 
 		} else {
 
-			const distanceToBox = Math.max( camera.near, _box.distanceToPoint( _ray$1.origin ) );
+			const distanceToBox = Math.max( camera.near, _box$1.distanceToPoint( _ray$1.origin ) );
 			boxMargin = getWorldSpaceHalfWidth( camera, distanceToBox, material.resolution );
 
 		}
 
-		_box.expandByScalar( boxMargin );
+		_box$1.expandByScalar( boxMargin );
 
-		if ( _ray$1.intersectsBox( _box ) === false ) {
+		if ( _ray$1.intersectsBox( _box$1 ) === false ) {
 
 			return;
 
@@ -1406,7 +1406,7 @@ class LineSegmentsGeometry extends LineSegmentsGeometry$1 {
 
 const _v1 = new Vector3();
 const _v2$1 = new Vector3();
-const _normalMatrix = new Matrix3();
+const _normalMatrix$1 = new Matrix3();
 
 /**
  * Visualizes an object's vertex normals.
@@ -1492,7 +1492,7 @@ class VertexNormalsHelper extends LineSegments {
 
 		this.object.updateMatrixWorld( true );
 
-		_normalMatrix.getNormalMatrix( this.object.matrixWorld );
+		_normalMatrix$1.getNormalMatrix( this.object.matrixWorld );
 
 		const matrixWorld = this.object.matrixWorld;
 
@@ -1518,7 +1518,7 @@ class VertexNormalsHelper extends LineSegments {
 
 				_v2$1.fromBufferAttribute( objNorm, j );
 
-				_v2$1.applyMatrix3( _normalMatrix ).normalize().multiplyScalar( this.size ).add( _v1 );
+				_v2$1.applyMatrix3( _normalMatrix$1 ).normalize().multiplyScalar( this.size ).add( _v1 );
 
 				position.setXYZ( idx, _v1.x, _v1.y, _v1.z );
 
@@ -2860,7 +2860,8 @@ class ObjectGroup extends THREE.Group {
         }
     }
     /**
-     * Set visibility of the shape (front face and clipping caps).
+     * Set visibility of the shape (its front and back faces). The clipping caps
+     * follow the front face, see `Clipping.cull`.
      */
     setShapeVisible(flag) {
         if (this.front) {
@@ -2870,22 +2871,6 @@ class ObjectGroup extends THREE.Group {
             }
             else {
                 this.front.material.visible = flag;
-            }
-        }
-        for (const clippingGroup of this.clipping.values()) {
-            const child0 = clippingGroup.children[0];
-            const child1 = clippingGroup.children[1];
-            if (isMesh(child0)) {
-                if (Array.isArray(child0.material)) {
-                    throw new Error("Multi-material meshes are not supported");
-                }
-                child0.material.visible = flag;
-            }
-            if (isMesh(child1)) {
-                if (Array.isArray(child1.material)) {
-                    throw new Error("Multi-material meshes are not supported");
-                }
-                child1.material.visible = flag;
             }
         }
         if (this.back) {
@@ -4945,6 +4930,7 @@ class IdPicker {
         this.windowSize = 3;
         this.scene = null;
         this.camera = null;
+        this.nestedGroup = null;
         this.clippingPlanes = null;
         this.clipIntersection = false;
         this.sceneRadius = 0;
@@ -4980,12 +4966,14 @@ class IdPicker {
             gl.getExtension("EXT_color_buffer_float") !== null);
     }
     /**
-     * Point the picker at the scene + camera it renders for picking. Call once
-     * the scene exists and again after the scene/camera are recreated (`clear()`).
+     * Point the picker at the scene, its model and the camera it renders for
+     * picking. Call once the scene exists and again after they are recreated
+     * (`clear()`).
      */
-    attach(scene, camera) {
+    attach(scene, camera, nestedGroup) {
         this.scene = scene;
         this.camera = camera;
+        this.nestedGroup = nestedGroup;
         this.setDirty();
     }
     /**
@@ -5207,9 +5195,12 @@ class IdPicker {
             renderer.setRenderTarget(target); // viewport follows the target size
             renderer.setClearColor(0x000000, 0); // 0 = BACKGROUND_ID
             renderer.clear();
-            this._pass(camera, PICK_LAYER.FACE, this.faceMaterial);
-            this._pass(camera, PICK_LAYER.EDGE, this.edgeMaterial);
-            this._pass(camera, PICK_LAYER.VERTEX, this.vertexMaterial);
+            const { batches, rootGroup } = this.nestedGroup;
+            batches.draw(scene, rootGroup, () => {
+                this._pass(camera, PICK_LAYER.FACE, this.faceMaterial);
+                this._pass(camera, PICK_LAYER.EDGE, this.edgeMaterial);
+                this._pass(camera, PICK_LAYER.VERTEX, this.vertexMaterial);
+            });
         }
         finally {
             camera.layers.mask = savedMask;
@@ -5252,6 +5243,7 @@ class IdPicker {
         this.vertexMaterial = null;
         this.scene = null;
         this.camera = null;
+        this.nestedGroup = null;
     }
 }
 
@@ -5718,26 +5710,6 @@ function isPassRenderable(object) {
         object.isSprite === true);
 }
 /**
- * The ObjectGroups whose front face is visible and translucent this frame.
- * Peeling runs only when this is not empty.
- */
-function translucentGroups(groups) {
-    const result = [];
-    for (const path in groups) {
-        const group = groups[path];
-        if (group.isObjectGroup !== true)
-            continue;
-        const front = group.front;
-        if (front != null &&
-            front.visible &&
-            front.material.visible &&
-            front.material.opacity < 1) {
-            result.push(group);
-        }
-    }
-    return result;
-}
-/**
  * Move this frame's renderables onto their pass layers, saving every mask it
  * changes (and the camera's) into `snapshot`.
  *
@@ -5752,18 +5724,8 @@ function translucentGroups(groups) {
 function assignPassLayers(scene, camera, translucent, snapshot) {
     snapshot.objects.push(camera);
     snapshot.masks.push(camera.layers.mask);
-    const peel = new Set();
-    const overlay = new Set();
-    for (const group of translucent) {
-        if (group.front !== null)
-            peel.add(group.front);
-        if (group.back !== null)
-            peel.add(group.back);
-        if (group.edges !== null)
-            overlay.add(group.edges);
-        if (group.vertices !== null)
-            overlay.add(group.vertices);
-    }
+    const peel = new Set(translucent.faces);
+    const overlay = new Set(translucent.lines);
     const visit = (object, overlayAncestor) => {
         const onTop = overlayAncestor || object.renderOrder >= OVERLAY_RENDER_ORDER;
         if (!isPassRenderable(object)) {
@@ -5940,18 +5902,17 @@ void main() {
 const PEEL_RECT_PAD = 2;
 const _corner = new THREE.Vector3();
 /**
- * The drawing-buffer rectangle that holds the faces of `translucent` on screen:
+ * The drawing-buffer rectangle that holds the translucent `faces` on screen:
  * x, y, width, height in pixels from the bottom left, as `gl.scissor` takes
- * them. It is the union of the projected bounding boxes of the front meshes
- * (the back mesh shares the front's geometry and place), padded by
+ * them. It is the union of their projected bounding boxes, padded by
  * {@link PEEL_RECT_PAD}. A corner behind a perspective camera does not project
  * to where the box crosses the screen, so then it is the whole buffer.
  *
  * Returns false when the rectangle is empty: nothing translucent is on screen.
  */
-function peelRect(translucent, camera, size, rect) {
-    // renderer.render brings the world matrices up to date only once it runs,
-    // and the rectangle is needed before that.
+function peelRect(faces, camera, size, rect) {
+    // The camera is not in the scene, so nothing has brought its matrices up to
+    // date yet: renderer.render does it, and the rectangle is needed before that.
     camera.updateWorldMatrix(true, false);
     const perspective = camera.isPerspectiveCamera === true;
     const near = camera.near;
@@ -5959,12 +5920,7 @@ function peelRect(translucent, camera, size, rect) {
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
-    for (const group of translucent) {
-        const front = group.front;
-        if (front === null)
-            continue;
-        front.updateWorldMatrix(true, false);
-        const geometry = front.geometry;
+    for (const { geometry, matrixWorld } of faces) {
         if (geometry.boundingBox === null)
             geometry.computeBoundingBox();
         const box = geometry.boundingBox;
@@ -5973,7 +5929,7 @@ function peelRect(translucent, camera, size, rect) {
         for (let i = 0; i < 8; i++) {
             _corner
                 .set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z)
-                .applyMatrix4(front.matrixWorld)
+                .applyMatrix4(matrixWorld)
                 .applyMatrix4(camera.matrixWorldInverse);
             if (perspective && _corner.z >= -near) {
                 rect.set(0, 0, size.x, size.y);
@@ -6058,17 +6014,19 @@ class DepthPeeling {
      * (e) are full-screen.
      */
     render(scene, camera, nestedGroup) {
+        nestedGroup.batches.draw(scene, nestedGroup.rootGroup, (translucent) => this._passes(scene, camera, translucent, nestedGroup.peelUniforms));
+    }
+    /** The passes of {@link render}, over the leaves as they are drawn. */
+    _passes(scene, camera, translucent, uniforms) {
         const renderer = this._renderer;
-        const translucent = translucentGroups(nestedGroup.groups);
         renderer.getDrawingBufferSize(this._bufferSize);
         const rect = this._rect;
-        if (translucent.length === 0 ||
-            !peelRect(translucent, camera, this._bufferSize, rect)) {
+        if (translucent.faces.length === 0 ||
+            !peelRect(translucent.faces, camera, this._bufferSize, rect)) {
             renderer.render(scene, camera);
             return;
         }
         const targets = this._ensureTargets(this._bufferSize.x, this._bufferSize.y);
-        const uniforms = nestedGroup.peelUniforms;
         const savedTarget = renderer.getRenderTarget();
         const savedClearAlpha = renderer.getClearAlpha();
         renderer.getClearColor(this._savedClearColor);
@@ -6078,21 +6036,16 @@ class DepthPeeling {
             this._savedTargetScissor.copy(savedTarget.scissor);
             this._savedTargetScissorTest = savedTarget.scissorTest;
         }
-        const states = [];
-        for (const group of translucent) {
-            for (const mesh of [group.front, group.back]) {
-                if (mesh === null)
-                    continue;
-                const material = mesh.material;
-                states.push({
-                    material,
-                    blending: material.blending,
-                    depthWrite: material.depthWrite,
-                    depthTest: material.depthTest,
-                    polygonOffset: material.polygonOffset,
-                });
-            }
-        }
+        const states = translucent.faces.map((face) => {
+            const material = face.material;
+            return {
+                material,
+                blending: material.blending,
+                depthWrite: material.depthWrite,
+                depthTest: material.depthTest,
+                polygonOffset: material.polygonOffset,
+            };
+        });
         try {
             assignPassLayers(scene, camera, translucent, this._snapshot);
             // (a) pass A, to the current target as before.
@@ -6247,6 +6200,464 @@ class DepthPeeling {
         this._quad.geometry.dispose();
         this._underMaterial.dispose();
         this._compositeMaterial.dispose();
+    }
+}
+
+/**
+ * Draws the leaves of a model that look alike as one object.
+ *
+ * Every leaf has meshes and materials of its own, and a frame of depth peeling
+ * renders the scene eleven times, so a frame costs a few objects per leaf in
+ * every pass. Two leaves of one colour are the same draw but for their
+ * triangles, so for the length of a frame {@link LeafBatches.draw} puts in the
+ * place of the model's tree a flat list: a merged object for each set of equal
+ * ones, and what has no equal as it is.
+ *
+ * The tree is not changed: outside a frame it is what it was, and the leaves'
+ * own objects stay what everything else reads and writes (visibility, colour,
+ * placement, bounds, measuring, the section). Nobody tells this module of a
+ * change either. Each frame reads the state of every leaf again, so a leaf
+ * leaves its batch on the frame its state differs and returns on the frame it
+ * is equal again.
+ *
+ * Hover and selection keep a leaf in its batch: they live in a texture the
+ * shader looks up by the component id each vertex carries (highlight.ts), and
+ * the pick passes read the same id.
+ */
+/** What of a translucent leaf a drawn object holds; the peeling treats the two apart. */
+var Role;
+(function (Role) {
+    /** Not translucent, or drawn as if it were not. */
+    Role[Role["None"] = 0] = "None";
+    Role[Role["Face"] = 1] = "Face";
+    Role[Role["Line"] = 2] = "Line";
+})(Role || (Role = {}));
+const IDENTITY = new THREE.Matrix4();
+const _normalMatrix = new THREE.Matrix3();
+const _box = new THREE.Box3();
+/**
+ * The materials the leaves' own looks are made of. Another one (a texture, the
+ * zebra stripes) is set up for one leaf's geometry, which is drawn alone.
+ */
+const MATERIALS = new Set([
+    "MeshStandardMaterial",
+    "MeshBasicMaterial",
+    "LineMaterial",
+    "PointsMaterial",
+]);
+/**
+ * Everything a leaf's look is made of, besides its shader program. A property
+ * missing here is taken from one leaf of a batch for all of them.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const STATE$2 = [
+    (object) => object.renderOrder,
+    (object) => object.layers.mask,
+    (object) => object.onBeforeRender,
+    (_, material) => material.color.r,
+    (_, material) => material.color.g,
+    (_, material) => material.color.b,
+    (_, material) => material.opacity,
+    (_, material) => material.transparent,
+    (_, material) => material.side,
+    (_, material) => material.depthTest,
+    (_, material) => material.depthWrite,
+    (_, material) => material.polygonOffset,
+    (_, material) => material.polygonOffsetFactor,
+    (_, material) => material.polygonOffsetUnits,
+    (_, material) => material.clippingPlanes,
+    (_, material) => material.clipIntersection,
+    (_, material) => material.toneMapped,
+    (_, material) => material.metalness,
+    (_, material) => material.roughness,
+    (_, material) => material.linewidth,
+    (_, material) => material.size,
+];
+/** The attributes a merged geometry carries; a layout names those a leaf has. */
+const ATTRIBUTES = ["position", "normal", COMPONENT_ID_ATTRIBUTE];
+/** How a drawable's geometry merges with its equals, null when it does not. */
+function layoutOf(object) {
+    const { geometry } = object;
+    const material = object.material;
+    if (!MATERIALS.has(material.type) || material.map || material.vertexColors) {
+        return null;
+    }
+    const names = ATTRIBUTES.filter((name) => geometry.hasAttribute(name)).join();
+    if (object.isLineSegments2)
+        return `lines ${names}`;
+    if (object.isPoints)
+        return `points ${names}`;
+    return geometry.index !== null ? `faces ${names}` : null;
+}
+/** Whether a leaf's faces are shown and seen through. */
+function isTranslucent(leaf) {
+    const front = leaf.front;
+    return (front !== null &&
+        front.visible &&
+        front.material.visible &&
+        front.material.opacity < 1);
+}
+/** Attribute `name` of every part in one array, each part in its place. */
+function mergeAttribute(parts, name) {
+    // A fat line keeps the two ends of a segment in one buffer under two names.
+    const arrays = parts.map(({ geometry }) => {
+        const attribute = geometry.getAttribute(name);
+        return attribute
+            .isInterleavedBufferAttribute
+            ? attribute.data.array
+            : attribute.array;
+    });
+    const length = arrays.reduce((sum, array) => sum + array.length, 0);
+    const merged = new arrays[0].constructor(length);
+    let at = 0;
+    parts.forEach(({ place }, i) => {
+        merged.set(arrays[i], at);
+        if (name !== COMPONENT_ID_ATTRIBUTE && !place.world.equals(IDENTITY)) {
+            const placed = new THREE.BufferAttribute(merged.subarray(at, at + arrays[i].length), 3);
+            if (name === "normal") {
+                placed.applyNormalMatrix(_normalMatrix.getNormalMatrix(place.world));
+            }
+            else {
+                placed.applyMatrix4(place.world);
+            }
+        }
+        at += arrays[i].length;
+    });
+    return merged;
+}
+/** The fat lines of `parts` as one geometry. */
+function mergeLines(parts) {
+    const { geometry: first } = parts[0];
+    const merged = new first.constructor();
+    merged.setPositions(mergeAttribute(parts, "instanceStart"));
+    if (first.hasAttribute(COMPONENT_ID_ATTRIBUTE)) {
+        const ids = mergeAttribute(parts, COMPONENT_ID_ATTRIBUTE);
+        applyComponentIds(merged, ids, true);
+    }
+    return merged;
+}
+/** The meshes or point clouds of `parts` as one geometry. */
+function mergeVertices(parts) {
+    const { geometry: first } = parts[0];
+    const merged = new THREE.BufferGeometry();
+    for (const name of ATTRIBUTES) {
+        if (!first.hasAttribute(name))
+            continue;
+        const array = mergeAttribute(parts, name);
+        if (name === COMPONENT_ID_ATTRIBUTE) {
+            applyComponentIds(merged, array);
+        }
+        else {
+            merged.setAttribute(name, new THREE.BufferAttribute(array, 3));
+        }
+    }
+    if (first.index !== null) {
+        const index = new Uint32Array(parts.reduce((sum, { geometry }) => sum + geometry.index.count, 0));
+        let at = 0;
+        let base = 0;
+        for (const { geometry } of parts) {
+            const { array } = geometry.index;
+            for (let i = 0; i < array.length; i++)
+                index[at + i] = array[i] + base;
+            at += array.length;
+            base += geometry.getAttribute("position").count;
+        }
+        merged.setIndex(new THREE.BufferAttribute(index, 1));
+    }
+    const box = new THREE.Box3();
+    for (const { geometry, place } of parts) {
+        if (geometry.boundingBox === null)
+            geometry.computeBoundingBox();
+        box.union(_box.copy(geometry.boundingBox).applyMatrix4(place.world));
+    }
+    merged.boundingBox = box;
+    merged.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    return merged;
+}
+class LeafBatches {
+    constructor() {
+        this._seen = new WeakMap();
+        /** The part of a geometry last asked for, so a leaf's front and back share one. */
+        this._parts = new WeakMap();
+        this._cells = new Map();
+        /** Merged geometries by the ids of their parts. */
+        this._merged = new Map();
+        /** Whether this frame has added to them. */
+        this._mergedNew = false;
+        this._names = new WeakMap();
+        this._lastId = 0;
+        this._frame = 0;
+        this._objects = [];
+        this._translucent = { faces: [], lines: [] };
+    }
+    /**
+     * Run `passes`, which render `scene` any number of times, with the leaves
+     * under `root` batched. World matrices are brought up to date once, before
+     * the passes, instead of by each `renderer.render`.
+     */
+    draw(scene, root, passes) {
+        scene.updateMatrixWorld();
+        this._gather(root);
+        const { children } = root;
+        const autoUpdate = scene.matrixWorldAutoUpdate;
+        try {
+            root.children = this._objects;
+            scene.matrixWorldAutoUpdate = false;
+            passes(this._translucent);
+        }
+        finally {
+            root.children = children;
+            scene.matrixWorldAutoUpdate = autoUpdate;
+        }
+    }
+    /** Release the merged geometries and forget the model. */
+    dispose() {
+        for (const { geometry } of this._merged.values())
+            disposeGeometry(geometry);
+        this._merged.clear();
+        this._cells.clear();
+        this._seen = new WeakMap();
+        this._parts = new WeakMap();
+        this._names = new WeakMap();
+        this._objects = [];
+        this._translucent = { faces: [], lines: [] };
+    }
+    /** Fill in what this frame draws under `root`. */
+    _gather(root) {
+        this._frame++;
+        this._objects = [];
+        this._translucent = { faces: [], lines: [] };
+        for (const cell of this._cells.values())
+            cell.count = 0;
+        this._visit(root, null, null, Role.None);
+        for (const [key, cell] of this._cells) {
+            if (cell.count === 0) {
+                this._cells.delete(key);
+                continue;
+            }
+            if (cell.parts.length !== cell.count) {
+                cell.parts.length = cell.count;
+                cell.changed = true;
+            }
+            const object = cell.count === 1 ? cell.first.object : this._batch(cell);
+            this._objects.push(object);
+            if (cell.first.role === Role.Face) {
+                this._translucent.faces.push(object);
+            }
+            else if (cell.first.role === Role.Line) {
+                this._translucent.lines.push(object);
+            }
+        }
+        // What this frame does not draw is kept until something new is merged:
+        // showing a single leaf and then all of them again merges nothing.
+        if (!this._mergedNew)
+            return;
+        this._mergedNew = false;
+        for (const [parts, merged] of this._merged) {
+            if (merged.frame === this._frame)
+                continue;
+            disposeGeometry(merged.geometry);
+            this._merged.delete(parts);
+        }
+    }
+    /**
+     * Put `object` and what is under it where this frame draws it.
+     *
+     * `carrier` is the nearest ancestor that has moved since it was first drawn
+     * (a joint, the exploded view), the root if none has: everything under it
+     * still stands as it was baked relative to it, so it can share a batch only
+     * with what is carried by the same group.
+     */
+    _visit(object, parent, carrier, role) {
+        if (!object.visible)
+            return;
+        const isLeaf = isObjectGroup(object);
+        const { geometry, material } = object;
+        if (!isLeaf && object.isCompoundGroup !== true) {
+            if (!geometry || !material || object.children.length > 0) {
+                this._objects.push(object);
+                return;
+            }
+            if (material.visible === false)
+                return;
+        }
+        const seen = this._see(object, parent);
+        if (carrier === null || !object.matrix.equals(seen.rest))
+            carrier = seen;
+        if (geometry) {
+            this._put(seen, carrier, role);
+            return;
+        }
+        const translucent = isLeaf && isTranslucent(object);
+        for (const child of object.children) {
+            let childRole = Role.None;
+            if (translucent) {
+                const { front, back, edges, vertices } = object;
+                if (child === front || child === back)
+                    childRole = Role.Face;
+                else if (child === edges || child === vertices)
+                    childRole = Role.Line;
+            }
+            this._visit(child, seen, carrier, childRole);
+        }
+    }
+    _see(object, parent) {
+        let seen = this._seen.get(object);
+        if (seen === undefined) {
+            const still = parent !== null && object.matrix.equals(IDENTITY);
+            const world = (parent?.place.world ?? IDENTITY).clone();
+            const drawable = {
+                object: object,
+                rest: still ? IDENTITY : object.matrix.clone(),
+                place: still
+                    ? parent.place
+                    : { id: ++this._lastId, world: world.multiply(object.matrix) },
+                geometry: null,
+                material: null,
+                carrier: null,
+                state: [],
+            };
+            seen = drawable;
+            this._seen.set(object, seen);
+        }
+        return seen;
+    }
+    /** Add a drawable to the cell of its equals, or to the list when it has none. */
+    _put(seen, carrier, role) {
+        this._refresh(seen, carrier, role);
+        const part = seen.part;
+        if (part === null) {
+            this._objects.push(seen.object);
+            if (role === Role.Face) {
+                this._translucent.faces.push(seen.object);
+            }
+            else if (role === Role.Line) {
+                this._translucent.lines.push(seen.object);
+            }
+            return;
+        }
+        let cell = this._cells.get(seen.key);
+        if (cell === undefined) {
+            cell = {
+                first: seen,
+                parts: [],
+                count: 0,
+                changed: true,
+                batch: null,
+                merged: null,
+            };
+            this._cells.set(seen.key, cell);
+        }
+        if (cell.count === 0)
+            cell.first = seen;
+        if (cell.parts[cell.count] !== part) {
+            cell.parts[cell.count] = part;
+            cell.changed = true;
+        }
+        cell.count++;
+    }
+    /** Bring `seen` up to date with its object; the key is made again only on a change. */
+    _refresh(seen, carrier, role) {
+        const { object, state } = seen;
+        const geometry = object.geometry;
+        const material = object.material;
+        let same = seen.role === role && seen.carrier === carrier;
+        seen.role = role;
+        seen.carrier = carrier;
+        if (seen.geometry !== geometry || seen.material !== material) {
+            seen.geometry = geometry;
+            seen.material = material;
+            seen.version = -1;
+            seen.layout = layoutOf(object);
+            seen.part =
+                seen.layout === null ? null : this._partOf(geometry, seen.place);
+            same = false;
+        }
+        if (seen.layout === null)
+            return;
+        // A program changes only together with the version, which three compiles by.
+        if (seen.version !== material.version) {
+            seen.version = material.version;
+            const program = material.customProgramCacheKey();
+            if (seen.program !== program) {
+                seen.program = program;
+                same = false;
+            }
+        }
+        for (let i = 0; i < STATE$2.length; i++) {
+            const value = STATE$2[i](object, material);
+            if (state[i] !== value) {
+                state[i] = value;
+                same = false;
+            }
+        }
+        if (same)
+            return;
+        seen.key = [
+            role,
+            carrier.object.id,
+            seen.layout,
+            ...state.map((value) => this._name(value)),
+            seen.program,
+        ].join("|");
+    }
+    _partOf(geometry, place) {
+        let part = this._parts.get(geometry);
+        if (part === undefined || part.place !== place) {
+            part = { id: ++this._lastId, geometry, place };
+            this._parts.set(geometry, part);
+        }
+        return part;
+    }
+    /** A value of {@link STATE} as text: a list by its items, an object by its identity. */
+    _name(value) {
+        if (Array.isArray(value)) {
+            return value.map((item) => this._name(item)).join();
+        }
+        if (value === null ||
+            (typeof value !== "object" && typeof value !== "function")) {
+            return String(value);
+        }
+        let id = this._names.get(value);
+        if (id === undefined) {
+            id = ++this._lastId;
+            this._names.set(value, id);
+        }
+        return `#${id}`;
+    }
+    /** The one object that draws a cell of several drawables. */
+    _batch(cell) {
+        const { object, carrier, layout, material } = cell.first;
+        if (cell.changed || cell.merged === null) {
+            cell.changed = false;
+            cell.merged = this._merge(cell.parts, layout);
+        }
+        cell.merged.frame = this._frame;
+        const { geometry } = cell.merged;
+        // Of the same class as what it stands for: a mesh, points or fat lines.
+        cell.batch ?? (cell.batch = new object.constructor(geometry, material));
+        const batch = cell.batch;
+        batch.geometry = geometry;
+        batch.material = material;
+        batch.renderOrder = object.renderOrder;
+        batch.layers.mask = object.layers.mask;
+        batch.onBeforeRender = object.onBeforeRender;
+        batch.matrixWorld
+            .copy(carrier.place.world)
+            .invert()
+            .premultiply(carrier.object.matrixWorld);
+        return batch;
+    }
+    _merge(parts, layout) {
+        const key = parts.map(({ id }) => id).join();
+        let merged = this._merged.get(key);
+        if (merged === undefined) {
+            const geometry = gpuTracker.trackGeometry(layout.startsWith("lines") ? mergeLines(parts) : mergeVertices(parts), "BufferGeometry (leaf batch)");
+            merged = { geometry, frame: this._frame };
+            this._merged.set(key, merged);
+            this._mergedNew = true;
+        }
+        return merged;
     }
 }
 
@@ -8322,6 +8733,7 @@ class NestedGroup {
         this.assignIds = false;
         this.highlight = null;
         this.peelUniforms = createPeelUniforms();
+        this.batches = new LeafBatches();
         this.meshGeometry = new MeshGeometrySource();
         this.clipPlanes = null;
         this.materialsTable = null;
@@ -8343,6 +8755,7 @@ class NestedGroup {
      * Dispose of all resources and clean up memory.
      */
     dispose() {
+        this.batches.dispose();
         if (Object.keys(this.groups).length > 0) {
             deepDispose(Object.values(this.groups));
             this.groups = {};
@@ -10784,14 +11197,22 @@ class TreeModel {
     }
     /**
      * Set the state of a node by path.
+     *
+     * HAMMEROLA'S PATCH: a node already in that state is left alone. The page
+     * hides one leaf by writing the states of all of them, and every write looks
+     * at the siblings of each node above the leaf.
      * @param path - The node path.
      * @param state - The new state [icon0State, icon1State].
      */
     setState(path, state) {
         const node = this.findNodeByPath(path);
-        if (node) {
-            this.toggleNodeState(node, 0, state[0] === States.selected);
-            this.toggleNodeState(node, 1, state[1] === States.selected);
+        if (!node)
+            return;
+        for (const icon of [0, 1]) {
+            const show = state[icon] === States.selected;
+            if (node.state[icon] !== (show ? States.selected : States.unselected)) {
+                this.toggleNodeState(node, icon, show);
+            }
         }
     }
     /**
@@ -12223,15 +12644,18 @@ class Clipping extends THREE.Group {
      */
     constructor(center, size, nestedGroup, options, theme) {
         super();
+        /**
+         * HAMMEROLA'S PATCH: called when {@link cull} has built caps, before the frame
+         * that shows them, so the page can hatch them and tint them like their solids.
+         */
+        this.onCapsCreated = null;
         /** Per-solid stencil/cap units, the unit of screen-size culling. */
         this._capUnits = [];
         /**
          * Whether {@link cull} last ran with clipping active. Lets the inactive path
          * gate stencils/caps off exactly once, then early-return on later still frames.
-         * Starts `true` so the first inactive call performs the initial gate-off (the
-         * meshes default to `visible:true`).
          */
-        this._cullActive = true;
+        this._cullActive = false;
         /** Reused buffer for the budget threshold sort (no per-frame alloc). */
         this._radiiScratch = [];
         /**
@@ -12262,31 +12686,20 @@ class Clipping extends THREE.Group {
          * @param flag - True to enable object color caps.
          */
         this.setObjectColorCaps = (flag) => {
-            if (!this._planeMeshGroup)
-                return;
-            let i = 0;
-            let j = -1;
-            const len = this._planeMeshGroup.children.length / 3;
-            for (const mesh of this._planeMeshGroup.children) {
-                if (i % len === 0) {
-                    j++;
-                }
-                const color = flag ? this.objectColors[i] : PLANE_COLORS[this.theme][j];
-                mesh.material.color.set(new THREE.Color(color));
-                i++;
-            }
             this.objectColorCaps = flag;
+            for (const unit of this._capUnits) {
+                for (const cap of unit.capMeshes) {
+                    cap.material.color.set(this._capColor(unit, cap.index));
+                }
+            }
         };
         /**
          * Set visibility of stencil plane meshes.
          * @param flag - True to show, false to hide.
          */
         this.setVisible = (flag) => {
-            if (!this._planeMeshGroup)
-                return;
-            for (const mesh of this._planeMeshGroup.children) {
-                mesh.material.visible = flag;
-            }
+            if (this._planeMeshGroup)
+                this._planeMeshGroup.visible = flag;
         };
         this.center = center;
         this.distance = size / 2;
@@ -12296,14 +12709,13 @@ class Clipping extends THREE.Group {
         this.size = size;
         this.clipPlanes = [];
         this.reverseClipPlanes = [];
-        this.objectColors = [];
         this.objectColorCaps = false;
         // Cached reference to avoid O(n) lookups
         this._planeMeshGroup = null;
         this.name = "PlaneHelpers";
         this._createClipPlanes(center);
         this._createPlaneHelpers(center, size, theme);
-        this._createStencils(center, size, theme);
+        this._listSolids();
     }
     /**
      * Create the three clipping planes and their reverse counterparts.
@@ -12342,61 +12754,66 @@ class Clipping extends THREE.Group {
         this.add(this.planeHelpers);
     }
     /**
-     * Create stencil meshes for solid objects.
-     * @param center - The center point.
-     * @param size - The size of the stencil planes.
-     * @param theme - The UI theme.
+     * List the solids that a plane can cut. Their stencils and caps are built by
+     * {@link _addCut} when a plane first does.
      */
-    _createStencils(center, size, theme) {
+    _listSolids() {
         this._planeMeshGroup = new PlaneMeshGroup();
         this._planeMeshGroup.name = "PlaneMeshes";
-        // Group the per-(solid,plane) units by solid for screen-size culling. The
-        // loop below is plane-major (and `objectColors`/`_planeMeshGroup` order must
-        // stay plane-major for setObjectColorCaps), so accumulate into a Map keyed by
-        // solid and flatten afterwards — without touching the plane-major structures.
-        const unitsBySolid = new Map();
-        for (let i = 0; i < 3; i++) {
-            const plane = this.clipPlanes[i];
-            const otherPlanes = this.clipPlanes.filter((_, j) => j !== i);
-            let j = 0;
-            for (const path in this.nestedGroup.groups) {
-                const group = this.nestedGroup.groups[path];
-                if (group instanceof ObjectGroup &&
-                    group.subtype === "solid" &&
-                    group.front) {
-                    // Store color for each plane-solid combination (mirrors _planeMeshGroup order)
-                    const frontMesh = group.front;
-                    const material = frontMesh.material;
-                    this.objectColors.push(material.color.getHex());
-                    // Create clipping group with front and back stencils
-                    const clippingGroup = new THREE.Group();
-                    clippingGroup.name = `clipping-${i}`;
-                    clippingGroup.add(createStencil(`frontStencil-${i}-${j}`, ClippingMaterials.createFrontStencilMaterial(), group.shapeGeometry, plane));
-                    clippingGroup.add(createStencil(`backStencil-${i}-${j}`, ClippingMaterials.createBackStencilMaterial(), group.shapeGeometry, plane));
-                    group.addClipping(clippingGroup, i);
-                    // Create stencil plane mesh
-                    const planeMaterial = ClippingMaterials.createStencilPlaneMaterial(PLANE_COLORS[theme][i], otherPlanes);
-                    const capMesh = new PlaneMesh(i, plane, center, size, planeMaterial, PLANE_COLORS[theme][i], `StencilPlane-${i}-${j}`);
-                    this._planeMeshGroup.add(capMesh);
-                    // Record the cull unit for this solid (one entry per solid, holding
-                    // its up-to-3 per-plane stencil groups + cap quads).
-                    let unit = unitsBySolid.get(group);
-                    if (unit === undefined) {
-                        unit = { solid: group, stencilGroups: [], capMeshes: [], radiusPx: 0, closed: null };
-                        unitsBySolid.set(group, unit);
-                    }
-                    unit.stencilGroups.push(clippingGroup);
-                    unit.capMeshes.push(capMesh);
-                    j++;
-                }
+        this.nestedGroup.rootGroup.add(this._planeMeshGroup);
+        this._capUnits = [];
+        for (const path in this.nestedGroup.groups) {
+            const group = this.nestedGroup.groups[path];
+            if (group instanceof ObjectGroup &&
+                group.subtype === "solid" &&
+                group.front) {
+                this._capUnits.push({
+                    solid: group,
+                    color: group.front.material.color.getHex(),
+                    rank: this._capUnits.length,
+                    stencilGroups: [],
+                    capMeshes: [],
+                    radiusPx: 0,
+                    closed: null,
+                });
             }
         }
-        this._capUnits = [...unitsBySolid.values()];
-        this.nestedGroup.rootGroup.add(this._planeMeshGroup);
     }
     /**
-     * Rebuild stencil meshes after scene changes (part add/remove).
-     * Clears existing stencils from all ObjectGroups and rebuilds from scratch.
+     * HAMMEROLA'S PATCH: build the stencils and the cap of one solid for one
+     * plane, on the first frame the plane cuts it: a model of thousands of solids
+     * has a few dozen of them cut at a time, and most are never cut at all.
+     *
+     * The three meshes have to be drawn in a row, the cap clearing the stencil
+     * after itself. They share a `renderOrder`, and within one three sorts by
+     * material id, which here is the order of creation. That order also decides
+     * which of two overlapping caps is on top, so it goes by the plane and the
+     * solid's place in the model, not by what was cut first. It stays below 1, so
+     * nothing ordered by whole numbers falls between two caps.
+     *
+     * @returns The place of the new meshes in the unit's lists.
+     */
+    _addCut(unit, index) {
+        const { solid, rank } = unit;
+        const plane = this.clipPlanes[index];
+        const stencils = new THREE.Group();
+        stencils.name = `clipping-${index}`;
+        stencils.add(createStencil(`frontStencil-${index}-${rank}`, ClippingMaterials.createFrontStencilMaterial(), solid.shapeGeometry, plane), createStencil(`backStencil-${index}-${rank}`, ClippingMaterials.createBackStencilMaterial(), solid.shapeGeometry, plane));
+        solid.addClipping(stencils, index);
+        const cap = new PlaneMesh(index, plane, this.center, this.size, ClippingMaterials.createStencilPlaneMaterial(this._capColor(unit, index), this.clipPlanes.filter((_, i) => i !== index)), this._capColor(unit, index), `StencilPlane-${index}-${rank}`);
+        this._planeMeshGroup.add(cap);
+        const order = (index + rank / this._capUnits.length) / 3;
+        for (const mesh of [...stencils.children, cap])
+            mesh.renderOrder = order;
+        unit.stencilGroups.push(stencils);
+        return unit.capMeshes.push(cap) - 1;
+    }
+    /** The colour of a solid's caps on plane `index`, by {@link objectColorCaps}. */
+    _capColor(unit, index) {
+        return this.objectColorCaps ? unit.color : PLANE_COLORS[this.theme][index];
+    }
+    /**
+     * Drop every stencil and cap after scene changes (part add/remove).
      * Also updates clipping region size if center/size changed.
      * @param center - The new center point [x, y, z].
      * @param size - The new size of the clipping region.
@@ -12409,28 +12826,19 @@ class Clipping extends THREE.Group {
                 group.clearClipping();
             }
         }
+        const visible = this._planeMeshGroup?.visible ?? true;
         // Remove old plane mesh group from scene
         if (this._planeMeshGroup && this.nestedGroup.rootGroup) {
             this.nestedGroup.rootGroup.remove(this._planeMeshGroup);
             deepDispose(this._planeMeshGroup);
             this._planeMeshGroup = null;
         }
-        // Clear object colors
-        this.objectColors = [];
         // Update size/distance
         this.center = center;
         this.size = size;
         this.distance = size / 2;
-        // Rebuild stencils with current state
-        this._createStencils(center, size, this.theme);
-        // Fresh stencil/cap meshes default to visible:true; force the next cull to
-        // re-gate them (else an inactive-clip cull would early-return and leave the
-        // new meshes rendering).
-        this._cullActive = true;
-        // Reapply object color caps if enabled
-        if (this.objectColorCaps) {
-            this.setObjectColorCaps(true);
-        }
+        this._listSolids();
+        this.setVisible(visible);
     }
     /**
      * Set the constant (distance from center) for a clipping plane.
@@ -12442,14 +12850,14 @@ class Clipping extends THREE.Group {
         this.reverseClipPlanes[index].setConstant(-value);
     }
     /**
-     * Bound the per-frame stencil/cap draw work to keep large assemblies from
-     * overrunning the GPU watchdog on clip+rotate (see {@link CAP_CULL_MIN_PX}).
+     * Build the stencils and the cap of a solid for each plane that cuts it for the
+     * first time, telling the page of them ({@link onCapsCreated}), and bound how
+     * many are drawn a frame, to keep large assemblies from overrunning the GPU
+     * watchdog on clip+rotate (see {@link CAP_CULL_MIN_PX}).
      *
-     * Toggles each unit's `Object3D.visible` (NOT material.visible), which composes
-     * by AND with the existing material-level toggles — `setShapeVisible` (per-solid
-     * hide) and `setVisible` (clip-tab on/off) — so a unit renders only when it is
-     * un-culled AND its solid is shown AND the clip tab is active. Render order and
-     * the per-solid `clearStencil` isolation are untouched (removing a whole solid's
+     * Toggles each unit's `Object3D.visible`, which composes by AND with the group
+     * the caps lie in (`setVisible`, clip-tab on/off). Render order and the
+     * per-solid `clearStencil` isolation are untouched (removing a whole solid's
      * units never affects the remaining solids' cap correctness).
      *
      * @param camera - The active camera (ortho or perspective).
@@ -12481,43 +12889,57 @@ class Clipping extends THREE.Group {
         _cullRight.set(e[0], e[1], e[2]).normalize();
         const halfW = width * 0.5;
         const halfH = height * 0.5;
-        // Project each solid's bounding sphere to a screen radius (px).
+        // The projected radius (px) of each solid that would be capped: one that is
+        // shown, that a plane actually cuts and that is large enough on screen. A
+        // plane parked open (or entirely past the solid) does not straddle the bbox;
+        // on a non-watertight solid its front/back stencil parity then fails to
+        // cancel, leaving a "ghost" cap floating where nothing is cut.
         const radii = this._radiiScratch;
         radii.length = 0;
         for (const unit of this._capUnits) {
-            unit.radiusPx = this._solidScreenRadius(unit.solid, camera, halfW, halfH);
-            if (unit.radiusPx >= CAP_CULL_MIN_PX)
-                radii.push(unit.radiusPx);
+            unit.radiusPx = 0;
+            const box = this._shownWorldBox(unit.solid);
+            if (box === null || !this.clipPlanes.some((p) => p.intersectsBox(box))) {
+                continue;
+            }
+            const radius = this._solidScreenRadius(unit.solid, camera, halfW, halfH);
+            if (radius < CAP_CULL_MIN_PX)
+                continue;
+            // HAMMEROLA'S PATCH: and only a closed surface is capped. Decided once, on
+            // the first frame the solid could be capped, so a model nobody cuts never
+            // pays for the test.
+            unit.closed ?? (unit.closed = closedSurface(unit.solid));
+            if (!unit.closed)
+                continue;
+            unit.radiusPx = radius;
+            radii.push(radius);
         }
-        // Hard budget: when more solids pass MIN_PX than the budget, keep only the
+        // Hard budget: when more solids are cut than the budget, keep only the
         // largest CAP_CULL_BUDGET (threshold = the budget-th largest radius). Ties at
         // the threshold may let a few extra through — fine, the budget is approximate.
-        let threshold = 0;
+        let threshold = CAP_CULL_MIN_PX;
         if (radii.length > CAP_CULL_BUDGET) {
             radii.sort((a, b) => b - a);
             threshold = radii[CAP_CULL_BUDGET - 1];
         }
+        let created = false;
         for (const unit of this._capUnits) {
-            const solidPass = unit.radiusPx >= CAP_CULL_MIN_PX && unit.radiusPx >= threshold;
-            // Per-plane gate: also require the plane to actually cut the solid. A plane
-            // parked open (or entirely past the solid) does not straddle the bbox; on a
-            // non-watertight solid its front/back stencil parity then fails to cancel,
-            // leaving a "ghost" cap floating where nothing is cut. Skipping those units
-            // (stencil AND cap together — they MUST stay paired so the per-cap
-            // clearStencil keeps isolating solids) removes the ghosts. Stencil/cap are
-            // gated jointly because an orphaned stencil write with no cap to clear it
-            // would corrupt the next solid's cap.
-            const box = solidPass ? this._solidWorldBox(unit.solid) : null;
-            // HAMMEROLA'S PATCH: and only a closed surface is capped. Decided once, on
-            // the first frame the solid could be capped, so a model nobody cuts never
-            // pays for the test.
-            if (box !== null && unit.closed === null) {
-                unit.closed = closedSurface(unit.solid);
-            }
-            const capped = unit.closed === true ? box : null;
-            for (let k = 0; k < unit.capMeshes.length; k++) {
+            const capped = unit.radiusPx >= threshold;
+            if (!capped && unit.capMeshes.length === 0)
+                continue;
+            const box = capped ? this._shownWorldBox(unit.solid) : null;
+            for (const index of CLIP_INDICES) {
+                const planeHit = box !== null && this.clipPlanes[index].intersectsBox(box);
+                let k = unit.capMeshes.findIndex((cap) => cap.index === index);
+                if (k < 0) {
+                    if (!planeHit)
+                        continue;
+                    k = this._addCut(unit, index);
+                    created = true;
+                }
+                // Stencil and cap are gated jointly: an orphaned stencil write with no
+                // cap to clear it would corrupt the next solid's cap.
                 const cap = unit.capMeshes[k];
-                const planeHit = capped !== null && this.clipPlanes[cap.index].intersectsBox(capped);
                 unit.stencilGroups[k].visible = planeHit;
                 cap.visible = planeHit;
                 // HAMMEROLA'S PATCH: a cap quad is centred where the origin projects
@@ -12530,7 +12952,7 @@ class Clipping extends THREE.Group {
                 // hatch.js) picks its period in power-of-two steps of the quad, so a
                 // doubled quad keeps the pitch every other cut face has.
                 if (planeHit) {
-                    const reach = 2 * farthestCorner(capped);
+                    const reach = 2 * farthestCorner(box);
                     if (!(cap.size > 0))
                         cap.size = reach;
                     else
@@ -12539,16 +12961,21 @@ class Clipping extends THREE.Group {
                 }
             }
         }
+        if (created)
+            this.onCapsCreated?.();
     }
     /**
      * World-space AABB of a solid (local bounding box transformed by the front
      * mesh's world matrix, which folds in GDS z-scale). Returns a shared scratch
-     * Box3 (valid only until the next call) or `null` when geometry is missing.
+     * Box3 (valid only until the next call) or `null` when the solid is hidden or
+     * its geometry is missing.
      */
-    _solidWorldBox(solid) {
+    _shownWorldBox(solid) {
         const front = solid.front;
         const geometry = solid.shapeGeometry;
         if (!front || !geometry)
+            return null;
+        if (!front.visible || !front.material.visible)
             return null;
         if (geometry.boundingBox === null)
             geometry.computeBoundingBox();
@@ -12602,9 +13029,7 @@ class Clipping extends THREE.Group {
                 this.clipPlanes[2].centeredConstant,
             ],
             helperVisible: this.planeHelpers?.visible ?? false,
-            planesVisible: this._planeMeshGroup?.children.length
-                ? this._planeMeshGroup.children[0].material.visible
-                : false,
+            planesVisible: this._planeMeshGroup?.visible ?? false,
         };
     }
     /**
@@ -30418,9 +30843,10 @@ class Viewer {
             if (this._studioManager.isEnvBackgroundActive) {
                 this._studioManager.updateEnvBackground(this.renderer, this.rendered.camera.getCamera());
             }
-            // Bound the clip stencil/cap draw work to the on-screen, large-enough solids
-            // (or gate it off entirely when the clip tab is inactive). Without this, a
-            // large assembly zoomed out renders ~12000 stencil/cap draws/frame → GPU
+            // Build the stencils and the cap of each solid a plane has just reached, and
+            // bound the stencil/cap draw work to the on-screen, large-enough solids (or
+            // gate it off entirely when the clip tab is inactive): one for every solid
+            // and plane of a large assembly zoomed out is ~12000 draws/frame → GPU
             // watchdog → context loss on clip+rotate.
             this.rendered.clipping.cull(this.rendered.camera.getCamera(), this.state.get("cadWidth"), this.state.get("height"), this.renderer.localClippingEnabled);
             // HAMMEROLA'S PATCH: Studio's key and fill follow the camera of this frame.
@@ -32458,7 +32884,7 @@ class Viewer {
         // GPU id-based picker over the compact registry. Attached to the live scene +
         // camera; sized to the canvas. Re-rendered lazily and clip-synced in update().
         this.idPicker = new IdPicker(this.renderer, nestedGroup.registry);
-        this.idPicker.attach(scene, camera);
+        this.idPicker.attach(scene, camera, nestedGroup);
         this.idPicker.setSize(this.state.get("cadWidth"), this.state.get("height"));
         // Scale the pick depth bias to the scene so it stays a small constant world
         // distance (independent of the camera near/far spread — see IdPicker.setSceneRadius).

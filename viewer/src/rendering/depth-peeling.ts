@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { NestedGroup } from "../scene/nestedgroup.js";
-import type { ObjectGroup } from "../scene/objectgroup.js";
+import type { Translucent } from "./leaf-batches.js";
 
 /**
  * Depth peeling for translucent CAD faces.
@@ -54,30 +54,6 @@ function isPassRenderable(object: THREE.Object3D): boolean {
 }
 
 /**
- * The ObjectGroups whose front face is visible and translucent this frame.
- * Peeling runs only when this is not empty.
- */
-export function translucentGroups(
-  groups: NestedGroup["groups"],
-): ObjectGroup[] {
-  const result: ObjectGroup[] = [];
-  for (const path in groups) {
-    const group = groups[path] as ObjectGroup;
-    if (group.isObjectGroup !== true) continue;
-    const front = group.front;
-    if (
-      front != null &&
-      front.visible &&
-      front.material.visible &&
-      front.material.opacity < 1
-    ) {
-      result.push(group);
-    }
-  }
-  return result;
-}
-
-/**
  * Move this frame's renderables onto their pass layers, saving every mask it
  * changes (and the camera's) into `snapshot`.
  *
@@ -92,20 +68,14 @@ export function translucentGroups(
 export function assignPassLayers(
   scene: THREE.Object3D,
   camera: THREE.Camera,
-  translucent: readonly ObjectGroup[],
+  translucent: Translucent,
   snapshot: LayerSnapshot,
 ): void {
   snapshot.objects.push(camera);
   snapshot.masks.push(camera.layers.mask);
 
-  const peel = new Set<THREE.Object3D>();
-  const overlay = new Set<THREE.Object3D>();
-  for (const group of translucent) {
-    if (group.front !== null) peel.add(group.front);
-    if (group.back !== null) peel.add(group.back);
-    if (group.edges !== null) overlay.add(group.edges);
-    if (group.vertices !== null) overlay.add(group.vertices);
-  }
+  const peel = new Set<THREE.Object3D>(translucent.faces);
+  const overlay = new Set<THREE.Object3D>(translucent.lines);
 
   const visit = (object: THREE.Object3D, overlayAncestor: boolean): void => {
     const onTop =
@@ -349,23 +319,22 @@ const PEEL_RECT_PAD = 2;
 const _corner = new THREE.Vector3();
 
 /**
- * The drawing-buffer rectangle that holds the faces of `translucent` on screen:
+ * The drawing-buffer rectangle that holds the translucent `faces` on screen:
  * x, y, width, height in pixels from the bottom left, as `gl.scissor` takes
- * them. It is the union of the projected bounding boxes of the front meshes
- * (the back mesh shares the front's geometry and place), padded by
+ * them. It is the union of their projected bounding boxes, padded by
  * {@link PEEL_RECT_PAD}. A corner behind a perspective camera does not project
  * to where the box crosses the screen, so then it is the whole buffer.
  *
  * Returns false when the rectangle is empty: nothing translucent is on screen.
  */
 function peelRect(
-  translucent: readonly ObjectGroup[],
+  faces: readonly THREE.Mesh[],
   camera: THREE.Camera,
   size: THREE.Vector2,
   rect: THREE.Vector4,
 ): boolean {
-  // renderer.render brings the world matrices up to date only once it runs,
-  // and the rectangle is needed before that.
+  // The camera is not in the scene, so nothing has brought its matrices up to
+  // date yet: renderer.render does it, and the rectangle is needed before that.
   camera.updateWorldMatrix(true, false);
   const perspective =
     (camera as THREE.PerspectiveCamera).isPerspectiveCamera === true;
@@ -375,11 +344,7 @@ function peelRect(
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  for (const group of translucent) {
-    const front = group.front;
-    if (front === null) continue;
-    front.updateWorldMatrix(true, false);
-    const geometry = front.geometry;
+  for (const { geometry, matrixWorld } of faces) {
     if (geometry.boundingBox === null) geometry.computeBoundingBox();
     const box = geometry.boundingBox!;
     if (box.isEmpty()) continue;
@@ -390,7 +355,7 @@ function peelRect(
           i & 2 ? box.max.y : box.min.y,
           i & 4 ? box.max.z : box.min.z,
         )
-        .applyMatrix4(front.matrixWorld)
+        .applyMatrix4(matrixWorld)
         .applyMatrix4(camera.matrixWorldInverse);
       if (perspective && _corner.z >= -near) {
         rect.set(0, 0, size.x, size.y);
@@ -504,20 +469,30 @@ export class DepthPeeling {
     camera: THREE.Camera,
     nestedGroup: NestedGroup,
   ): void {
+    nestedGroup.batches.draw(scene, nestedGroup.rootGroup!, (translucent) =>
+      this._passes(scene, camera, translucent, nestedGroup.peelUniforms),
+    );
+  }
+
+  /** The passes of {@link render}, over the leaves as they are drawn. */
+  private _passes(
+    scene: THREE.Scene,
+    camera: THREE.Camera,
+    translucent: Translucent,
+    uniforms: PeelUniforms,
+  ): void {
     const renderer = this._renderer;
-    const translucent = translucentGroups(nestedGroup.groups);
     renderer.getDrawingBufferSize(this._bufferSize);
     const rect = this._rect;
     if (
-      translucent.length === 0 ||
-      !peelRect(translucent, camera, this._bufferSize, rect)
+      translucent.faces.length === 0 ||
+      !peelRect(translucent.faces, camera, this._bufferSize, rect)
     ) {
       renderer.render(scene, camera);
       return;
     }
 
     const targets = this._ensureTargets(this._bufferSize.x, this._bufferSize.y);
-    const uniforms = nestedGroup.peelUniforms;
 
     const savedTarget = renderer.getRenderTarget();
     const savedClearAlpha = renderer.getClearAlpha();
@@ -529,20 +504,16 @@ export class DepthPeeling {
       this._savedTargetScissorTest = savedTarget.scissorTest;
     }
 
-    const states: PeelMaterialState[] = [];
-    for (const group of translucent) {
-      for (const mesh of [group.front, group.back]) {
-        if (mesh === null) continue;
-        const material = mesh.material;
-        states.push({
-          material,
-          blending: material.blending,
-          depthWrite: material.depthWrite,
-          depthTest: material.depthTest,
-          polygonOffset: material.polygonOffset,
-        });
-      }
-    }
+    const states: PeelMaterialState[] = translucent.faces.map((face) => {
+      const material = face.material as THREE.Material;
+      return {
+        material,
+        blending: material.blending,
+        depthWrite: material.depthWrite,
+        depthTest: material.depthTest,
+        polygonOffset: material.polygonOffset,
+      };
+    });
 
     try {
       assignPassLayers(scene, camera, translucent, this._snapshot);

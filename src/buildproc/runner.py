@@ -307,8 +307,8 @@ def run_inspect(build_dir, *, pid, kind, view, angle=None, hide=(),
                 parts=(), out=None, limits=DEFAULT_LIMITS):
     """Picture or measure one published build in a process of its own.
 
-    `kind` is INSPECT_SNAPSHOT, with `angle`, `hide` (catalogue keys) and `out`,
-    the PNG to write; or INSPECT_MEASURE, with `parts`, the two keys. The child
+    `kind` is INSPECT_SNAPSHOT, with `angle`, `hide` (the names of parts and
+    groups) and `out`, the PNG to write; or INSPECT_MEASURE, with `parts`, the two keys. The child
     is `inspectchild`, this repository's own module reading a directory this
     hub's build wrote, so, as for `run_compare`, there is no output guard and no
     claim to check beyond the picture having arrived. The log is the answer.

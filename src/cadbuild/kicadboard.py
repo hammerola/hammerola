@@ -2,9 +2,14 @@
 """`import kicadboard` -- a KiCad board of the project, ready for model.py to place.
 
     board = kicadboard.load("kicad/amp.kicad_pcb")
+    AMP = board.records("amp", at=cq.Location((40, 0, 5)))
 
     def parts():
-        return {**board.records("amp", at=cq.Location((40, 0, 5))), ...}
+        return {**AMP, ...}
+
+    def views():
+        return [{"id": "assembled", "parts": [
+            {"group": "amp", "parts": kicadboard.entries(AMP)}, ...]}]
 
 `load` asks the hub's KiCad sidecar (`src/kicadcli.py`) for two exports of the
 board, side by side, on every build, with nothing kept between builds:
@@ -35,7 +40,7 @@ plated hole's barrel, a tube KiCad draws through the laminate, the copper
 keeps the inner face, where the hole is open in the laminate (`_walls`), cut
 along the edge too, so a half-hole keeps the half on the board. The
 parts are kept as KiCad tessellated them, each CAD face with its own
-vertices, grouped into one mesh a colour on 16 levels a channel
+vertices, one mesh for each colour of each part, on 16 levels a channel
 (`_quantised`), their colours turned from the linear light the GLB carries
 them in to sRGB first (`_srgb`); the layers' are sRGB already.
 
@@ -104,6 +109,12 @@ EDGE_DEFLECTION = 1e-3
 EDGE_CELL = 0.5
 # How far off a line, in mm, a point of the cut is still on it.
 EDGE_EPS = 1e-9
+# A fitted part's record, `<prefix>_parts_<reference>_<rrggbb>`, its reference
+# one a view's group can be named by (hubspec.MEMBER_RE).
+PART_RECORD = re.compile(r"\A.+_parts_([A-Za-z0-9].*)_[0-9a-f]{6}\Z")
+# What a reference may hold and a catalogue key may not (hubspec.MEMBER_RE),
+# a dash in the key: KiCad's `REF**`.
+UNNAMEABLE = re.compile(r"[^A-Za-z0-9._-]")
 # How far in front of a barrel's wall and behind it, in mm, `_walls` looks
 # for the hole and for the laminate: past the plating (KiCad's is 25 um) and
 # the laminate's hole wall as the edge follows it (an arc's chords at most
@@ -124,9 +135,9 @@ WALL_RIM = 0.05
 # `_on_board`): the whole edge against each would cost seconds on a board of
 # a few thousand segments.
 EDGE_CHUNK = 256
-# The parts are grouped by their sRGB colour on this many levels a channel:
-# KiCad's models come in near-identical colours, and exact colours would give
-# each a record of its own.
+# A part's pieces are grouped by their sRGB colour on this many levels a
+# channel: KiCad's models come in near-identical colours, and exact colours
+# would give each a record of its own.
 COLOR_LEVELS = 16
 
 # The kind of a board layer is the end of its glTF mesh's name
@@ -199,8 +210,8 @@ class Board:
     footprints: dict
     # The laminate (a cq.Shape) and the meshes, in the board frame:
     # {name: (vertices, faces, normals, "#rrggbb")}, `name` being
-    # `parts_<rrggbb>` (the quantised colour), `parts_apart_<rrggbb>` (the
-    # parts `load` kept apart), `mask`, `copper` or `silk`.
+    # `parts_<reference>_<rrggbb>` (the quantised colour), `mask`, `copper` or
+    # `silk`.
     laminate: object = dataclasses.field(repr=False)
     meshes: dict = dataclasses.field(repr=False)
     # What `records(copper="pads")` is cut from, or None when the GLB has no
@@ -220,10 +231,10 @@ class Board:
           `<prefix>_pcb`             the laminate, `hardware`, solder mask green;
           `<prefix>_mask`, `<prefix>_copper`, `<prefix>_silk`
                                      the board's layers, `mock`, KiCad's colours;
-          `<prefix>_parts_<rrggbb>`  the fitted parts, merged by colour, `mock`;
-          `<prefix>_parts_apart_<rrggbb>`
-                                     the parts `load` was asked to keep apart,
-                                     merged by colour the same way, `mock`;
+          `<prefix>_parts_<reference>_<rrggbb>`
+                                     each fitted part, a record for each of its
+                                     colours, `mock`; `entries` makes one row
+                                     of the tree of them;
           `<prefix>_solder`          the solder of every part in `solder`,
                                      `mock`, none when it is empty.
 
@@ -261,6 +272,7 @@ class Board:
                                    faces=faces,
                                    vertex_normals=normals @ rotation.T,
                                    process=False)
+            name = UNNAMEABLE.sub("-", name)
             out[f"{prefix}_{name}"] = {"mesh": mesh, "kind": "mock",
                                        "color": color}
         bad = [key for key in out if not MEMBER_RE.match(key)]
@@ -285,11 +297,29 @@ class Board:
         return (*_joined([_on_board(*_merged(*outer), edge), walls]), color)
 
 
-def load(path, solder=False, apart=()):
+def entries(records):
+    """What a view lists for `records`, what `Board.records` gave: the board's
+    layers as they are, then a group for each fitted part, named by its
+    reference, in the references' order (R2 before R10). A click in the scene
+    picks a part whole, and Hide takes it whole, unless a group they are put in
+    is `whole` itself: the outermost one is what a click picks."""
+    listed, parts = [], {}
+    for key in records:
+        found = PART_RECORD.match(key)
+        if found:
+            parts.setdefault(found[1], []).append(key)
+        else:
+            listed.append(key)
+    # Split at its numbers a reference is text and digits by turns, so two of
+    # them compare number to number.
+    order = sorted(parts, key=lambda ref: [int(piece) if piece.isdigit() else piece
+                                           for piece in re.split(r"(\d+)", ref)])
+    return listed + [{"group": ref, "whole": True, "parts": parts[ref]} for ref in order]
+
+
+def load(path, solder=False):
     """The board at `path`, relative to the project root, exported now; with
-    its `solder` drawn when `solder` is true, else none. The parts whose
-    references are in `apart` go into records of their own,
-    `parts_apart_<rrggbb>`, so that a model can give them a colour of its own."""
+    its `solder` drawn when `solder` is true, else none."""
     url = os.environ.get(kicadcli.URL_ENV)
     if not url:
         raise BuildError(
@@ -318,7 +348,7 @@ def load(path, solder=False, apart=()):
         (Path(scratch) / "board.step").write_bytes(step)
         laminate = cq.importers.importStep(str(Path(scratch) / "board.step")).val()
     thickness = laminate.BoundingBox().zlen
-    meshes, bounds, through, pads, metal = _scene(glb, thickness, frozenset(apart))
+    meshes, bounds, through, pads, metal = _scene(glb, thickness)
     tree = _sexpr(source.read_text(encoding="utf-8", errors="replace"))
     footprints, filled, holes, fitted = {}, [], [], []
     for found in _footprints(tree):
@@ -809,9 +839,8 @@ def _walls(vertices, faces, normals, laminate, board):
                                    np.repeat(np.where(up, 1.0, -1.0), 4)[:, None] * [0, 0, 1])])
 
 
-def _scene(glb, thickness, apart=frozenset()):
-    """The GLB's parts and layers in the board frame, the parts whose
-    references are in `apart` in `parts_apart_<rrggbb>` records of their own.
+def _scene(glb, thickness):
+    """The GLB's parts and layers in the board frame.
 
     -> ({name: (vertices, faces, normals, "#rrggbb")}, {reference: bounds},
     the copper's faces that run through the laminate (`_through`) or None
@@ -821,10 +850,11 @@ def _scene(glb, thickness, apart=frozenset()):
     whose material is metal (`kicadsolder.is_metal_color`), for the solder).
     A layer's colour is its material's as KiCad wrote it, which is what its
     own 3D viewer shows; a part's is its material's turned from linear light
-    to sRGB (`_srgb`) and put on `COLOR_LEVELS`, so the parts of
-    near-identical colours share one record. The GLB is read straight from its buffer (`_gltf`): a board
-    is tens of thousands of small meshes, and building an object for each is
-    what took the time.
+    to sRGB (`_srgb`) and put on `COLOR_LEVELS`, so the near-identical
+    colours of one part share one record, and those of a board one drawing in
+    the viewer. The GLB is read straight from its buffer (`_gltf`): a board is
+    tens of thousands of small meshes, and building an object for each is what
+    took the time.
     """
     import numpy as np
 
@@ -887,7 +917,7 @@ def _scene(glb, thickness, apart=frozenset()):
             if "material" in primitive and metals[primitive["material"]]:
                 metal.setdefault(top, []).append((vertices, faces))
             color = _quantised(_srgb(color))
-            record = f"{'parts_apart' if top in apart else 'parts'}_{color[1:]}"
+            record = f"parts_{top}_{color[1:]}"
             colors[record] = color
             parts.setdefault(record, []).append(piece)
             low, high = vertices.min(axis=0), vertices.max(axis=0)

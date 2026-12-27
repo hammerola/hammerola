@@ -199,8 +199,9 @@ def build_parser() -> argparse.ArgumentParser:
              f"(default: {revinspect.ANGLE_NAMES[0]})")
     picture.add_argument(
         "--hide", action="append", default=None, metavar="NAME",
-        help="leave this part out of the picture; repeat for more. The name "
-             "is the part's, as the view lists it")
+        help="leave this part, or this group with everything in it, out of the "
+             "picture; repeat for more. A part's name is its key in the "
+             "catalogue, a group's the one views() gives it")
     picture.add_argument(
         "-o", "--output", metavar="FILE", default=None,
         help=f"write the PNG here instead of into "

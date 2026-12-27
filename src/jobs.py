@@ -318,8 +318,8 @@ class InspectTask:
     a variant's `dev` slot. `revision` is what the log's first line calls it.
 
     `kind` is `INSPECT_SNAPSHOT`, with `angle` and `hide`, or
-    `INSPECT_MEASURE`, with `parts`; the request checked `view`, `hide` and
-    `parts` against the build's meta.json (`app.inspection`).
+    `INSPECT_MEASURE`, with `parts`; the request checked `view` and `parts`
+    against the build's meta.json (`app.inspection`).
     """
 
     job_id: str

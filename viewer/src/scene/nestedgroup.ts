@@ -25,6 +25,7 @@ import {
   patchPeelMaterial,
   type PeelUniforms,
 } from "../rendering/depth-peeling.js";
+import { LeafBatches } from "../rendering/leaf-batches.js";
 import { MeshGeometrySource } from "../tools/cad_tools/mesh-measure.js";
 import type {
   ZebraColorScheme,
@@ -229,6 +230,8 @@ class NestedGroup {
    * builds; the viewer's `DepthPeeling` writes them during its peel passes.
    */
   peelUniforms: PeelUniforms;
+  /** Draws the leaves that look alike as one, in every pass over the model. */
+  readonly batches: LeafBatches;
   /**
    * Per-node mesh geometry for the internal (TypeScript) measurement backend.
    * Populated for the compact group only (`assignIds`), keyed by node path like the
@@ -300,6 +303,7 @@ class NestedGroup {
     this.assignIds = false;
     this.highlight = null;
     this.peelUniforms = createPeelUniforms();
+    this.batches = new LeafBatches();
     this.meshGeometry = new MeshGeometrySource();
 
     this.clipPlanes = null;
@@ -325,6 +329,7 @@ class NestedGroup {
    * Dispose of all resources and clean up memory.
    */
   dispose(): void {
+    this.batches.dispose();
     if (Object.keys(this.groups).length > 0) {
       deepDispose(Object.values(this.groups));
       this.groups = {};

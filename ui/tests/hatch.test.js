@@ -48,8 +48,8 @@ import {
 import { fakeCapMaterial, fakeCapUnits, fakeMatrix, fakeSolidObject } from './fakes.js'
 
 /** `internals()`'s answer for a scene with one solid per NAME: three caps per
- *  solid, one per clip plane, as `Clipping._createStencils` builds them. The
- *  solids all start as the same 10 mm cube at the origin; a test after a
+ *  solid, one per clip plane, as the library has them once every plane has cut
+ *  it. The solids all start as the same 10 mm cube at the origin; a test after a
  *  different part reshapes them with `min`/`max`/`matrix`, or trims the plane
  *  list with `planes`. */
 const fakeInternals = (names, { size = 36, planes, ...box } = {}) => ({

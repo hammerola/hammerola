@@ -1689,8 +1689,8 @@ def test_more_file_pointers_than_the_build_has_files_is_refused(hub, spread):
     A hundred thousand pointers each naming one real file pass every per-entry
     check and make a `meta.json` every visitor downloads, under a year of
     `immutable`. The bound is ONE BUDGET FOR THE WHOLE CATALOGUE, not a ceiling per
-    record: `MAX_PARTS` records of `len(files)` pointers each would be 200 x the
-    archive's member limit.
+    record: `MAX_PARTS` records of `len(files)` pointers each would be that
+    many times the archive's member limit.
 
     Both spreads are here: piling the pointers into one record is what a
     per-record bound catches, and one pointer per record is what only a
