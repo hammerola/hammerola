@@ -13,7 +13,7 @@ from .artifacts import (ASSEMBLED_STEM, ASSEMBLED_VIEW_ID, CARD_SUFFIX,
 from .errors import BuildError
 from .geometry import (as_shapes, drop_mesh, enclosing, location_matrix,
                        mesh_extent)
-from .parts import KIND_MOCK
+from .parts import KIND_MOCK, KIND_PRINTABLE
 from .threemf import write_3mf
 
 
@@ -38,11 +38,11 @@ def _view_nodes(prepared, vid):
     return None
 
 
-def _view_objects(prepared, vid):
+def _view_objects(prepared, vid, besides=()):
     """The shapes a prepared view draws, in order, or None if there is no such view.
 
     Each leaf already stands where the view puts it (`at` was applied when the
-    view was prepared).
+    view was prepared). The leaves of `besides` are left out.
 
     Mesh leaves are skipped: a `mesh` entry holds a trimesh (`parts.py`) and its
     leaf's `shape` is None, so there is nothing to glue or mesh with the
@@ -50,14 +50,46 @@ def _view_objects(prepared, vid):
     same file.
     """
     nodes = _view_nodes(prepared, vid)
+    left_out = {id(node) for node in besides}
     return None if nodes is None else [node["shape"] for node in nodes
-                                       if node["mesh"] is None]
+                                       if node["mesh"] is None
+                                       and id(node) not in left_out]
 
 
 def _view_meshes(prepared, vid):
     """The trimeshes a prepared view draws, in order, each already placed."""
     return [node["mesh"] for node in _view_nodes(prepared, vid)
             if node["mesh"] is not None]
+
+
+def _from_their_files(prepared, vid, catalogue):
+    """The leaves a prepared view draws whose mesh is on disk already, in order.
+
+    `printables.export_printables` meshed every solid printable into its
+    `<key>.stl`, and a leaf standing as the catalogue holds the part is that
+    mesh in another place. Meshing is most of what a large part costs, and a
+    glued file made of the parts' own meshes shows the very mesh each part's
+    download holds.
+
+    Not a part of several bodies (built with .add()): its file holds the first
+    of them only, and the glued file has to show them all.
+    """
+    return [node for node in _view_nodes(prepared, vid)
+            if node["mesh"] is None and node["deformed"] is None
+            and catalogue[node["key"]]["kind"] == KIND_PRINTABLE
+            and len(as_shapes(node["shape"], vid)) == 1]
+
+
+def _placed_files(nodes, out_dir):
+    """`<key>.stl` of each leaf of `nodes`, standing where the view has it."""
+    # Imported at the point of use, as in `_write_stl`.
+    import trimesh
+
+    loaded = {node["key"]: trimesh.load(str(out_dir / f"{node['key']}.stl"),
+                                        force="mesh", process=False)
+              for node in nodes}
+    return [loaded[node["key"]].copy().apply_transform(_placement(node["at"]))
+            for node in nodes]
 
 
 def _product_bbox(prepared, catalogue):
@@ -93,7 +125,8 @@ def _product_bbox(prepared, catalogue):
 def _write_stl(shape, meshes, path):
     """Write `path`: the glued solids, then the placed meshes after them.
 
-    `shape` is None when there is no solid, and the file is the meshes alone.
+    `shape` is None when there is no solid to mesh, and the file is the meshes
+    alone.
     The kernel meshes the solids with `relative=False` for the same reason as
     the printables: OCC's default scales the deflection per face and cracks the
     mesh where faces of very different size meet.
@@ -124,7 +157,7 @@ def _write_stl(shape, meshes, path):
 # Both import `Compound` at the point of use, so the no-view, meshes-only and
 # single-body paths work without CadQuery (tests/cadbuild/test_assembly.py
 # relies on it).
-def assembled_shape(prepared):
+def assembled_shape(prepared, besides=()):
     """The whole product as one shape: the assembled view, glued.
 
     The `assembled` view is the authority on where the parts stand, and every
@@ -134,11 +167,14 @@ def assembled_shape(prepared):
     of an assembly takes minutes and can fail. It is for looking at, not
     slicing.
 
-    `None` for the shape when the view holds no solid, only meshes
+    The leaves of `besides` are left out: their meshes come from their parts'
+    files (`_from_their_files`).
+
+    `None` for the shape when the view holds no other solid, only meshes
     (`_write_stl` writes those): there is nothing to glue, and a compound of
     nothing is not a shape the kernel will mesh.
     """
-    objects = _view_objects(prepared, ASSEMBLED_VIEW_ID)
+    objects = _view_objects(prepared, ASSEMBLED_VIEW_ID, besides)
     if objects is None:
         # Defensive half of prepare_views' rule: gluing something else would
         # publish an `assembled.stl` that is not the assembly.
@@ -161,16 +197,6 @@ def assembled_shape(prepared):
     return Compound.makeCompound(shapes), objects
 
 
-# Twin of export_print_plate below: the `if not path.is_file()` guard and the
-# drop_mesh loop are identical in the two. The code differs in:
-#
-#   1. the shape function: assembled_shape here, print_plate_shape there;
-#   2. the view id passed to `as_shapes` and the file stem: ASSEMBLED_VIEW_ID
-#      and ASSEMBLED_STEM here, PRINT_VIEW_ID for both there;
-#   3. this one always writes; that one returns None without a matching view;
-#   4. what is measured, and so the signature: the plate measures what it
-#      exports (the solids' box and the meshes' bounds), this one
-#      `_product_bbox` (the non-mock leaves), which needs the catalogue.
 def export_assembled(prepared, out_dir, catalogue):
     """Write `assembled.stl` -- the whole thing in one mesh.
 
@@ -191,12 +217,14 @@ def export_assembled(prepared, out_dir, catalogue):
     filleted. `test_the_assembly_is_measured_before_it_is_meshed` pins the
     order.
     """
-    shape, objects = assembled_shape(prepared)
-    meshes = _view_meshes(prepared, ASSEMBLED_VIEW_ID)
     path = out_dir / f"{ASSEMBLED_STEM}.stl"
     # Measured before the export (see the docstring), off the product rather
-    # than `shape`, which includes the mocks.
+    # than what is exported, which includes the mocks.
     bbox = _product_bbox(prepared, catalogue)
+    filed = _from_their_files(prepared, ASSEMBLED_VIEW_ID, catalogue)
+    shape, objects = assembled_shape(prepared, besides=filed)
+    meshes = (_placed_files(filed, out_dir)
+              + _view_meshes(prepared, ASSEMBLED_VIEW_ID))
     _write_stl(shape, meshes, path)
     if not path.is_file():
         raise BuildError(f"{path.name} was not written")
@@ -216,14 +244,14 @@ def export_assembled(prepared, out_dir, catalogue):
 
 
 # Twin of assembled_shape above; the differences are listed there.
-def print_plate_shape(prepared):
+def print_plate_shape(prepared, besides=()):
     """The bed as one shape: the `print` view, glued. `None` when there is no view.
 
     The `print` view shows what is laid out on the bed, in print orientation.
-    It is tessellated for the viewer (`print.json`); this shape is behind
-    `print.stl`, the glued bed `print_preview.png` is drawn from -- the picture
-    an agent looks at to catch a part lying face down. A slicer gets a 3MF per
-    bed instead (`export_plate_3mfs`).
+    It is tessellated for the viewer (`print.json`), and a slicer gets a 3MF per
+    bed (`export_plate_3mfs`); this shape is what the plate is measured on and,
+    without the leaves of `besides`, what `print.stl` cannot take from the
+    parts' own files (`_from_their_files`).
 
     `None`, not an error, without such a view: it is optional, and a
     single-part model already in print orientation has none.
@@ -231,7 +259,7 @@ def print_plate_shape(prepared):
     Glued, not fused, for the reason `assembled_shape` gives. A plate of
     meshes alone has no shape to glue: `(None, objects)`.
     """
-    objects = _view_objects(prepared, PRINT_VIEW_ID)
+    objects = _view_objects(prepared, PRINT_VIEW_ID, besides)
     if objects is None:
         return None
 
@@ -248,9 +276,11 @@ def print_plate_shape(prepared):
     return Compound.makeCompound(shapes), objects
 
 
-# Twin of export_assembled above; the differences are listed there.
-def export_print_plate(prepared, out_dir):
+def export_print_plate(prepared, out_dir, catalogue):
     """Write `print.stl` -- the bed as it is laid out. `None` without a plate.
+
+    `print_preview.png` is drawn from it, the picture an agent looks at to catch
+    a part lying face down.
 
     Returns `(bodies, bbox)`. `bodies` is how many bodies went onto the plate;
     the preview needs it because touching parts weld into one body on load.
@@ -259,10 +289,6 @@ def export_print_plate(prepared, out_dir):
     build occupies), returned as the OCC `BoundingBox` or, with a mesh on the
     plate, a box of the same attributes; `cadbuild.metrics.collect_metrics`
     turns it into numbers.
-
-    Measured before the export: exportStl meshes the shape in place, and a box
-    taken afterwards is the mesh's, tenths of a millimetre off on anything
-    filleted. `test_the_plate_is_measured_before_it_is_meshed` pins the order.
 
     Cost: `Shape.BoundingBox()` in the pinned cadquery uses
     `BRepBndLib.AddOptimal_s`, which cadquery's own comment calls exact but
@@ -277,20 +303,15 @@ def export_print_plate(prepared, out_dir):
     meshes = _view_meshes(prepared, PRINT_VIEW_ID)
 
     path = out_dir / f"{PRINT_VIEW_ID}.stl"
-    # Measured before the export (see the docstring): the solids' box, and the
-    # meshes' own bounds, which no export disturbs.
+    # Measured before the export, for the reason `export_assembled` gives: the
+    # solids' box and the meshes' own bounds.
     bbox = enclosing(([] if shape is None else [shape.BoundingBox()])
                      + [mesh_extent(mesh) for mesh in meshes])
-    _write_stl(shape, meshes, path)
-    if not path.is_file():
-        raise BuildError(f"{path.name} was not written")
-
-    # Meshing happened in place on shapes the model still owns, and `.moved()`
-    # or `.located()` copies share that triangulation through the TShape, which
-    # inflates BoundingBox() on the others. drop_mesh cleans only the object it
-    # is handed (a `.translate()` copy has its own TShape), so every object gets
-    # its own pass.
-    for obj in objects:
+    filed = _from_their_files(prepared, PRINT_VIEW_ID, catalogue)
+    rest, meshed = print_plate_shape(prepared, besides=filed)
+    _write_stl(rest, _placed_files(filed, out_dir) + meshes, path)
+    # For the reason `export_assembled` gives.
+    for obj in meshed:
         drop_mesh(obj)
     # Bodies, not view objects: one object built with .add() is several parts.
     bodies = (sum(len(as_shapes(obj, PRINT_VIEW_ID)) for obj in objects)

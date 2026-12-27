@@ -734,7 +734,7 @@ def test_the_row_budget_moves_the_memory_and_not_the_answer(monkeypatch):
     scan = _sphere_scan(10.3, subdivisions=2)
 
     _, whole = checklib.deviation(scan, model, 0.1)
-    monkeypatch.setattr(checklib, "_DEVIATION_ROWS", 31)
+    monkeypatch.setattr(checklib, "_NEAREST_ROWS", 31)
     _, chopped = checklib.deviation(scan, model, 0.1)
 
     assert vars(chopped) == vars(whole)

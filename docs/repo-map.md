@@ -42,9 +42,13 @@
   answered.
   A sqlite or OS error is one warning line and the build goes on without the
   cache (SPEC §4, the row on distances measured in a build)
+- `src/cadbuild/outline.py` — `Outline`, what tells the interference gate
+  (`src/cadbuild/gate.py`) that two bodies in each other's boxes are plainly
+  apart, by the boxes of their faces and a vertex of each shell; a pair it
+  cannot settle goes on to the boolean
 - `src/cadbuild/threemf.py` — the 3MF of a bed of the `print` view, one object
   per part and one build item per reference, and each printable's own
-  `<key>.3mf`, written on the standard library: trimesh's 3MF exporter needs
+  `<key>.3mf`, written as text into a zip of its own: trimesh's 3MF exporter needs
   lxml, which the image does not carry, and cadquery's writer puts every mesh
   under one build item and meshes every face apart, unwelded (SPEC §4, the row
   on the `print` view downloaded as 3MF)

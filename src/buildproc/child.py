@@ -34,6 +34,7 @@ directory, so neither is in it.
 """
 
 import faulthandler
+import gc
 import json
 import os
 import sys
@@ -168,6 +169,13 @@ def _run(argv):
     # of the model.
     if opts["distance_cache"] is not None:
         distcache.install(opts["distance_cache"])
+
+    # What the imports made lives as long as this process, and Python's cycle
+    # collector would walk all of it over and over: a thirtieth of a build. So it
+    # is taken out of the collector's sight, and the collector waits for more
+    # than 700 new objects between its walks.
+    gc.freeze()
+    gc.set_threshold(50_000, 20, 100)
 
     # 5. Re-arm the watchdog before the build half imports model.py, so
     # `hang_dump_seconds` means "the model has been stuck this long", not "this

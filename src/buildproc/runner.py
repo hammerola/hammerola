@@ -583,6 +583,11 @@ def child_environment(*, home, tmp, threads, kicad_url=None, extra=None):
         "MKL_NUM_THREADS": str(threads),
         "NUMEXPR_NUM_THREADS": str(threads),
         "VECLIB_MAXIMUM_THREADS": str(threads),
+        # numpy asks for huge pages under every array past 4 MB. Where the
+        # host's memory is in small pieces each of them waits for the kernel to
+        # move pages together: comparing a part with a scan spent several times
+        # longer waiting than computing.
+        "NUMPY_MADVISE_HUGEPAGE": "0",
     }
     if kicad_url is not None:
         environment[KICAD_URL_ENV] = kicad_url

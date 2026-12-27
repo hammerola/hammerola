@@ -24,6 +24,7 @@ it is invisible from the assembled position.
 
 import ast
 import pathlib
+import random
 import re
 
 import pytest
@@ -615,3 +616,59 @@ def test_a_plane_that_misses_the_part_says_so_rather_than_passing():
     problems = checklib.thin_walls(_rib(0.5), [50.0], 0.8, name="rib")
     assert len(problems) == 1
     assert "nothing lies in the plane z=50" in problems[0]
+
+
+def test_a_line_answers_what_probing_every_sample_answers():
+    """`thin_walls` probes a few samples of a line and takes the rest from the
+    crossings of the part's faces. The lines here are the ones that touch a
+    face without crossing it as well as plain ones: along an outer face and an
+    outer edge, through the floor's own plane, and tangent to the hole."""
+    cq = _cq()
+    part = (cq.Workplane("XY").box(20, 12, 6).edges("|Z").fillet(3)
+            .faces(">Z").shell(-0.6)
+            .cut(cq.Workplane("XZ").circle(1.5).extrude(20, both=True)))
+    probed = []
+
+    def inside(*point):
+        probed.append(point)
+        return solid_at(*point)
+
+    solid_at = checklib.material_at(part)
+    along = checklib._material_along(part.solids().vals(), inside)
+    taken = samples = 0
+    for z in (-3.0, -2.4, -1.5, 0.0, 1.5, 2.9, 3.0):
+        for y in (-6.0, -5.4, -1.5, 0.0, 2.17, 6.0):
+            probed.clear()
+            got = along(-10.0, y, z, 1.0, 0.0, 0.2, 101)
+            taken += len(probed)
+            samples += 101
+            assert got == [solid_at(-10.0 + i * 0.2, y, z)
+                           for i in range(101)], (y, z)
+    assert taken < samples
+
+
+def test_a_line_through_a_long_spline_wall_misses_none_of_its_bends():
+    """The kernel misses crossings of a line with such a face, so the answer
+    may not rest on them."""
+    cq = _cq()
+    heights = random.Random(5)
+    outer = [(i * 0.5, heights.uniform(-1.0, 1.0)) for i in range(40)]
+    inner = [(x, y + 0.5) for x, y in reversed(outer)]
+    part = (cq.Workplane().spline(outer).lineTo(*inner[0])
+            .spline(inner[1:], includeCurrent=True).close().extrude(8))
+    solid_at = checklib.material_at(part)
+    along = checklib._material_along(part.solids().vals(), solid_at)
+    assert along(-1.0, -0.7, 4.0, 1.0, 0.0, 0.1, 210) == [
+        solid_at(-1.0 + i * 0.1, -0.7, 4.0) for i in range(210)]
+
+
+def test_a_line_that_crosses_walls_is_probed_a_few_times_per_wall():
+    probed = []
+    cq = _cq()
+    part = cq.Workplane("XY").box(40, 40, 10).faces(">Z").shell(-0.6)
+    solid_at = checklib.material_at(part)
+    along = checklib._material_along(
+        part.solids().vals(),
+        lambda *point: probed.append(point) or solid_at(*point))
+    along(-21.0, 3.3, 1.1, 1.0, 0.0, 0.1, 421)
+    assert len(probed) < 20

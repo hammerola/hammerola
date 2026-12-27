@@ -11,6 +11,7 @@ import re
 
 import pytest
 
+from src.cadbuild import gate
 from src.cadbuild.errors import BuildError
 from src.cadbuild.gate import (
     INTERFERENCE_VOLUME_TOL,
@@ -23,6 +24,22 @@ from src.cadbuild.gate import (
 
 from fakes import (Box, Location, Mesh, Shape, Workplane, catalogue, mirrored,
                    node, part, turned, view)
+
+
+class Unsettled:
+    """Stands for `outline.Outline`, which reads a body's faces out of the
+    kernel: it leaves every pair to the boolean."""
+
+    def __init__(self, body):
+        pass
+
+    def clear_of(self, other):
+        return False
+
+
+@pytest.fixture(autouse=True)
+def bodies_without_faces(monkeypatch):
+    monkeypatch.setattr(gate, "Outline", Unsettled)
 
 
 # --------------------------------------------------------------------------

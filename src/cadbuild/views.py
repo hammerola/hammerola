@@ -60,6 +60,7 @@ see value 0. A hinge's or a slide's travel reaches `checks()` through
 import json
 import math
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from . import checklib
 from .artifacts import ASSEMBLED_VIEW_ID, FIRST_PLATE, PRINT_VIEW_ID
@@ -1070,60 +1071,82 @@ def export_views(prepared, out_dir, *, glb=True):
     trimesh would end the export. `shaped_document` writes those leaves itself
     and sews the two kinds back into one tree.
     """
-    from ocp_tessellate.convert import export_three_cad_viewer_js
-
     # Here and not at the top: viewglb imports publish, which imports this
     # module.
     from .viewglb import write_view_glb
 
-    entries = []
-    for view in prepared:
-        vid = view["id"]
-        nodes = view["nodes"]
-        solids = [node for node in nodes if node["mesh"] is None]
-        filename = view["file"]
-        target = out_dir / filename
+    entries, encoding = [], []
+    # A GLB is encoded by a process of its own, so it is waited for on a thread
+    # while the next view is tessellated.
+    with ThreadPoolExecutor(1) as encoder:
+        for view in prepared:
+            vid = view["id"]
+            nodes = view["nodes"]
+            solids = [node for node in nodes if node["mesh"] is None]
+            filename = view["file"]
+            target = out_dir / filename
 
-        # var=None is what makes this a bare JSON document. With any other
-        # value the file becomes `var shapes = {...}`, which the page cannot
-        # fetch() -- and the failure is silent, an empty scene (SPEC 5.1).
-        started = time.monotonic()
-        export_three_cad_viewer_js(
-            None, *[node["shape"] for node in solids],
-            names=[node["key"] for node in solids],
-            colors=[node["color"] for node in solids],
-            alphas=[node["alpha"] for node in solids],
-            filename=str(target),
-        )
-        if not target.exists():
-            raise BuildError(f"tessellation produced no {filename}")
-        try:
-            doc = json.loads(target.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
-            raise BuildError(
-                f"{filename} is not bare JSON ({exc}); the first argument to "
-                "export_three_cad_viewer_js must be None"
-            ) from exc
-
-        document = at_viewer_precision(shaped_document(doc, view))
-        target.write_text(json.dumps(document), encoding="utf-8")
-        entry = {
-            "id": vid,
-            "name": view["label"],
-            "file": filename,
-            # Which parts, not how many: keys, deduplicated, in the author's
-            # order, so a reader of meta.json need not fetch the view file.
-            "parts": list(dict.fromkeys(node["key"] for node in nodes)),
-        }
-        sizes = f"{target.stat().st_size / 1e6:.2f} MB"
-        if glb:
-            entry["glb"] = f"{vid}.glb"
-            write_view_glb(document, out_dir / entry["glb"])
-            sizes += f", {(out_dir / entry['glb']).stat().st_size / 1e6:.2f} MB glb"
-        print(f"  {vid}: {len(nodes)} parts, {sizes}, "
-              f"{time.monotonic() - started:.1f}s")
-        entries.append(entry)
+            started = time.monotonic()
+            doc = tessellated_document(solids)
+            document = at_viewer_precision(shaped_document(doc, view))
+            target.write_text(json.dumps(document), encoding="utf-8")
+            entry = {
+                "id": vid,
+                "name": view["label"],
+                "file": filename,
+                # Which parts, not how many: keys, deduplicated, in the author's
+                # order, so a reader of meta.json need not fetch the view file.
+                "parts": list(dict.fromkeys(node["key"] for node in nodes)),
+            }
+            if glb:
+                entry["glb"] = f"{vid}.glb"
+                encoded = out_dir / entry["glb"]
+                encoding.append((encoded, encoder.submit(write_view_glb,
+                                                         document, encoded)))
+            print(f"  {vid}: {len(nodes)} parts, "
+                  f"{target.stat().st_size / 1e6:.2f} MB, "
+                  f"{time.monotonic() - started:.1f}s")
+            entries.append(entry)
+        for encoded, done in encoding:
+            done.result()
+            print(f"  {encoded.name}: {encoded.stat().st_size / 1e6:.2f} MB")
     return entries
+
+
+def tessellated_document(nodes):
+    """What `json.loads` gives for the tessellator's own bare-JSON export of
+    these solid leaves: one flat document, an entry per leaf, plain lists.
+
+    `ocp_tessellate.convert.export_three_cad_viewer_js` takes the same two
+    calls and hands the result over as text. Taking the result itself saves
+    writing and parsing every coordinate at full precision, only to round it
+    and write it again.
+    """
+    import numpy as np
+    from ocp_tessellate.convert import tessellate_group, to_ocpgroup
+
+    group, instances = to_ocpgroup(
+        *[node["shape"] for node in nodes],
+        names=[node["key"] for node in nodes],
+        colors=[node["color"] for node in nodes],
+        alphas=[node["alpha"] for node in nodes])
+    meshes, document, _mapping = tessellate_group(group, instances)
+
+    def plain(value):
+        if isinstance(value, dict):
+            # Equal bodies share one mesh, named by its place in `meshes`. A
+            # copy for each leaf: the tessellator keeps the mesh in a cache of
+            # its own and answers the next view from it.
+            if value.get("ref") is not None:
+                return plain(meshes[value["ref"]])
+            return {name: plain(item) for name, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [plain(item) for item in value]
+        if isinstance(value, (np.ndarray, np.generic)):
+            return value.tolist()
+        return value
+
+    return plain(document)
 
 
 def shaped_document(doc, view):
@@ -1422,13 +1445,11 @@ def at_viewer_precision(doc):
         shape = node.get("shape")
         if not shape:
             return
-        for name in ("vertices", "normals", "obj_vertices"):
+        # `edges` is a list of points and the viewer flattens it itself; an
+        # array keeps the nesting, so it comes out as it went in.
+        for name in ("vertices", "normals", "obj_vertices", "edges"):
             if shape.get(name):
                 shape[name] = rounded(shape[name])
-        # A segment at a time: `edges` is a list of them and the viewer
-        # flattens it itself, so the nesting has to come out as it went in.
-        if shape.get("edges"):
-            shape["edges"] = [rounded(edge) for edge in shape["edges"]]
 
     round_buffers(doc)
     return doc

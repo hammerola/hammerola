@@ -410,7 +410,7 @@ def with_a_plate(driven, monkeypatch):
     """The model that HAS a `print` view, laid out and exported."""
     driven.views.append(PRINT_VIEW_ID)
     monkeypatch.setattr(build_module, "export_print_plate",
-                        lambda prepared, out_dir: (2, None))
+                        lambda prepared, out_dir, catalogue: (2, None))
     return driven
 
 
@@ -437,7 +437,7 @@ def test_a_build_with_no_print_view_says_so_without_telling_the_author_off(
     So the words are pinned here, where the change would be made.
     """
     monkeypatch.setattr(build_module, "export_print_plate",
-                        lambda prepared, out_dir: None)
+                        lambda prepared, out_dir, catalogue: None)
 
     _pid, meta, files = build(out_dir)
 
@@ -678,7 +678,7 @@ def test_a_view_named_after_a_part_does_not_get_that_part_s_picture(
     to the hub's reserved FILE names, neither of which knows the catalogue.
     """
     monkeypatch.setattr(build_module, "export_print_plate",
-                        lambda prepared, out_dir: None)
+                        lambda prepared, out_dir, catalogue: None)
     driven.views.append("base")
 
     _pid, meta, _files = build(out_dir)
@@ -782,7 +782,7 @@ def test_a_title_carrying_no_slug_is_warned_about_next_to_the_name_it_publishes(
                         lambda: ("2486c8fd2b05", "2486c8fd2b05",
                                  "Foam cover reverse-engineered from a 3D scan"))
     monkeypatch.setattr(build_module, "export_print_plate",
-                        lambda prepared, out_dir: (2, None))
+                        lambda prepared, out_dir, catalogue: (2, None))
 
     build(out_dir)
 
@@ -798,7 +798,7 @@ def test_a_build_publishing_under_the_slug_its_title_carries_says_nothing(
     this hub is in this shape, and a warning that fires on all of them is a
     warning nobody reads."""
     monkeypatch.setattr(build_module, "export_print_plate",
-                        lambda prepared, out_dir: (2, None))
+                        lambda prepared, out_dir, catalogue: (2, None))
 
     build(out_dir)
 
