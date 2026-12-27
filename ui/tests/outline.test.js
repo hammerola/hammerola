@@ -622,6 +622,28 @@ describe('sectionOutline', () => {
     expect(outline.material.userData.cutNormal.value[3]).toBe(1)
   })
 
+  it('gives the contours of one plane one hook, and those of another plane another', () => {
+    // The library draws lines of equal state as one and takes the hook for a part
+    // of the state (viewer/src/rendering/leaf-batches.ts): a hook per contour
+    // would cost a draw call per cut part, one shared across planes would draw
+    // both with the normal of either.
+    const cube = (name) => fakeShapeSolid(name, { positions: CUBE_POSITIONS, index: CUBE_INDEX })
+    const [a, b] = [cube('S|a'), cube('S|b')]
+    const viewer = fakeViewer({ groups: { 'S|a': a, 'S|b': b }, rect: RECT })
+    const vp = fakeViewport(viewer)
+    sectionOutline(vp, internals(viewer), [1, 0, 0], -1)
+    const hook = outlineOf(a).onBeforeRender
+    expect(outlineOf(b).onBeforeRender).toBe(hook)
+    sectionOutline(vp, internals(viewer), [0, 1, 0], -1)
+    expect(outlineOf(a).onBeforeRender).not.toBe(hook)
+    expect(outlineOf(b).onBeforeRender).toBe(outlineOf(a).onBeforeRender)
+    // A plane that misses both empties them, and they still share its hook.
+    const left = outlineOf(a).onBeforeRender
+    sectionOutline(vp, internals(viewer), [0, 1, 0], -1000)
+    expect(outlineOf(a).onBeforeRender).not.toBe(left)
+    expect(outlineOf(b).onBeforeRender).toBe(outlineOf(a).onBeforeRender)
+  })
+
   it('moves the stored normal with a plane that turns', () => {
     // The update path rebuilds the segments of an outline that already exists,
     // and a contour left describing the plane it was born under would correct
@@ -1035,13 +1057,13 @@ describe('the outline under the part passes', () => {
 
   it('builds the contour from the pose the move left, with the render still waiting for its frame', () => {
     // `matrixWorld` is composed by a render, and the render after a move waits
-    // for its frame (frames.js), so the rebuild has the group recompose it.
+    // for its frame (frames.js), so the rebuild has the model recompose it.
     // The spy composes from the group's position, as `updateWorldMatrix` does.
     stubFrames()
     onTestFinished(() => vi.unstubAllGlobals())
     const { solid, viewer, vp, g } = partScene()
     vp.frames = coalesceRenders(viewer)
-    solid.updateWorldMatrix = vi.fn(() => {
+    g.nestedGroup.rootGroup.updateWorldMatrix = vi.fn(() => {
       const { x, y, z } = solid.position
       solid.front.matrixWorld = fakeMatrix({ position: [x, y, z] })
     })

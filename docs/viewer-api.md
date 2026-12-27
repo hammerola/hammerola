@@ -345,7 +345,7 @@ this operation")`, если `render()` ещё не вызван. Это **не �
 **Буфер пикинга после этого устарел.** `update()` помечает его грязным только при
 смене камеры, клиппинга или идущей анимации (`viewer/src/core/viewer.ts:951–991`),
 а сдвиг детали ни то, ни другое: клик попал бы туда, где деталь стояла. Пометить
-руками — `viewer.idPicker.setDirty()` (`viewer/src/rendering/id-picking.ts:958`);
+руками — `viewer.idPicker.setDirty()` (`IdPicker` в `viewer/src/rendering/id-picking.ts`);
 `idPicker` равен `null` до первого `render()` (`viewer/src/core/viewer.ts:384`,
 создаётся на `:1668`).
 

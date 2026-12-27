@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { Camera } from "../camera/camera.js";
+import type { NestedGroup } from "../scene/nestedgroup.js";
 import { gpuTracker } from "../utils/gpu-tracker.js";
 import { logger } from "../utils/logger.js";
 
@@ -845,6 +846,8 @@ export class IdPicker {
   /** Render source — the scene + camera the pick pass renders. */
   private scene: THREE.Scene | null;
   private camera: Camera | null;
+  /** The model in that scene, whose leaves the passes draw batched. */
+  private nestedGroup: NestedGroup | null;
   /** Live clipping planes mirrored onto the pick materials (`null` = clipping off). */
   private clippingPlanes: THREE.Plane[] | null;
   /** Canvas size in CSS px (the pick target is sized at half-DPR internally). */
@@ -904,6 +907,7 @@ export class IdPicker {
     this.windowSize = 3;
     this.scene = null;
     this.camera = null;
+    this.nestedGroup = null;
     this.clippingPlanes = null;
     this.clipIntersection = false;
     this.sceneRadius = 0;
@@ -942,12 +946,14 @@ export class IdPicker {
   }
 
   /**
-   * Point the picker at the scene + camera it renders for picking. Call once
-   * the scene exists and again after the scene/camera are recreated (`clear()`).
+   * Point the picker at the scene, its model and the camera it renders for
+   * picking. Call once the scene exists and again after they are recreated
+   * (`clear()`).
    */
-  attach(scene: THREE.Scene, camera: Camera): void {
+  attach(scene: THREE.Scene, camera: Camera, nestedGroup: NestedGroup): void {
     this.scene = scene;
     this.camera = camera;
+    this.nestedGroup = nestedGroup;
     this.setDirty();
   }
 
@@ -1208,9 +1214,12 @@ export class IdPicker {
       renderer.setRenderTarget(target); // viewport follows the target size
       renderer.setClearColor(0x000000, 0); // 0 = BACKGROUND_ID
       renderer.clear();
-      this._pass(camera, PICK_LAYER.FACE, this.faceMaterial!);
-      this._pass(camera, PICK_LAYER.EDGE, this.edgeMaterial!);
-      this._pass(camera, PICK_LAYER.VERTEX, this.vertexMaterial!);
+      const { batches, rootGroup } = this.nestedGroup!;
+      batches.draw(scene, rootGroup!, () => {
+        this._pass(camera, PICK_LAYER.FACE, this.faceMaterial!);
+        this._pass(camera, PICK_LAYER.EDGE, this.edgeMaterial!);
+        this._pass(camera, PICK_LAYER.VERTEX, this.vertexMaterial!);
+      });
     } finally {
       camera.layers.mask = savedMask;
       scene.overrideMaterial = savedOverride;
@@ -1257,5 +1266,6 @@ export class IdPicker {
     this.vertexMaterial = null;
     this.scene = null;
     this.camera = null;
+    this.nestedGroup = null;
   }
 }

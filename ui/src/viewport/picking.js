@@ -89,15 +89,11 @@ export function planePointAt(vp, g, ndc) {
 /**
  * Is this solid's cut face on screen at all?
  *
- * Two separate answers in two places in the library. `cull`
- * (viewer/src/scene/clipping.ts:830) hides a cap mesh when its solid is too
- * small on screen, over the frame budget, not straddled by the plane, or its
- * surface cannot be capped (a mesh with a boundary or with triangles wound
- * against each other, `closedSurface`). Hiding
- * a part does not touch the cap: `setShapeVisible`
- * (viewer/src/scene/objectgroup.ts:549) sets `material.visible = false` on the
- * front face and the solid's stencil meshes, and the cap then renders against an
- * empty stencil, painting nothing. Neither can be read off the other.
+ * `Clipping.cull` (viewer/src/scene/clipping.ts) answers it at every frame on
+ * the cap's own `visible`: off when the solid is hidden, too small on screen,
+ * over the frame budget, not straddled by the plane, or not a surface a cap is
+ * right for (`closedSurface`). The solid's visibility is read here as well,
+ * since a part hidden after the last frame keeps its cap until the next.
  */
 function capOnScreen(unit, solid) {
   if (!solid || solid.visible === false) return false;
@@ -106,9 +102,8 @@ function capOnScreen(unit, solid) {
   if (face && face.visible === false) return false;
   const caps = unit.capMeshes;
   if (!Array.isArray(caps)) return false;
-  // By `index`, not position: `_createStencils` fills `capMeshes` plane-major,
-  // but the library writes each mesh's plane onto it, and a skipped solid would
-  // shift positions silently.
+  // By `index`, not position: a solid has a cap only for the planes that have cut
+  // it, in the order they did, and the library writes each mesh's plane onto it.
   const cap = caps.find((c) => c && c.index === SECTION_INDEX);
   return !!cap && cap.visible !== false;
 }
@@ -117,12 +112,12 @@ function capOnScreen(unit, solid) {
  * The part whose cut face is under NDC `[nx, ny]`, in the shape `pickEntity`
  * answers with, or null when no cut stands or the cursor is not over one.
  *
- * The stencil cap is invisible to the id picker: `Clipping._createStencils`
- * (viewer/src/scene/clipping.ts:614) builds it from a quad with no component id
+ * The stencil cap is invisible to the id picker: `Clipping._addCut`
+ * (viewer/src/scene/clipping.ts) builds it from a quad with no component id
  * in no pick layer or registry. Giving it one does not work: the pick pass
- * replaces every material (`scene.overrideMaterial`,
- * viewer/src/rendering/id-picking.ts:1221), losing the stencil that trims the
- * quad to the silhouette, so the id would cover the whole clipping rectangle.
+ * replaces every material (`scene.overrideMaterial`, `IdPicker._pass` in
+ * viewer/src/rendering/id-picking.ts), losing the stencil that trims the quad
+ * to the silhouette, so the id would cover the whole clipping rectangle.
  * Without this, a click on a cut face names whatever lies behind it.
  *
  * Geometry replaces the pick. No depth comparison is needed, but the ray must

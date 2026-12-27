@@ -26,9 +26,6 @@ import { SECTION_INDEX } from "./options.js";
 // the outline.
 export const OUTLINE_NAME = "sectionOutline";
 
-/** Where an outline keeps the WORLD normal of the plane it was cut by. */
-const CUT_PLANE_KEY = "sectionOutlineNormal";
-
 // The same width the library gives a model's own edge: the cut opens up an
 // edge (the cut face has no boundary line of its own), so it should look like
 // one.
@@ -158,7 +155,7 @@ function outlineMaterial(classes, g) {
     (_, index) => index !== SECTION_INDEX);
   material.resolution.set(g.nestedGroup.width, g.nestedGroup.height);
   // The cut plane's normal in view space, rewritten before every draw by the
-  // hook `sectionOutline` installs and read by the correction above. `w` stays
+  // hook of `contourHook` and read by the correction above. `w` stays
   // 0 until that hook has run, keeping the branch off. A plain array: three's
   // uniform setter takes one for a `vec4`.
   const cutNormal = { value: [0, 0, 1, 0] };
@@ -183,23 +180,34 @@ function outlineMaterial(classes, g) {
 }
 
 /**
- * Put the cut plane's normal into the material's uniform, in view space.
+ * The `onBeforeRender` of the contours cut by the plane of world normal `n`: the
+ * library's own hook, then the normal into the material's uniform, in view space.
+ *
+ * Chained, never replaced: the library's hook is what keeps `resolution` in step
+ * with the canvas, and a fat line whose resolution stops moving stops being
+ * OUTLINE_WIDTH pixels wide.
  *
  * Per frame: the plane stands still in the world while the reader orbits. The
  * three columns of `matrixWorld` dotted with the world normal apply the inverse
  * rotation (a camera matrix carries no scale). The normal's sign cancels in the
  * shader's ratio.
+ *
+ * One function for all the contours of a plane: the library draws lines of equal
+ * state together and takes this hook for a part of the state
+ * (viewer/src/rendering/leaf-batches.ts), so contours of one plane are one draw
+ * and contours of two never are.
  */
-function writeCutNormal(outline, camera) {
-  const uniform = outline.material && outline.material.userData
-    && outline.material.userData.cutNormal;
-  const n = outline.userData && outline.userData[CUT_PLANE_KEY];
-  if (!uniform || !n || !camera || !camera.matrixWorld) return;
-  const e = camera.matrixWorld.elements;
-  uniform.value[0] = e[0] * n[0] + e[1] * n[1] + e[2] * n[2];
-  uniform.value[1] = e[4] * n[0] + e[5] * n[1] + e[6] * n[2];
-  uniform.value[2] = e[8] * n[0] + e[9] * n[1] + e[10] * n[2];
-  uniform.value[3] = 1;
+function contourHook(classes, n) {
+  const inherited = classes.LineSegments2.prototype.onBeforeRender;
+  return function beforeRender(renderer, scene, camera) {
+    inherited.apply(this, arguments);
+    const uniform = this.material.userData.cutNormal;
+    const e = camera.matrixWorld.elements;
+    uniform.value[0] = e[0] * n[0] + e[1] * n[1] + e[2] * n[2];
+    uniform.value[1] = e[4] * n[0] + e[5] * n[1] + e[6] * n[2];
+    uniform.value[2] = e[8] * n[0] + e[9] * n[1] + e[10] * n[2];
+    uniform.value[3] = 1;
+  };
 }
 
 /**
@@ -457,6 +465,12 @@ export function sectionOutline(vp, g, normal, value) {
   // centre (CenteredPlane.setConstant), whose zero is not the world origin.
   const centre = read3(g.plane.center);
   const constant = value - (nx * centre[0] + ny * centre[1] + nz * centre[2]);
+  const beforeRender = contourHook(classes, [nx, ny, nz]);
+  // `matrixWorld` is composed by a render, and a move writes a group's position
+  // while the render that would refresh it waits for its frame (frames.js), so
+  // it is recomposed first: once for the whole model, since a joint may have
+  // moved a group above the part (`applyJoints`).
+  g.nestedGroup.rootGroup.updateWorldMatrix(true, true);
   for (const group of Object.values(g.nestedGroup.groups)) {
     const front = group && group.front;
     const geometry = front && front.geometry;
@@ -468,12 +482,6 @@ export function sectionOutline(vp, g, normal, value) {
         || !front.matrixWorld) {
       continue;
     }
-    // `matrixWorld` is composed by a render, and a move writes the group's
-    // position while the render that would refresh it waits for its frame
-    // (frames.js), so it is recomposed first: of the group, which is what a
-    // move writes, and from the root down, since a joint may have moved a group
-    // above the part (`applyJoints`).
-    if (typeof group.updateWorldMatrix === "function") group.updateWorldMatrix(true, true);
     // The plane in the solid's LOCAL frame — see `localPlane` for why it is the
     // plane that crosses over and not the triangles.
     const { n, c } = localPlane(front.matrixWorld, nx, ny, nz, constant);
@@ -481,8 +489,12 @@ export function sectionOutline(vp, g, normal, value) {
     if (!planeMayCut(geometry.boundingBox, n, c)) {
       // The box test only saves the triangle walk; the plane must still be
       // written, so a solid the plane just left loses its old contour. A miss
-      // with nothing to overwrite creates nothing.
-      if (outline) writeSegments(outline, NO_SEGMENTS);
+      // with nothing to overwrite creates nothing. The hook of this plane as
+      // well: the contours that share one are drawn together.
+      if (outline) {
+        writeSegments(outline, NO_SEGMENTS);
+        outline.onBeforeRender = beforeRender;
+      }
       continue;
     }
     const segments = planeThroughTriangles(
@@ -516,14 +528,6 @@ export function sectionOutline(vp, g, normal, value) {
       outline.renderOrder = 1000;
       // The mark `outlineChild` finds it by. Written here and nowhere else.
       outline.userData = { ...(outline.userData || {}), [OUTLINE_NAME]: true };
-      // Chained, never replaced: the library's own `onBeforeRender` is what
-      // keeps `resolution` in step with the canvas, and a fat line whose
-      // resolution stops moving stops being OUTLINE_WIDTH pixels wide.
-      const inherited = outline.onBeforeRender;
-      outline.onBeforeRender = function beforeRender(renderer, scene, camera) {
-        if (typeof inherited === "function") inherited.apply(this, arguments);
-        writeCutNormal(this, camera);
-      };
       // Born matching its part. parts.js carries hiding and ghosting onto
       // existing outlines, but an outline can be created later: a live reload
       // applies the hidden list inside `show()` before restoring the cut. So the
@@ -541,7 +545,7 @@ export function sectionOutline(vp, g, normal, value) {
     }
     // On both paths: a drag rebuilds the segments of an outline that already
     // exists, and the plane they were cut by has moved with them.
-    outline.userData[CUT_PLANE_KEY] = [nx, ny, nz];
+    outline.onBeforeRender = beforeRender;
   }
   vp.sectionOutlineKey = key;
 }

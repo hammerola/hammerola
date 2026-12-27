@@ -29,7 +29,7 @@ MAX_NOTE_CHARS = 200
 # served `immutable` for a year. It counts records, not notes, since records
 # without notes cost the same. tests/cadbuild/test_naming.py compares the two
 # by name.
-MAX_PARTS = 200
+MAX_PARTS = 10_000
 # The view's own name (the picker caption), written into meta.json by
 # export_views and re-checked by the hub (`render._plain_text(..., "view
 # name")`).

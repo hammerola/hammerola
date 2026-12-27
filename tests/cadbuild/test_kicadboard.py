@@ -90,42 +90,41 @@ def test_without_solder_asked_for_a_board_has_none_and_no_record(tmp_path, monke
     assert not any(key.endswith("_solder") for key in board.records("amp"))
 
 
-def test_the_parts_named_apart_get_records_of_their_own(loaded, tmp_path, monkeypatch):
-    """`apart` moves the named parts, and nothing else, out of the
-    `parts_<rrggbb>` records into `parts_apart_<rrggbb>`, merged by colour the
-    same way; the board loses and doubles no triangle of its parts."""
+def test_every_fitted_part_has_records_of_its_own(loaded):
+    """A record for each colour of each part, spanning that part and no other."""
     import numpy as np
 
     board, _, _ = loaded
-    (tmp_path / "kicad").mkdir()
-    shutil.copyfile(BOARD, tmp_path / PATH)
-    with KicadStub(ANSWERS) as stub:
-        monkeypatch.setenv(URL_ENV, stub.url)
-        paths.set_project_root(tmp_path)
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                split = kicadboard.load(PATH, apart=["R1"])
-        finally:
-            paths.set_project_root(None)
+    fitted = {ref: np.array(f.bounds) for ref, f in board.footprints.items() if f.bounds}
+    found = {}
+    for name, (vertices, _, _, color) in board.meshes.items():
+        if name.startswith("parts_"):
+            ref = name[len("parts_"):-len("_rrggbb")]
+            assert name == f"parts_{ref}_{color[1:]}"
+            found.setdefault(ref, []).append(vertices)
+    assert found.keys() == fitted.keys() and len(found) > 1
+    for ref, pieces in found.items():
+        every = np.vstack(pieces)
+        assert np.allclose(np.hstack([every.min(axis=0), every.max(axis=0)]), fitted[ref]), ref
 
-    def faces(meshes, group):
-        return sum(len(faces) for name, (_, faces, _, _) in meshes.items()
-                   if re.fullmatch(group + "_[0-9a-f]{6}", name))
 
-    apart = {name: mesh for name, mesh in split.meshes.items()
-             if name.startswith("parts_apart_")}
-    bounds = np.array(board.footprints["R1"].bounds)
-    assert apart
-    for name, (vertices, _, _, color) in apart.items():
-        assert color == "#" + name[-6:]
-        assert ((vertices >= bounds[:3] - 1e-6) & (vertices <= bounds[3:] + 1e-6)).all(), name
-    # The whole of R1: its records span its bounds, which are drawn from all of its pieces.
-    every = np.vstack([vertices for vertices, _, _, _ in apart.values()])
-    assert np.allclose(every.min(axis=0), bounds[:3]) and np.allclose(every.max(axis=0), bounds[3:])
-    assert (faces(split.meshes, "parts") + faces(split.meshes, "parts_apart")
-            == faces(board.meshes, "parts"))
-    records = split.records("amp")
-    assert all(records[f"amp_{name}"]["kind"] == "mock" for name in apart)
+def test_a_view_lists_each_part_as_one_row_by_its_reference():
+    records = dict.fromkeys(["amp_pcb", "amp_parts_U10_333333", "amp_parts_J_2_cccccc",
+                             "amp_parts_U2_333333", "amp_parts_U10_cccccc", "amp_mask"])
+    assert kicadboard.entries(records) == [
+        "amp_pcb", "amp_mask",
+        {"group": "J_2", "whole": True, "parts": ["amp_parts_J_2_cccccc"]},
+        {"group": "U2", "whole": True, "parts": ["amp_parts_U2_333333"]},
+        {"group": "U10", "whole": True,
+         "parts": ["amp_parts_U10_333333", "amp_parts_U10_cccccc"]}]
+
+
+def test_a_reference_a_key_cannot_hold_gets_a_dash(loaded):
+    board, _, _ = loaded
+    mesh = next(mesh for name, mesh in board.meshes.items() if name.startswith("parts_"))
+    records = dataclasses.replace(board, meshes={"parts_U$1_333333": mesh}, solder={}).records("amp")
+    assert list(records) == ["amp_pcb", "amp_parts_U-1_333333"]
+    assert kicadboard.entries(records)[-1]["group"] == "U-1"
 
 
 def test_the_two_exports_run_side_by_side(tmp_path, monkeypatch):

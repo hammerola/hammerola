@@ -304,9 +304,9 @@ describe('capOwnerAt', () => {
     })
 
     it('does not win when the part is hidden', () => {
-      // Hiding writes `material.visible` on the front face and on the solid's
-      // own stencils; the cap mesh stays visible and paints nothing, so this
-      // cannot be read off the cap.
+      // Hiding writes `material.visible` on the front face, and the library takes
+      // the cap off at the next frame only, so until then this cannot be read
+      // off the cap.
       const { solids, vp, g } = cutScene([PLATE])
       solids[0].front.material.visible = false
       expect(capOwnerAt(vp, g, pixelOver(g, 1, 1))).toBeNull()
@@ -319,10 +319,10 @@ describe('capOwnerAt', () => {
     })
 
     it('does not win when the unit has no cap for the SECTION plane', () => {
-      // `capMeshes` is filled plane-major, so a unit the library's loop skipped
-      // for plane 0 has the rest shifted along and `capMeshes[SECTION_INDEX]`
-      // hands back plane 1's cap with nothing on it to say so. No cap for the
-      // section plane means no cut face for this solid, whatever the others say.
+      // A solid has a cap only for the planes that have cut it, so for one plane 0
+      // never reached `capMeshes[SECTION_INDEX]` hands back plane 1's cap with
+      // nothing on it to say so. No cap for the section plane means no cut face
+      // for this solid, whatever the others say.
       const { viewer, vp, g } = cutScene([PLATE], { omit: [SECTION_INDEX] })
       const [unit] = viewer.clipping._capUnits
       expect(unit.capMeshes.map((c) => c.index)).toEqual([1, 2])
@@ -490,14 +490,13 @@ describe('the vendored files still say what the cut-face menu rests on', () => {
     return source.slice(start, end)
   }
 
-  it('still builds the cut face as a cap quad in Clipping._createStencils', () => {
+  it('still builds the cut face as a cap quad in Clipping._addCut', () => {
     // The thing under the cursor that this whole correction is about. If it
     // stops being built here, the correction is answering about something that
     // no longer exists.
-    const body = methodBody(bundle(), '_createStencils(center, size, theme) {',
-                            'rebuildStencils(center, size) {')
-    expect(body).toContain('new PlaneMesh(i, plane, center, size, planeMaterial')
-    expect(body).toContain('unit.capMeshes.push(capMesh)')
+    const body = methodBody(bundle(), '_addCut(unit, index) {', '_capColor(unit, index) {')
+    expect(body).toContain('const cap = new PlaneMesh(index, plane, ')
+    expect(body).toContain('unit.capMeshes.push(cap)')
   })
 
   it('still spells the per-solid record the way this reads it', () => {
@@ -505,9 +504,10 @@ describe('the vendored files still say what the cut-face menu rests on', () => {
     // the four names `capOwnerAt` walks; a rename in any of them turns the
     // correction off silently, which is why they are pinned by text.
     const source = bundle()
-    expect(source).toContain(
-      'unit = { solid: group, stencilGroups: [], capMeshes: [], radiusPx: 0, closed: null };')
-    expect(source).toContain('this._capUnits = [...unitsBySolid.values()];')
+    const listed = methodBody(source, '_listSolids() {', '_addCut(unit, index) {')
+    expect(listed).toContain('this._capUnits.push({')
+    expect(listed).toContain('solid: group,')
+    expect(listed).toContain('capMeshes: [],')
     // The cap carries the plane it belongs to, which is what lets the section
     // plane's cap be found by `index` rather than by its position in the list.
     expect(methodBody(source, 'constructor(index, plane, center, size, material, color, type) {',
@@ -516,7 +516,7 @@ describe('the vendored files still say what the cut-face menu rests on', () => {
 
   it('still culls a cap by writing visible on the mesh', () => {
     const body = methodBody(bundle(), 'cull(camera, width, height, clipActive) {',
-                            '_solidWorldBox(solid) {')
+                            '_shownWorldBox(solid) {')
     expect(body).toContain('cap.visible = planeHit;')
     expect(body).toContain('c.visible = false;')
   })
@@ -560,8 +560,7 @@ describe('the vendored files still say what the cut-face menu rests on', () => {
   it('still registers ids nowhere near the stencils', () => {
     // The other half of "the cap has no id": it is in no registry either, so
     // there is no id to look up even if the buffer could name it.
-    const body = methodBody(bundle(), '_createStencils(center, size, theme) {',
-                            'rebuildStencils(center, size) {')
+    const body = methodBody(bundle(), '_addCut(unit, index) {', '_capColor(unit, index) {')
     expect(body).not.toContain('registry.register')
     expect(body).not.toContain('enablePickLayer')
   })

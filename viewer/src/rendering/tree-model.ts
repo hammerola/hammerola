@@ -308,14 +308,21 @@ class TreeModel {
 
   /**
    * Set the state of a node by path.
+   *
+   * HAMMEROLA'S PATCH: a node already in that state is left alone. The page
+   * hides one leaf by writing the states of all of them, and every write looks
+   * at the siblings of each node above the leaf.
    * @param path - The node path.
    * @param state - The new state [icon0State, icon1State].
    */
   setState(path: string, state: [StateValue, StateValue]): void {
     const node = this.findNodeByPath(path);
-    if (node) {
-      this.toggleNodeState(node, 0, state[0] === States.selected);
-      this.toggleNodeState(node, 1, state[1] === States.selected);
+    if (!node) return;
+    for (const icon of [0, 1] as const) {
+      const show = state[icon] === States.selected;
+      if (node.state[icon] !== (show ? States.selected : States.unselected)) {
+        this.toggleNodeState(node, icon, show);
+      }
     }
   }
 

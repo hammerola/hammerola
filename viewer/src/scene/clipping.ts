@@ -61,13 +61,21 @@ function farthestCorner(box: THREE.Box3): number {
 /**
  * The stencil + cap meshes backing one solid, grouped so {@link Clipping.cull}
  * can toggle all of a solid's per-plane units together by a single screen-size
- * test. `radiusPx` caches the solid's projected screen radius for the frame.
+ * test. `radiusPx` is the solid's projected screen radius on this frame, 0 for
+ * one that is not capped.
  */
 interface CapUnit {
   solid: ObjectGroup;
-  /** The solid's per-plane stencil groups (front+back stencil meshes). */
+  /** The colour the solid was rendered in, for caps in the object's colour. */
+  color: number;
+  /** The solid's place among the solids of the model. */
+  rank: number;
+  /**
+   * The solid's stencil groups (front+back stencil meshes), one for each plane
+   * that has cut it so far, in the order they came.
+   */
   stencilGroups: THREE.Group[];
-  /** The solid's per-plane cap quads (in `_planeMeshGroup`). */
+  /** The cap quads (in `_planeMeshGroup`) of the same planes; `index` names one's plane. */
   capMeshes: PlaneMesh[];
   radiusPx: number;
   /**
@@ -495,8 +503,12 @@ class Clipping extends THREE.Group {
   size: number;
   clipPlanes!: CenteredPlane[];
   reverseClipPlanes!: CenteredPlane[];
-  objectColors!: number[];
   objectColorCaps: boolean;
+  /**
+   * HAMMEROLA'S PATCH: called when {@link cull} has built caps, before the frame
+   * that shows them, so the page can hatch them and tint them like their solids.
+   */
+  onCapsCreated: (() => void) | null = null;
   planeHelpers!: PlaneMeshGroup | null;
   private _planeMeshGroup: PlaneMeshGroup | null;
   /** Per-solid stencil/cap units, the unit of screen-size culling. */
@@ -504,10 +516,8 @@ class Clipping extends THREE.Group {
   /**
    * Whether {@link cull} last ran with clipping active. Lets the inactive path
    * gate stencils/caps off exactly once, then early-return on later still frames.
-   * Starts `true` so the first inactive call performs the initial gate-off (the
-   * meshes default to `visible:true`).
    */
-  private _cullActive = true;
+  private _cullActive = false;
   /** Reused buffer for the budget threshold sort (no per-frame alloc). */
   private _radiiScratch: number[] = [];
 
@@ -536,7 +546,6 @@ class Clipping extends THREE.Group {
 
     this.clipPlanes = [];
     this.reverseClipPlanes = [];
-    this.objectColors = [];
     this.objectColorCaps = false;
 
     // Cached reference to avoid O(n) lookups
@@ -546,7 +555,7 @@ class Clipping extends THREE.Group {
 
     this._createClipPlanes(center);
     this._createPlaneHelpers(center, size, theme);
-    this._createStencils(center, size, theme);
+    this._listSolids();
   }
 
   /**
@@ -616,101 +625,99 @@ class Clipping extends THREE.Group {
   }
 
   /**
-   * Create stencil meshes for solid objects.
-   * @param center - The center point.
-   * @param size - The size of the stencil planes.
-   * @param theme - The UI theme.
+   * List the solids that a plane can cut. Their stencils and caps are built by
+   * {@link _addCut} when a plane first does.
    */
-  private _createStencils(center: number[], size: number, theme: Theme): void {
+  private _listSolids(): void {
     this._planeMeshGroup = new PlaneMeshGroup();
     this._planeMeshGroup.name = "PlaneMeshes";
+    this.nestedGroup.rootGroup!.add(this._planeMeshGroup);
 
-    // Group the per-(solid,plane) units by solid for screen-size culling. The
-    // loop below is plane-major (and `objectColors`/`_planeMeshGroup` order must
-    // stay plane-major for setObjectColorCaps), so accumulate into a Map keyed by
-    // solid and flatten afterwards — without touching the plane-major structures.
-    const unitsBySolid = new Map<ObjectGroup, CapUnit>();
-
-    for (let i = 0; i < 3; i++) {
-      const plane = this.clipPlanes[i];
-      const otherPlanes = this.clipPlanes.filter((_, j) => j !== i);
-      let j = 0;
-
-      for (const path in this.nestedGroup.groups) {
-        const group = this.nestedGroup.groups[path];
-
-        if (
-          group instanceof ObjectGroup &&
-          group.subtype === "solid" &&
-          group.front
-        ) {
-          // Store color for each plane-solid combination (mirrors _planeMeshGroup order)
-          const frontMesh = group.front;
-          const material = frontMesh.material;
-          this.objectColors.push(material.color.getHex());
-
-          // Create clipping group with front and back stencils
-          const clippingGroup = new THREE.Group();
-          clippingGroup.name = `clipping-${i}`;
-
-          clippingGroup.add(
-            createStencil(
-              `frontStencil-${i}-${j}`,
-              ClippingMaterials.createFrontStencilMaterial(),
-              group.shapeGeometry!,
-              plane,
-            ),
-          );
-
-          clippingGroup.add(
-            createStencil(
-              `backStencil-${i}-${j}`,
-              ClippingMaterials.createBackStencilMaterial(),
-              group.shapeGeometry!,
-              plane,
-            ),
-          );
-
-          group.addClipping(clippingGroup, i);
-
-          // Create stencil plane mesh
-          const planeMaterial = ClippingMaterials.createStencilPlaneMaterial(
-            PLANE_COLORS[theme][i],
-            otherPlanes,
-          );
-
-          const capMesh = new PlaneMesh(
-            i,
-            plane,
-            center,
-            size,
-            planeMaterial,
-            PLANE_COLORS[theme][i],
-            `StencilPlane-${i}-${j}`,
-          );
-          this._planeMeshGroup.add(capMesh);
-
-          // Record the cull unit for this solid (one entry per solid, holding
-          // its up-to-3 per-plane stencil groups + cap quads).
-          let unit = unitsBySolid.get(group);
-          if (unit === undefined) {
-            unit = { solid: group, stencilGroups: [], capMeshes: [], radiusPx: 0, closed: null };
-            unitsBySolid.set(group, unit);
-          }
-          unit.stencilGroups.push(clippingGroup);
-          unit.capMeshes.push(capMesh);
-          j++;
-        }
+    this._capUnits = [];
+    for (const path in this.nestedGroup.groups) {
+      const group = this.nestedGroup.groups[path];
+      if (
+        group instanceof ObjectGroup &&
+        group.subtype === "solid" &&
+        group.front
+      ) {
+        this._capUnits.push({
+          solid: group,
+          color: group.front.material.color.getHex(),
+          rank: this._capUnits.length,
+          stencilGroups: [],
+          capMeshes: [],
+          radiusPx: 0,
+          closed: null,
+        });
       }
     }
-
-    this._capUnits = [...unitsBySolid.values()];
-    this.nestedGroup.rootGroup!.add(this._planeMeshGroup);
   }
 
   /**
-   * Rebuild stencil meshes after scene changes (part add/remove).
-   * Clears existing stencils from all ObjectGroups and rebuilds from scratch.
+   * HAMMEROLA'S PATCH: build the stencils and the cap of one solid for one
+   * plane, on the first frame the plane cuts it: a model of thousands of solids
+   * has a few dozen of them cut at a time, and most are never cut at all.
+   *
+   * The three meshes have to be drawn in a row, the cap clearing the stencil
+   * after itself. They share a `renderOrder`, and within one three sorts by
+   * material id, which here is the order of creation. That order also decides
+   * which of two overlapping caps is on top, so it goes by the plane and the
+   * solid's place in the model, not by what was cut first. It stays below 1, so
+   * nothing ordered by whole numbers falls between two caps.
+   *
+   * @returns The place of the new meshes in the unit's lists.
+   */
+  private _addCut(unit: CapUnit, index: ClipIndex): number {
+    const { solid, rank } = unit;
+    const plane = this.clipPlanes[index];
+
+    const stencils = new THREE.Group();
+    stencils.name = `clipping-${index}`;
+    stencils.add(
+      createStencil(
+        `frontStencil-${index}-${rank}`,
+        ClippingMaterials.createFrontStencilMaterial(),
+        solid.shapeGeometry!,
+        plane,
+      ),
+      createStencil(
+        `backStencil-${index}-${rank}`,
+        ClippingMaterials.createBackStencilMaterial(),
+        solid.shapeGeometry!,
+        plane,
+      ),
+    );
+    solid.addClipping(stencils, index);
+
+    const cap = new PlaneMesh(
+      index,
+      plane,
+      this.center!,
+      this.size,
+      ClippingMaterials.createStencilPlaneMaterial(
+        this._capColor(unit, index),
+        this.clipPlanes.filter((_, i) => i !== index),
+      ),
+      this._capColor(unit, index),
+      `StencilPlane-${index}-${rank}`,
+    );
+    this._planeMeshGroup!.add(cap);
+
+    const order = (index + rank / this._capUnits.length) / 3;
+    for (const mesh of [...stencils.children, cap]) mesh.renderOrder = order;
+
+    unit.stencilGroups.push(stencils);
+    return unit.capMeshes.push(cap) - 1;
+  }
+
+  /** The colour of a solid's caps on plane `index`, by {@link objectColorCaps}. */
+  private _capColor(unit: CapUnit, index: number): number {
+    return this.objectColorCaps ? unit.color : PLANE_COLORS[this.theme][index];
+  }
+
+  /**
+   * Drop every stencil and cap after scene changes (part add/remove).
    * Also updates clipping region size if center/size changed.
    * @param center - The new center point [x, y, z].
    * @param size - The new size of the clipping region.
@@ -724,6 +731,7 @@ class Clipping extends THREE.Group {
       }
     }
 
+    const visible = this._planeMeshGroup?.visible ?? true;
     // Remove old plane mesh group from scene
     if (this._planeMeshGroup && this.nestedGroup.rootGroup) {
       this.nestedGroup.rootGroup.remove(this._planeMeshGroup);
@@ -731,26 +739,13 @@ class Clipping extends THREE.Group {
       this._planeMeshGroup = null;
     }
 
-    // Clear object colors
-    this.objectColors = [];
-
     // Update size/distance
     this.center = center;
     this.size = size;
     this.distance = size / 2;
 
-    // Rebuild stencils with current state
-    this._createStencils(center, size, this.theme);
-
-    // Fresh stencil/cap meshes default to visible:true; force the next cull to
-    // re-gate them (else an inactive-clip cull would early-return and leave the
-    // new meshes rendering).
-    this._cullActive = true;
-
-    // Reapply object color caps if enabled
-    if (this.objectColorCaps) {
-      this.setObjectColorCaps(true);
-    }
+    this._listSolids();
+    this.setVisible(visible);
   }
 
   /**
@@ -793,20 +788,12 @@ class Clipping extends THREE.Group {
    * @param flag - True to enable object color caps.
    */
   setObjectColorCaps = (flag: boolean): void => {
-    if (!this._planeMeshGroup) return;
-
-    let i = 0;
-    let j = -1;
-    const len = this._planeMeshGroup.children.length / 3;
-    for (const mesh of this._planeMeshGroup.children) {
-      if (i % len === 0) {
-        j++;
-      }
-      const color = flag ? this.objectColors[i] : PLANE_COLORS[this.theme][j];
-      mesh.material.color.set(new THREE.Color(color));
-      i++;
-    }
     this.objectColorCaps = flag;
+    for (const unit of this._capUnits) {
+      for (const cap of unit.capMeshes) {
+        cap.material.color.set(this._capColor(unit, cap.index));
+      }
+    }
   };
 
   /**
@@ -814,22 +801,18 @@ class Clipping extends THREE.Group {
    * @param flag - True to show, false to hide.
    */
   setVisible = (flag: boolean): void => {
-    if (!this._planeMeshGroup) return;
-
-    for (const mesh of this._planeMeshGroup.children) {
-      mesh.material.visible = flag;
-    }
+    if (this._planeMeshGroup) this._planeMeshGroup.visible = flag;
   };
 
   /**
-   * Bound the per-frame stencil/cap draw work to keep large assemblies from
-   * overrunning the GPU watchdog on clip+rotate (see {@link CAP_CULL_MIN_PX}).
+   * Build the stencils and the cap of a solid for each plane that cuts it for the
+   * first time, telling the page of them ({@link onCapsCreated}), and bound how
+   * many are drawn a frame, to keep large assemblies from overrunning the GPU
+   * watchdog on clip+rotate (see {@link CAP_CULL_MIN_PX}).
    *
-   * Toggles each unit's `Object3D.visible` (NOT material.visible), which composes
-   * by AND with the existing material-level toggles — `setShapeVisible` (per-solid
-   * hide) and `setVisible` (clip-tab on/off) — so a unit renders only when it is
-   * un-culled AND its solid is shown AND the clip tab is active. Render order and
-   * the per-solid `clearStencil` isolation are untouched (removing a whole solid's
+   * Toggles each unit's `Object3D.visible`, which composes by AND with the group
+   * the caps lie in (`setVisible`, clip-tab on/off). Render order and the
+   * per-solid `clearStencil` isolation are untouched (removing a whole solid's
    * units never affects the remaining solids' cap correctness).
    *
    * @param camera - The active camera (ortho or perspective).
@@ -865,46 +848,56 @@ class Clipping extends THREE.Group {
     const halfW = width * 0.5;
     const halfH = height * 0.5;
 
-    // Project each solid's bounding sphere to a screen radius (px).
+    // The projected radius (px) of each solid that would be capped: one that is
+    // shown, that a plane actually cuts and that is large enough on screen. A
+    // plane parked open (or entirely past the solid) does not straddle the bbox;
+    // on a non-watertight solid its front/back stencil parity then fails to
+    // cancel, leaving a "ghost" cap floating where nothing is cut.
     const radii = this._radiiScratch;
     radii.length = 0;
     for (const unit of this._capUnits) {
-      unit.radiusPx = this._solidScreenRadius(unit.solid, camera, halfW, halfH);
-      if (unit.radiusPx >= CAP_CULL_MIN_PX) radii.push(unit.radiusPx);
+      unit.radiusPx = 0;
+      const box = this._shownWorldBox(unit.solid);
+      if (box === null || !this.clipPlanes.some((p) => p.intersectsBox(box))) {
+        continue;
+      }
+      const radius = this._solidScreenRadius(unit.solid, camera, halfW, halfH);
+      if (radius < CAP_CULL_MIN_PX) continue;
+      // HAMMEROLA'S PATCH: and only a closed surface is capped. Decided once, on
+      // the first frame the solid could be capped, so a model nobody cuts never
+      // pays for the test.
+      unit.closed ??= closedSurface(unit.solid);
+      if (!unit.closed) continue;
+      unit.radiusPx = radius;
+      radii.push(radius);
     }
 
-    // Hard budget: when more solids pass MIN_PX than the budget, keep only the
+    // Hard budget: when more solids are cut than the budget, keep only the
     // largest CAP_CULL_BUDGET (threshold = the budget-th largest radius). Ties at
     // the threshold may let a few extra through — fine, the budget is approximate.
-    let threshold = 0;
+    let threshold = CAP_CULL_MIN_PX;
     if (radii.length > CAP_CULL_BUDGET) {
       radii.sort((a, b) => b - a);
       threshold = radii[CAP_CULL_BUDGET - 1];
     }
 
+    let created = false;
     for (const unit of this._capUnits) {
-      const solidPass =
-        unit.radiusPx >= CAP_CULL_MIN_PX && unit.radiusPx >= threshold;
-      // Per-plane gate: also require the plane to actually cut the solid. A plane
-      // parked open (or entirely past the solid) does not straddle the bbox; on a
-      // non-watertight solid its front/back stencil parity then fails to cancel,
-      // leaving a "ghost" cap floating where nothing is cut. Skipping those units
-      // (stencil AND cap together — they MUST stay paired so the per-cap
-      // clearStencil keeps isolating solids) removes the ghosts. Stencil/cap are
-      // gated jointly because an orphaned stencil write with no cap to clear it
-      // would corrupt the next solid's cap.
-      const box = solidPass ? this._solidWorldBox(unit.solid) : null;
-      // HAMMEROLA'S PATCH: and only a closed surface is capped. Decided once, on
-      // the first frame the solid could be capped, so a model nobody cuts never
-      // pays for the test.
-      if (box !== null && unit.closed === null) {
-        unit.closed = closedSurface(unit.solid);
-      }
-      const capped = unit.closed === true ? box : null;
-      for (let k = 0; k < unit.capMeshes.length; k++) {
-        const cap = unit.capMeshes[k];
+      const capped = unit.radiusPx >= threshold;
+      if (!capped && unit.capMeshes.length === 0) continue;
+      const box = capped ? this._shownWorldBox(unit.solid) : null;
+      for (const index of CLIP_INDICES) {
         const planeHit =
-          capped !== null && this.clipPlanes[cap.index].intersectsBox(capped);
+          box !== null && this.clipPlanes[index].intersectsBox(box);
+        let k = unit.capMeshes.findIndex((cap) => cap.index === index);
+        if (k < 0) {
+          if (!planeHit) continue;
+          k = this._addCut(unit, index);
+          created = true;
+        }
+        // Stencil and cap are gated jointly: an orphaned stencil write with no
+        // cap to clear it would corrupt the next solid's cap.
+        const cap = unit.capMeshes[k];
         unit.stencilGroups[k].visible = planeHit;
         cap.visible = planeHit;
         // HAMMEROLA'S PATCH: a cap quad is centred where the origin projects
@@ -917,23 +910,26 @@ class Clipping extends THREE.Group {
         // hatch.js) picks its period in power-of-two steps of the quad, so a
         // doubled quad keeps the pitch every other cut face has.
         if (planeHit) {
-          const reach = 2 * farthestCorner(capped);
+          const reach = 2 * farthestCorner(box);
           if (!(cap.size > 0)) cap.size = reach;
           else while (cap.size < reach) cap.size *= 2;
         }
       }
     }
+    if (created) this.onCapsCreated?.();
   }
 
   /**
    * World-space AABB of a solid (local bounding box transformed by the front
    * mesh's world matrix, which folds in GDS z-scale). Returns a shared scratch
-   * Box3 (valid only until the next call) or `null` when geometry is missing.
+   * Box3 (valid only until the next call) or `null` when the solid is hidden or
+   * its geometry is missing.
    */
-  private _solidWorldBox(solid: ObjectGroup): THREE.Box3 | null {
+  private _shownWorldBox(solid: ObjectGroup): THREE.Box3 | null {
     const front = solid.front;
     const geometry = solid.shapeGeometry;
     if (!front || !geometry) return null;
+    if (!front.visible || !front.material.visible) return null;
     if (geometry.boundingBox === null) geometry.computeBoundingBox();
     const bb = geometry.boundingBox;
     if (bb === null) return null;
@@ -990,9 +986,7 @@ class Clipping extends THREE.Group {
         this.clipPlanes[2].centeredConstant,
       ],
       helperVisible: this.planeHelpers?.visible ?? false,
-      planesVisible: this._planeMeshGroup?.children.length
-        ? this._planeMeshGroup.children[0].material.visible
-        : false,
+      planesVisible: this._planeMeshGroup?.visible ?? false,
     };
   }
 

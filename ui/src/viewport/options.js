@@ -87,9 +87,8 @@ export const viewerOptions = {
   // which clip plane made the cut, so every cut here (plane 0) would be the
   // same red and every part would read as one material.
   //
-  // `Clipping.setObjectColorCaps` walks the caps in build order (plane-major,
-  // one per (plane, solid)) against `objectColors` recorded in the same order,
-  // so each cap carries its solid's `color`; `hatch.js` shades its lines from it.
+  // The library builds each cap in its solid's `color` then (`_capColor` in
+  // viewer/src/scene/clipping.ts); `hatch.js` shades its lines from it.
   clipObjectColors: true,
 };
 
