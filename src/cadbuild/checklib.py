@@ -1423,6 +1423,148 @@ def unsupported_area(stl_path, max_area_mm2, *, name="part",
 # 7. Walls thinner than the part says they are
 # --------------------------------------------------------------------------
 
+# `_material_along`, in mm: how far from a scan line its neighbours run, and how
+# near a crossing a sample is probed by itself.
+_BESIDE = 1e-4
+_NEAR_CROSSING = 1e-3
+# Where the neighbours run, sideways and up: a square round the line, turned so
+# that none of them stays in a level or upright face the line lies in.
+_NEIGHBOURS = ((1.0, 0.37), (-0.37, 1.0), (-1.0, -0.37), (0.37, -1.0))
+# The surfaces a line's crossings are taken from: the ones the kernel meets a
+# line with exactly. On a long spline it can miss crossings, the same ones on
+# every line near by, so nothing about the answer shows it.
+_EXACT_SURFACES = {"PLANE", "CYLINDER", "CONE", "SPHERE", "TORUS"}
+
+
+def _surface(face):
+    """`face.geomType()`, also of a face whose outline the kernel fails to
+    bound on its surface, as on some faces `shell` leaves: there `geomType`
+    raises."""
+    from cadquery.occ_impl.shapes import geom_LUT_FACE
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+
+    return geom_LUT_FACE[BRepAdaptor_Surface(face.wrapped, False).GetType()]
+
+
+def _face_box(face):
+    """`(low, high)`: the corners of a box no part of the face is outside of.
+
+    `Add_s` is exact on `_EXACT_SURFACES` and goes by the control points of a
+    spline surface, which hold it between them. On any other surface it only
+    samples. `AddOptimal_s` boxes an extruded face by its edges, but samples
+    the rest too, and half a turned knob came out 1 mm short of its bulge. So a
+    revolved face is boxed as the spline surface it converts to, wide but whole,
+    and one of any other kind (what `shell` leaves behind a sculpted face, and
+    slow to convert) gets a box without end.
+    """
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_NurbsConvert
+
+    box, surface = Bnd_Box(), _surface(face)
+    if surface in _EXACT_SURFACES | {"BSPLINE", "BEZIER"}:
+        BRepBndLib.Add_s(face.wrapped, box, False)
+    elif surface == "EXTRUSION":
+        BRepBndLib.AddOptimal_s(face.wrapped, box, False)
+    elif surface == "REVOLUTION":
+        BRepBndLib.Add_s(BRepBuilderAPI_NurbsConvert(face.wrapped, True).Shape(),
+                         box, False)
+    else:
+        box.SetWhole()
+    corners = box.Get()
+    return corners[:3], corners[3:]
+
+
+def _material_along(solids, inside):
+    """`along(x, y, z, dx, dy, step, samples)`: whether each sample of a line
+    has material, as a list -- the answer `inside` gives at every one of them,
+    from a few probes a line.
+
+    Between two crossings of the solids' faces nothing changes, so a stretch is
+    probed at its first and last sample, and a sample near a crossing is probed
+    by itself. A stretch whose two ends disagree is probed in full. The crossings
+    are those with `_EXACT_SURFACES`: where the line passes the box of a face of
+    any other kind, every sample is probed.
+
+    A line that runs along a face or an edge, or grazes a rounding, can touch it
+    without the kernel reporting a crossing. So the crossings are taken on four
+    lines round this one: where it only touches something they differ, in number
+    or in place, and the whole line is probed sample by sample.
+    """
+    from cadquery.occ_impl.shapes import Compound
+    from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+    from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+
+    exact, sculpted = [], []
+    for solid in solids:
+        for face in solid.Faces():
+            if _surface(face) in _EXACT_SURFACES:
+                exact.append(face)
+            else:
+                sculpted.append(_face_box(face))
+    faces = IntCurvesFace_ShapeIntersector()
+    faces.Load(Compound.makeCompound(exact).wrapped, 1e-7)
+
+    def passes(start, direction):
+        """From where to where the line is inside each sculpted face's box."""
+        for low, high in sculpted:
+            enters, leaves = -math.inf, math.inf
+            for at, along_axis, least, most in zip(start, direction, low, high):
+                least, most = least - _NEAR_CROSSING, most + _NEAR_CROSSING
+                if along_axis:
+                    ends = (least - at) / along_axis, (most - at) / along_axis
+                    enters = max(enters, min(ends))
+                    leaves = min(leaves, max(ends))
+                elif not least <= at <= most:
+                    break
+            else:
+                if enters <= leaves:
+                    yield enters, leaves
+
+    def crossings(x, y, z, dx, dy, length):
+        faces.Perform(gp_Lin(gp_Pnt(x, y, z), gp_Dir(dx, dy, 0.0)),
+                      -1.0, length + 1.0)
+        return sorted(faces.WParameter(index)
+                      for index in range(1, faces.NbPnt() + 1))
+
+    def along(x, y, z, dx, dy, step, samples):
+        def probe(sample):
+            t = sample * step
+            return inside(x + t * dx, y + t * dy, z)
+
+        def everywhere():
+            return [probe(sample) for sample in range(samples)]
+
+        end = samples * step
+        beside = []
+        for aside, up in _NEIGHBOURS:
+            beside.append(crossings(x - dy * aside * _BESIDE,
+                                    y + dx * aside * _BESIDE,
+                                    z + up * _BESIDE, dx, dy, end))
+            if len(beside[-1]) != len(beside[0]):
+                return everywhere()
+        walls = [(min(places) - _NEAR_CROSSING, max(places) + _NEAR_CROSSING)
+                 for places in zip(*beside)]
+        if any(high - low > 3.0 * _NEAR_CROSSING for low, high in walls):
+            return everywhere()
+
+        walls = sorted([*walls, *passes((x, y, z), (dx, dy, 0.0)), (end, end)])
+        filled = []
+        for low, high in walls:
+            stretch = range(len(filled), min(samples, math.ceil(low / step)))
+            if len(stretch) > 2:
+                first, last = probe(stretch[0]), probe(stretch[-1])
+                filled += ([first] * len(stretch) if first == last
+                           else [probe(sample) for sample in stretch])
+            else:
+                filled += [probe(sample) for sample in stretch]
+            while len(filled) < samples and len(filled) * step <= high:
+                filled.append(probe(len(filled)))
+        return filled
+
+    return along
+
+
 def thin_walls(part, planes, min_thickness, *, name="part", pitch=None,
                step=None, axes=("x", "y", "xy", "yx")):
     """Walls thinner than `min_thickness`, measured on named sections.
@@ -1463,9 +1605,9 @@ def thin_walls(part, planes, min_thickness, *, name="part", pitch=None,
 
     `min_thickness` must be positive, or every run passes.
 
-    Cost: `(span / pitch) x (span / step)` classifier calls per axis per
-    plane. A 60 mm part at a 0.8 mm minimum is ~137k probes, about 1.1 s;
-    linear in the number of planes, so name the heights that matter.
+    Cost: `span / pitch` lines per axis per plane, each a few classifier calls
+    per wall it crosses (`_material_along`); linear in the number of planes, so
+    name the heights that matter.
 
     Returns a list of problem strings.
     """
@@ -1537,6 +1679,8 @@ def thin_walls(part, planes, min_thickness, *, name="part", pitch=None,
 
     # One classifier for the whole call, however many planes and axes.
     inside = material_at(part, name)
+    material_on_line = _material_along(
+        [solid for shape in shapes for solid in shape.Solids()], inside)
     # The extent to scan, over every body (see `_hull`).
     box = _hull([shape.BoundingBox() for shape in shapes])
     diagonal = math.sqrt(0.5)
@@ -1565,17 +1709,16 @@ def thin_walls(part, planes, min_thickness, *, name="part", pitch=None,
             for line in range(int((smax - smin) / pitch) + 1):
                 s = smin + line * pitch
                 run = 0
+                filled = material_on_line(
+                    tmin * dx + s * sx, tmin * dy + s * sy, plane_z,
+                    dx, dy, step, samples)
                 # One pass past the end: the sentinel closes a run that reaches
                 # the far side of the extent.
                 for sample in range(samples + 1):
-                    if sample < samples:
-                        t = tmin + sample * step
-                        x = t * dx + s * sx
-                        y = t * dy + s * sy
-                        if inside(x, y, plane_z):
-                            run += 1
-                            seen_material = True
-                            continue
+                    if sample < samples and filled[sample]:
+                        run += 1
+                        seen_material = True
+                        continue
                     if run and run < divisions:
                         # The middle of the run, which is where the wall is.
                         middle = tmin + (sample - 1 - (run - 1) / 2.0) * step
@@ -1658,8 +1801,8 @@ _TESSELLATION_ANGLE = 0.1
 # It trades time against memory only; results were identical to six decimals
 # across the values tried. `_signed_distance` excludes on each facet's own
 # radius, so this only changes how many candidates the ball query returns
-# before exclusion. Filleted bracket vs a 197 600-vertex scan: 22.9 s /
-# 1.32 GiB at 1/100, 14.2 s / 2.07 GiB here, 12.3 s / 2.95 GiB at 1/300.
+# before exclusion. An 80 mm panel vs its 326 644-vertex scan: 169 k facets and
+# 33 s at 1/100, 527 k and 16 to 24 s here, 1.15 million and 20 s at 1/300.
 _FACET_PER_DIAGONAL = 200
 
 # How many candidate rows -- (point, facet) pairs -- are held at once. The rows
@@ -1668,6 +1811,17 @@ _FACET_PER_DIAGONAL = 200
 # so under 100 MB, leaving the build's 6 GiB address space (buildproc.limits)
 # to the kernel's mappings. Three million rows measured no faster.
 _DEVIATION_ROWS = 1_000_000
+
+# The same for one pass of `_signed_distance`, whose rows go through many small
+# steps: arrays this size are reused from one step to the next instead of being
+# asked of the system each time. Its passes are too short to be worth starting
+# threads for.
+_NEAREST_ROWS = 200_000
+
+# What rounding may cost a facet's bound in `_signed_distance`, in mm: far above
+# the arithmetic's error at the size of a printed part, far below anything that
+# would keep a facet for nothing.
+_BOUND_SLACK = 1e-6
 
 # A ceiling on the bisection below, not a target: longest-edge bisection
 # terminates on its own (17 rounds at worst, measured); this stops a
@@ -1704,7 +1858,12 @@ def _reach(soup):
     corner.
     """
     import numpy
-    return numpy.linalg.norm(soup - soup.mean(axis=1)[:, None, :], axis=2).max(axis=1)
+    squares = soup - soup.mean(axis=1)[:, None, :]
+    squares *= squares
+    # Added up by column: `numpy.linalg.norm` reduces an axis of three numbers
+    # at a time, which is most of what a large soup costs.
+    return numpy.sqrt((squares[..., 0] + squares[..., 1] + squares[..., 2])
+                      .max(axis=1))
 
 
 def _bisected(soup, limit):
@@ -1852,18 +2011,18 @@ def _signed_distance(points, soup, normals, tree, reach):
     `(distance, facet)`: the signed distances and the index of the facet each
     was measured to.
 
-    Exact, by one inequality per facet: every point of facet `j` lies within
-    `reach[j]` of its centre `c`, so for any `q` on it `|p - q| >= |p - c| -
-    reach[j]`. A facet whose centre is further than `bound + reach[j]` from
-    `p` has nothing closer than `bound`, where `bound` is the exact distance to
-    the facet with the nearest centre. Every kept facet is measured with
-    `trimesh.triangles.closest_point`.
+    Exact, by one inequality per facet: every point of facet `j` lies in its
+    plane within `reach[j]` of its centre `c`, so nothing on it is nearer to `p`
+    than the disc round `c` of that radius: `|p - q|^2 >= h^2 + max(0, s -
+    reach[j])^2`, `h` being how far `p` is off the plane and `s` how far from
+    `c` along it. A facet whose disc is further than `bound` has nothing closer,
+    where `bound` is the exact distance to the facet with the nearest centre.
+    Every kept facet is measured with `trimesh.triangles.closest_point`.
 
-    Each facet's own radius, not the widest: facets are very uneven (median
-    0.11 mm, widest 69.6 mm, capped at 0.73 mm by the bisection on the
-    `deviation` bracket), and the cost goes with the square. The ball query
-    still uses one radius (all scipy offers); the per-facet test then cuts its
-    answer down (475 candidates per point, 39 survive).
+    The disc and not the ball of the same radius: over a flat stretch of the
+    model a point off the surface is as near to the ball of every facet around
+    as to the one under it. The ball query comes first and takes the widest
+    radius for all, the one scipy offers.
 
     Written out because `rtree`, `pyembree` and `embreex` are absent from the
     image, so `trimesh.proximity.signed_distance` and
@@ -1893,15 +2052,20 @@ def _signed_distance(points, soup, normals, tree, reach):
 
     out = numpy.empty(len(points))
     facet = numpy.empty(len(points), dtype=numpy.int64)
-    for start, stop in _passes(counts, _DEVIATION_ROWS):
+    for start, stop in _passes(counts, _NEAREST_ROWS):
         here, wide = points[start:stop], counts[start:stop]
-        groups = tree.query_ball_point(here, ball[start:stop], workers=-1,
+        groups = tree.query_ball_point(here, ball[start:stop],
                                        return_sorted=False)
         candidates = numpy.fromiter((j for g in groups for j in g), numpy.int64,
                                     int(wide.sum()))
         owner = numpy.repeat(numpy.arange(len(here)), wide)
-        near = (numpy.linalg.norm(centres[candidates] - here[owner], axis=1)
-                - reach[candidates]) <= bound[start:stop][owner]
+        offset = here[owner] - centres[candidates]
+        height = numpy.einsum("ij,ij->i", offset, normals[candidates]) ** 2
+        aside = numpy.sqrt(numpy.maximum(
+            numpy.einsum("ij,ij->i", offset, offset) - height, 0.0))
+        beyond = numpy.maximum(aside - reach[candidates], 0.0)
+        near = height + beyond ** 2 <= (
+            (bound[start:stop] + _BOUND_SLACK) ** 2)[owner]
         candidates, owner = candidates[near], owner[near]
         away = here[owner] - trimesh.triangles.closest_point(soup[candidates],
                                                              here[owner])
@@ -2333,11 +2497,10 @@ def deviation(scan, model, tolerance, *, name="deviation", thresholds=None,
     Nothing here moves the scan: aligning it is the author's decision. Load it
     where it belongs (`mesh.apply_transform`) and pass it in place.
 
-    Sized for ~200 000 scan vertices: a 120x80x20 bracket with 8 mm fillets,
-    twelve holes and 0.8 mm edge rounds (217 k facets, 0.11-70 mm) against a
-    197 600-vertex scan of its fillets took 14.2 s and 2.1 GiB on a laptop. The
-    hub is ~4x slower and a build has 300 s and 6 GiB for everything
-    (`buildproc.limits`), so past roughly half a million vertices thin the scan
+    Sized for a few hundred thousand scan vertices: an 80 mm panel (527 k
+    facets) against its 326 644-vertex scan takes 25 to 50 s and a process of
+    1 GiB. A build has 300 s and 6 GiB for everything (`buildproc.limits`), so
+    past roughly half a million vertices thin the scan
     (`scan.simplify_quadric_decimation(...)`, or a submesh of the zone); time
     grows linearly, memory only with the pass held.
 
