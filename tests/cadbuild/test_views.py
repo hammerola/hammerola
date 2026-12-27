@@ -1334,6 +1334,33 @@ def test_the_document_really_gets_shorter():
         len(json.dumps(measured_document()))
 
 
+def test_the_document_is_the_tessellators_own_export():
+    """`tessellated_document` takes the exporter's result without its JSON text,
+    so it has to stay what the exporter would have written: two leaves sharing
+    one body, a body of its own, and a leaf placed by its location."""
+    cq = pytest.importorskip("cadquery", exc_type=ImportError,
+                             reason="a real export needs the CAD kernel")
+    pytest.importorskip("ocp_tessellate", exc_type=ImportError,
+                        reason="a real export needs the tessellator")
+    from ocp_tessellate.convert import export_three_cad_viewer_js
+    from src.cadbuild.views import tessellated_document
+
+    pin = cq.Workplane("XY").cylinder(5, 1.3)
+    nodes = [{"key": key, "shape": shape, "color": color, "alpha": alpha}
+             for key, shape, color, alpha in (
+                 ("pin", pin, "#112233", 1.0),
+                 ("pin", pin.newObject([pin.val().moved(
+                     cq.Location(cq.Vector(7.1, 0, 0), cq.Vector(0, 0, 1), 30))]),
+                  "#112233", 0.5),
+                 ("lid", cq.Workplane("XY").box(3, 4, 5.3), "#c0ffee", 1.0))]
+    exported = export_three_cad_viewer_js(
+        None, *[node["shape"] for node in nodes],
+        names=[node["key"] for node in nodes],
+        colors=[node["color"] for node in nodes],
+        alphas=[node["alpha"] for node in nodes])
+    assert tessellated_document(nodes) == json.loads(exported)
+
+
 def test_a_real_export_is_a_document_the_hub_would_accept(out_dir):
     """The one test here that runs the tessellator, and the reason it exists.
 

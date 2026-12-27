@@ -226,8 +226,8 @@ REQUIRED_PATHS = [
 # --- check (f): the CAD kernel -------------------------------------------------------------
 # The imports the hub's own code makes, as (module, symbol); an empty symbol means a plain
 # `import module`. Data, so the verdict count is derived from it.
-# `ocp_tessellate.convert` is named down to the symbol because `import ocp_tessellate` alone
-# would not notice a moved exporter.
+# `ocp_tessellate.convert` is named down to the symbols the code calls because
+# `import ocp_tessellate` alone would not notice one that moved.
 # `src.cadbuild.build` pulls in the whole build half (package-relative imports, so it fails as
 # a unit if a COPY line drifts); `checklib` must resolve from /app (see checklib.py).
 # `src.cadbuild.preview_png` is not reached by `build`: it is imported lazily and a failure
@@ -237,6 +237,8 @@ REQUIRED_PATHS = [
 CAD_IMPORTS = (
     ("cadquery", ""),
     ("ocp_tessellate.convert", "export_three_cad_viewer_js"),
+    ("ocp_tessellate.convert", "tessellate_group"),
+    ("ocp_tessellate.convert", "to_ocpgroup"),
     ("trimesh", ""),
     ("src.cadbuild.build", "build"),
     ("src.cadbuild.preview_png", "render"),
