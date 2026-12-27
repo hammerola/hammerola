@@ -194,7 +194,7 @@ def build(out_dir, preview_mode="iso", force=False, baseline=None):
     # The meshes before the pictures: render_previews reads each stem's STL for
     # the footer and refuses a missing one. The pictures are drawn two phases
     # down, after the view documents exist.
-    plate = export_print_plate(prepared, out_dir)
+    plate = export_print_plate(prepared, out_dir, catalogue)
     stems = printable_keys(catalogue) + [ASSEMBLED_STEM]
     # Touching parts weld into one body when the mesh is loaded, so anything
     # holding several bodies needs its count, or its footer claims

@@ -1,8 +1,8 @@
 """The two whole-build artefacts: what goes onto the plate, and what is declared.
 
 No kernel here, and none needed — which is the whole reason this file exists.
-`print_plate_shape` picks a view and walks its objects, `export_print_plate`
-measures, writes and cleans up after itself, and `overview_meshes` and
+`print_plate_shape` picks a view and walks its objects, `export_assembled` and
+`export_print_plate` measure and write, and `overview_meshes` and
 `preview_files` turn the evidence of what was written into the two maps that
 declare it. The only caller of the export that runs the real thing is
 `tests/test_template.py`, which skips wherever the kernel does not import, so
@@ -30,13 +30,14 @@ from src.cadbuild.errors import BuildError
 from src.cadbuild.parts import RESERVED_STEMS
 from src.cadbuild.printables import overview_meshes, preview_files
 
-from fakes import Box, Mesh, Shape, Workplane, catalogue, node, part, view
+from fakes import (Box, Location, Mesh, Shape, Workplane, catalogue, node, part,
+                   view)
 
 
 class Recording(Shape):
     """A shape that writes down what is done to it, in the order it happened.
 
-    `export_print_plate` measures the plate and then meshes it, and the meshing
+    `export_assembled` measures the product and then meshes it, and the meshing
     destroys the measurement — so WHICH CAME FIRST is the fact worth holding,
     and a value cannot hold it. This can.
     """
@@ -199,68 +200,8 @@ def test_every_body_of_every_object_reaches_the_plate(glued):
     assert len(objects) == 2
 
 
-def test_the_plate_is_measured_before_it_is_meshed(exported, out_dir):
-    """`BoundingBox()` BEFORE `exportStl()`, and nothing else can tell.
-
-    exportStl meshes the shape in place, and from then on OCCT computes the
-    bounding box off the MESH — out by tenths of a millimetre on anything
-    filleted, which is the same trap `drop_mesh` exists for. Move the
-    measurement below the export and every other fact here still holds: the
-    file is written, the count is right, the meshes are dropped, and the only
-    thing that changed is a number — the one metrics.json publishes as
-    `assembly.print_bbox_mm` and `hammerola diff` prints as the plate's size.
-    So the order is what this asserts, and it is asserted here
-    because the only other caller of this function skips wherever the kernel is
-    missing.
-    """
-    calls, _ = exported
-    shape = Recording(calls, box=Box(0, 0, 0, 3, 4, 5))
-    prepared = [view(PRINT_VIEW_ID, [node("body", Workplane(shape))])]
-
-    bodies, bbox = export_print_plate(prepared, out_dir)
-
-    assert calls == ["bbox", "stl"]
-    # Measured off the plate itself, not off some other shape in the view.
-    assert (bbox.xlen, bbox.ylen, bbox.zlen) == (3, 4, 5)
-    assert bodies == 1
-    # And written under the one name this whole change turns on: `build`
-    # declares `print.stl`, and `render_previews` makes the picture from it.
-    assert [path.name for path in out_dir.iterdir()] == ["print.stl"]
-
-
-def test_every_object_on_the_plate_has_its_mesh_dropped(exported, out_dir):
-    """One missed object and a later measurement is quietly off.
-
-    The triangulation is left on shapes the MODEL still owns, and `drop_mesh`
-    cleans the bodies of the object it is handed and no others — so an object
-    skipped here keeps its mesh, and whatever measures a bounding box afterwards
-    (checks(), the metrics) measures the mesh rather than the geometry. What
-    comes back is INFLATED by an amount that follows the export's deflection,
-    which reads as a real measurement and not as a fault.
-
-    This is what holds the loop to being a loop. A `.moved()` or `.located()`
-    copy shares its triangulation through the TShape, so cleaning one object
-    can look like it cleaned the others; a `.translate()` copy carries a TShape
-    of its own and would keep its mesh. Both objects below arrive separately,
-    so a call on the first alone leaves the second dirty and this goes red.
-    """
-    calls, dropped = exported
-    single = Workplane(Recording(calls))
-    # Built with .add(): one object the model handed over, two solids in it.
-    pair = Workplane(Recording(calls), Recording(calls))
-    prepared = [view(PRINT_VIEW_ID, [node("single", single), node("pair", pair)])]
-
-    bodies, _ = export_print_plate(prepared, out_dir)
-
-    assert dropped == [single, pair]
-    # Bodies, not objects: the picture's footer would otherwise claim a
-    # two-solid plate is watertight.
-    assert bodies == 3
-
-
 def test_the_assembly_is_measured_before_it_is_meshed(exported, out_dir):
-    """The same order as the plate's, on the other export, and for the same
-    reason it is worth a test of its own.
+    """`BoundingBox()` BEFORE `exportStl()`, and nothing else can tell.
 
     `assembly.bbox_mm` is how big the product is, and exportStl meshes the
     shape in place — so a `BoundingBox()` moved below the export answers the box
@@ -274,13 +215,45 @@ def test_the_assembly_is_measured_before_it_is_meshed(exported, out_dir):
     prepared = [view(ASSEMBLED_VIEW_ID, [node("body", Workplane(shape))])]
 
     parts, bbox = export_assembled(prepared, out_dir,
-                                   catalogue(body="printable"))
+                                   catalogue(body="hardware"))
 
     assert calls == ["bbox", "stl"]
     # Measured off the assembly itself, not off some other shape in the view.
     assert (bbox.xlen, bbox.ylen, bbox.zlen) == (30, 40, 50)
     assert parts == 1
     assert [path.name for path in out_dir.iterdir()] == [f"{ASSEMBLED_STEM}.stl"]
+
+
+def test_every_object_the_assembly_meshed_has_its_mesh_dropped(exported, out_dir):
+    """One missed object and a later measurement is quietly off.
+
+    The triangulation is left on shapes the MODEL still owns, and `drop_mesh`
+    cleans the bodies of the object it is handed and no others — so an object
+    skipped here keeps its mesh, and whatever measures a bounding box afterwards
+    measures the mesh rather than the geometry. What comes back is INFLATED by an
+    amount that follows the export's deflection, which reads as a real
+    measurement and not as a fault.
+
+    This is what holds the loop to being a loop. A `.moved()` or `.located()`
+    copy shares its triangulation through the TShape, so cleaning one object
+    can look like it cleaned the others; a `.translate()` copy carries a TShape
+    of its own and would keep its mesh. Both objects below arrive separately,
+    so a call on the first alone leaves the second dirty and this goes red.
+    """
+    calls, dropped = exported
+    single = Workplane(Recording(calls))
+    # Built with .add(): one object the model handed over, two solids in it.
+    pair = Workplane(Recording(calls), Recording(calls))
+    prepared = [view(ASSEMBLED_VIEW_ID,
+                     [node("single", single), node("pair", pair)])]
+
+    parts, _ = export_assembled(prepared, out_dir,
+                                catalogue(single="hardware", pair="hardware"))
+
+    assert dropped == [single, pair]
+    # Bodies, not objects: the picture's footer would otherwise claim a
+    # two-solid assembly is watertight.
+    assert parts == 3
 
 
 def test_the_scenery_is_in_the_file_and_out_of_the_measurement(exported, out_dir):
@@ -301,7 +274,7 @@ def test_the_scenery_is_in_the_file_and_out_of_the_measurement(exported, out_dir
                                          node("wall", Workplane(wall))])]
 
     parts, bbox = export_assembled(prepared, out_dir,
-                                   catalogue(body="printable", wall="mock"))
+                                   catalogue(body="hardware", wall="mock"))
 
     assert (bbox.xlen, bbox.ylen, bbox.zlen) == (30, 40, 50)
     # Both bodies went into the file, and the count is what the picture's footer
@@ -325,6 +298,13 @@ def triangles_in(path):
     return len(trimesh.load(str(path), force="mesh").faces)
 
 
+def bounds_in(path):
+    """The low corner's coordinates and then the high one's."""
+    import trimesh
+    low, high = trimesh.load(str(path), force="mesh").bounds.tolist()
+    return low + high
+
+
 class Meshing(Recording):
     """A solid whose `exportStl` writes what the kernel would: a real STL (a box,
     twelve triangles), which the meshes are then added to."""
@@ -344,7 +324,7 @@ def test_a_mesh_leaf_is_written_into_the_file_after_the_solids(exported, out_dir
 
     parts, bbox = export_assembled(
         prepared, out_dir,
-        catalogue(body="printable", scan=("printable", box_mesh())))
+        catalogue(body="hardware", scan=("printable", box_mesh())))
 
     assert calls == ["bbox", "stl"]
     assert triangles_in(out_dir / f"{ASSEMBLED_STEM}.stl") == 24
@@ -362,11 +342,66 @@ def test_a_mesh_mock_is_in_the_file_and_out_of_the_measurement(exported, out_dir
 
     parts, bbox = export_assembled(
         prepared, out_dir,
-        catalogue(body="printable", scan=("mock", box_mesh())))
+        catalogue(body="hardware", scan=("mock", box_mesh())))
 
     assert triangles_in(out_dir / f"{ASSEMBLED_STEM}.stl") == 24
     assert parts == 2
     assert (bbox.xlen, bbox.ylen, bbox.zlen) == (30, 40, 50)
+
+
+@pytest.mark.parametrize("key, deformed", [
+    ("screw", None), ("body", "clamped round the pipe")])
+def test_a_printable_in_the_assembly_is_its_own_file_put_in_place(
+        exported, out_dir, key, deformed):
+    """The part's `<key>.stl` stands wherever the view has the part, and the
+    kernel meshes only what has no file: the hardware, and a leaf that is a
+    different shape in place, which the part's file does not hold."""
+    calls, dropped = exported
+    box_mesh().export(str(out_dir / "body.stl"), file_type="stl")
+    filed = Workplane(Recording(calls))
+    meshed = Workplane(Meshing(calls))
+    prepared = [view(ASSEMBLED_VIEW_ID, [
+        node("body", filed, at=Location(50.0)),
+        node("body", filed, at=Location(0.0, 0.0, 70.0)),
+        node(key, meshed, deformed=deformed)])]
+
+    parts, _ = export_assembled(
+        prepared, out_dir, catalogue(body="printable", screw="mock"))
+
+    assert calls.count("stl") == 1 and dropped == [meshed]
+    assert parts == 3
+    stl = out_dir / f"{ASSEMBLED_STEM}.stl"
+    assert triangles_in(stl) == 36
+    assert bounds_in(stl) == pytest.approx([-1, -1, -1, 51, 1, 71])
+
+
+@pytest.mark.parametrize("export, vid", [
+    (export_assembled, ASSEMBLED_VIEW_ID), (export_print_plate, PRINT_VIEW_ID)])
+def test_a_part_of_several_bodies_is_whole_in_the_glued_files(
+        monkeypatch, exported, out_dir, export, vid):
+    """Such a part's own file holds its first body only, so the kernel meshes
+    the part here, all of it. The count above one is how the author of the
+    model learns that the part was never fused."""
+    calls, dropped = exported
+    glued = []
+
+    class Compound:
+        @staticmethod
+        def makeCompound(shapes):
+            glued.append(list(shapes))
+            return Meshing(calls)
+
+    plant_cadquery(monkeypatch, Compound)
+    box_mesh(size=1.0).export(str(out_dir / "pair.stl"), file_type="stl")
+    first, second = Recording(calls), Recording(calls)
+    pair = Workplane(first, second)
+
+    count, _ = export([view(vid, [node("pair", pair)])], out_dir,
+                      catalogue(pair="printable"))
+
+    assert count == 2 and dropped == [pair]
+    assert glued[-1] == [first, second]
+    assert bounds_in(out_dir / f"{vid}.stl") == pytest.approx([-1] * 3 + [1] * 3)
 
 
 def refusing_compound(monkeypatch):
@@ -387,7 +422,7 @@ def test_a_view_of_meshes_alone_is_written_without_a_compound(monkeypatch,
     read = catalogue(scan=("printable", box_mesh()))
 
     parts, bbox = export_assembled(prepared, out_dir, read)
-    bodies, plate_bbox = export_print_plate(prepared, out_dir)
+    bodies, plate_bbox = export_print_plate(prepared, out_dir, read)
 
     assert (parts, bodies) == (1, 1)
     assert (bbox.xlen, bbox.ylen, bbox.zlen) == (2, 2, 2)
@@ -396,17 +431,26 @@ def test_a_view_of_meshes_alone_is_written_without_a_compound(monkeypatch,
     assert triangles_in(out_dir / f"{PRINT_VIEW_ID}.stl") == 12
 
 
-def test_the_plate_holds_its_meshes_and_measures_them(exported, out_dir):
-    calls, _ = exported
+def test_the_plate_is_the_parts_files_laid_out_and_nothing_is_meshed(exported,
+                                                                     out_dir):
+    """Every solid on a bed stands as the catalogue holds it, so the bed is made
+    of the meshes the parts' own downloads hold; its size is still the solids'."""
+    calls, dropped = exported
+    box_mesh().export(str(out_dir / "body.stl"), file_type="stl")
     solid = Meshing(calls, box=Box(0, 0, 0, 30, 40, 50))
-    prepared = [view(PRINT_VIEW_ID, [node("body", Workplane(solid)),
-                                     node("scan", box_mesh(x=100.0))])]
+    prepared = [view(PRINT_VIEW_ID, [
+        node("body", Workplane(solid), at=Location(50.0)),
+        node("scan", box_mesh(x=100.0))])]
 
-    bodies, bbox = export_print_plate(prepared, out_dir)
+    bodies, bbox = export_print_plate(prepared, out_dir,
+                                      catalogue(body="printable", scan=("printable", box_mesh())))
 
+    assert calls == ["bbox"] and dropped == []
     assert bodies == 2
     assert (bbox.xlen, bbox.ylen, bbox.zlen) == (101, 41, 51)
-    assert triangles_in(out_dir / f"{PRINT_VIEW_ID}.stl") == 24
+    stl = out_dir / f"{PRINT_VIEW_ID}.stl"
+    assert triangles_in(stl) == 24
+    assert bounds_in(stl) == pytest.approx([49, -1, -1, 101, 1, 1])
 
 
 def test_a_view_of_nothing_but_scenery_has_no_product_to_measure(exported,
@@ -436,7 +480,8 @@ def test_a_view_of_nothing_but_scenery_has_no_product_to_measure(exported,
     assert [path.name for path in out_dir.iterdir()] == [f"{ASSEMBLED_STEM}.stl"]
 
 
-def test_a_plate_whose_export_wrote_no_file_is_a_build_error(exported, out_dir):
+def test_an_assembly_whose_export_wrote_no_file_is_a_build_error(exported,
+                                                                 out_dir):
     """An export that returns without writing must not pass for a success.
 
     Everything downstream believes the file exists: `render_previews` reads it
@@ -450,10 +495,11 @@ def test_a_plate_whose_export_wrote_no_file_is_a_build_error(exported, out_dir):
         def exportStl(self, path, **kwargs):
             self.calls.append("stl")
 
-    prepared = [view(PRINT_VIEW_ID, [node("body", Workplane(Silent(calls)))])]
+    prepared = [view(ASSEMBLED_VIEW_ID,
+                     [node("body", Workplane(Silent(calls)))])]
     with pytest.raises(BuildError) as exc:
-        export_print_plate(prepared, out_dir)
-    assert "print.stl was not written" in str(exc.value)
+        export_assembled(prepared, out_dir, catalogue(body="hardware"))
+    assert "assembled.stl was not written" in str(exc.value)
     # Raised before the cleanup, so nothing claims to have tidied up after a
     # mesh that was never made.
     assert dropped == []
@@ -589,7 +635,7 @@ def test_a_build_with_no_print_view_writes_nothing_at_all(out_dir):
     test is written on a python that has neither planted.
     """
     prepared = [view(ASSEMBLED_VIEW_ID, [node("body", part())])]
-    assert export_print_plate(prepared, out_dir) is None
+    assert export_print_plate(prepared, out_dir, {}) is None
     assert list(out_dir.iterdir()) == []
 
 

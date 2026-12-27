@@ -109,15 +109,19 @@ FACING_TOL = 1e-3
 FRAGMENT_BUDGET = 250_000
 
 
-def load_mesh(path):
+def load_mesh(path, weld=True):
     """Load an STL through trimesh, refusing the ways it can be empty.
 
     Same guards as the skill's mesh_io.load_mesh, and for the same reason: the
     tessellator emits zero-area triangles at the poles of spherical faces, and
     their zero-length edges make a closed mesh read as open.
+
+    `weld` merges the vertices the triangles share, which only the questions
+    whether the mesh is closed and how many bodies it has need; without it a
+    large file loads in a fraction of the time.
     """
     try:
-        mesh = trimesh.load(path, force="mesh")
+        mesh = trimesh.load(path, force="mesh", process=weld)
     except Exception as exc:
         raise ValueError(f"failed to load {path}: {exc}") from exc
     if not hasattr(mesh, "vertices") or len(mesh.vertices) == 0:
@@ -127,7 +131,8 @@ def load_mesh(path):
     if not np.isfinite(mesh.vertices).all():
         raise ValueError(f"{path} has non-finite vertex coordinates (NaN or inf)")
     mesh.update_faces(mesh.nondegenerate_faces())
-    mesh.merge_vertices()
+    if weld:
+        mesh.merge_vertices()
     return mesh
 
 
@@ -671,7 +676,9 @@ def render(stl_path, output_path, views="iso", title=None, subtitle=None,
     `views="multi"` it is the first tile, the isometric one (MULTI_VIEWS opens
     on ISO_VIEW's angle).
     """
-    mesh = load_mesh(stl_path)
+    # Several parts drawn from a scene take only the box, the volume and the
+    # triangle count from the file (`_info_lines`).
+    mesh = load_mesh(stl_path, weld=not (scene and parts and parts > 1))
     drawn = (load_scene(scene) if scene else
              [{"vertices": np.asarray(mesh.vertices, dtype=np.float64),
                "faces": np.asarray(mesh.faces, dtype=np.int64),
