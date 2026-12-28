@@ -23,7 +23,7 @@ import {
 } from '../src/viewport/joints.js'
 import * as THREE from '../../static/_v/three.module.js'
 import { makeComponent, replaceState } from './component.js'
-import { texts } from './eltree.js'
+import { collect, texts } from './eltree.js'
 
 const RADIANS = Math.PI / 180
 
@@ -255,6 +255,22 @@ describe('the motion row', () => {
     const drawn = texts(c.render())
     expect(drawn).toContain('motion')
     for (const label of ['hinge', 'drawer', 'open', 'Reset']) expect(drawn).toContain(label)
+  })
+
+  it('holds the slider itself when the view has one joint', () => {
+    const { c, el } = page()
+    // The popover's sliders are drawn too, shut or open, so the row's is the
+    // one named by its joint.
+    const inRow = () => collect(c.render(), (node) => (
+      node.type === 'input' && node.props['aria-label'] ? node : undefined))
+    c.onModel({ view: 'assembled', tree: TREE, live: false, joints: [HINGE, DRAWER], poses: POSES })
+    expect(inRow()).toEqual([])
+
+    c.onModel({ view: 'apart', tree: TREE, live: false, joints: [EXPLODE], poses: [] })
+    expect(inRow().map((node) => node.props['aria-label'])).toEqual(['explode'])
+    inRow()[0].props.onChange({ target: { value: '24.6' } })
+    expect(el.setJoints).toHaveBeenLastCalledWith({ explode: 24.6 })
+    expect(inRow()[0].props.value).toBe(24.6)
   })
 
   it('hands a slider, a pose and Reset to the viewport, and drops the measurement', () => {

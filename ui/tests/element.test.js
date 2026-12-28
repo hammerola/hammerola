@@ -115,7 +115,7 @@ import { loadMeshoptDecoder, loadViewerLibrary } from '../src/viewport/library.j
 import {
   applyGhost, applyHidden, applySelected, paintCutFaces, reconcileMoves, restageMoves,
 } from '../src/viewport/parts.js'
-import { applySection, suspendSectionCut } from '../src/viewport/section.js'
+import { applySection, restoreSection, suspendSectionCut } from '../src/viewport/section.js'
 import { GHOST_OPACITY, STUDIO_GHOST_OPACITY } from '../src/viewport/options.js'
 import { RESIZE_MS } from '../src/viewport/sizing.js'
 import * as THREE from '../../static/_v/three.module.js'
@@ -2000,6 +2000,23 @@ describe('the overlay laid over the model', () => {
     // difference — `onModel` drops the measurement and the drag on a model
     // event and must not on this one.
     expect(model_.detail.restage).toBe(true)
+  })
+
+  it('says whether a section plane stands in the scene it has drawn', async () => {
+    const { vp } = staging()
+    const said = () => vp.dispatchEvent.mock.calls.map(([event]) => event)
+      .filter((event) => event.type === EVENT_MODEL).at(-1).detail.section
+    await vp.show(model(), { view: 'a', token: 0 })
+    expect(said()).toBe(false)
+
+    // A live swap lays the plane again, and another view starts without it.
+    restoreSection.mockImplementationOnce(() => {
+      vp.sectionSeed = { normal: [0, 0, -1], point: [0, 0, 0] }
+    })
+    await vp.setOverlay([body('result')])
+    expect(said()).toBe(true)
+    await vp.show(model(), { view: 'b', token: 0 })
+    expect(said()).toBe(false)
   })
 
   it('does not say re-stage about a load, which is where the chips are right to go', async () => {

@@ -987,19 +987,64 @@ describe('the section row\'s context menu', () => {
   })
 
   it('and leaves the page where the row\'s own name leaves it', () => {
-    // The two doors held equal. `openSecPop` is `stop()`-wrapped for a DOM event
-    // a menu item does not have, so the menu spells the write out a second time,
+    // The two doors held equal. `secNameClick` also picks a face where there is
+    // no plane, so the menu spells the write out a second time,
     // and a field added to one would not reach the other. The whole page is
     // compared, not one flag.
     const viaMenu = component(THREE_PINS, CUT)
     openSecMenu(viaMenu).menuItems.find((m) => m.label === 'Edit').onClick(click)
 
     const viaName = component(THREE_PINS, CUT)
-    viaName.computed().openSecPop(click)
+    viaName.computed().secNameClick(click)
 
     // `menu` aside: the menu item closes the menu it was clicked in, which the
     // row's name never opened. Everything else has to agree.
     expect({ ...viaMenu.state, menu: null }).toEqual({ ...viaName.state, menu: null })
+  })
+
+  it('goes straight to picking a face from the row while there is no plane', () => {
+    for (const door of ['secNameClick', 'secEyeClick']) {
+      const c = component(THREE_PINS)
+      c.computed()[door](click)
+      expect(c.state.tool, door).toBe('cut')
+      expect(c.state.secPop, door).toBe(false)
+      expect(c.state.secOn, door).toBe(false)
+    }
+  })
+
+  it('opens the popover from the row\'s name once a plane is there, or while picking', () => {
+    // The second is a plane the rings have turned off its face and the eye has
+    // hidden: it names no face, and it is still there.
+    for (const state of [CUT, { secRange: [-30, 30] }, { tool: 'cut' }]) {
+      const c = component(THREE_PINS, state)
+      c.computed().secNameClick(click)
+      expect(c.state.secPop, JSON.stringify(state)).toBe(true)
+    }
+    // And its eye brings that plane back instead of asking for another.
+    const c = component(THREE_PINS, { secRange: [-30, 30] })
+    c.computed().secEyeClick(click)
+    expect(c.state.secOn).toBe(true)
+    expect(c.state.tool).toBeNull()
+
+    // A plane put away with Delete or reset is gone: the next click picks.
+    c.computed().resetSec(click)
+    c.computed().secNameClick(click)
+    expect(c.state.tool).toBe('cut')
+    expect(c.state.secPop).toBe(false)
+  })
+
+  it('picks again after a view that came up without the plane, and keeps one that stands', () => {
+    const tree = model([leaf('pin', 'pin')])
+    const kept = component(THREE_PINS, CUT)
+    kept.onModel({ tree, view: 'assembled', live: true, section: true })
+    expect(kept.state).toMatchObject(CUT)
+
+    const c = component(THREE_PINS, CUT)
+    c.onModel({ tree, view: 'exploded', live: false, section: false })
+    expect(c.state.secOn).toBe(false)
+    c.computed().secNameClick(click)
+    expect(c.state.tool).toBe('cut')
+    expect(c.state.secPop).toBe(false)
   })
 
   it('clears the section on Delete, exactly as the popover\'s reset does', () => {
@@ -1065,11 +1110,11 @@ describe('the section row\'s context menu', () => {
     expect(c.sync).not.toHaveBeenCalled()
   })
 
-  it('counts a plane, an offset and a flip each on their own', () => {
-    // Four fields, four ways to have something to clear. A check written on one
-    // of them passes on the state the other three describe.
+  it('counts a plane, an offset, a flip and a range each on their own', () => {
+    // Each field is a way to have something to clear. A check written on one
+    // of them passes on the state the others describe.
     for (const set of [{ secOn: true }, { secFace: 'pin' },
-                       { secOff: -2 }, { secFlip: true }]) {
+                       { secOff: -2 }, { secFlip: true }, { secRange: [-30, 30] }]) {
       const c = component(THREE_PINS, set)
       expect(openSecMenu(c).menuItems.map((m) => m.label),
              JSON.stringify(set)).toEqual(['Edit', 'Delete'])

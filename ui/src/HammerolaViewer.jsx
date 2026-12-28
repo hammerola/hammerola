@@ -414,6 +414,9 @@ function snapsKept(steps, doc) {
   return kept;
 }
 
+/** The state's section fields with no plane laid. */
+const NO_SECTION = { secOn: false, secFace: null, secOff: 0, secFlip: false, secRange: null };
+
 /**
  * The joints of the view a model event has just drawn, and the value each one
  * stands at: `{view, joints, poses, values}`, or null for a view with none (no
@@ -2166,7 +2169,7 @@ export default class HammerolaViewer extends React.Component {
       && Number.isFinite(range[0]) && Number.isFinite(range[1])
       && s.secOff >= range[0] && s.secOff <= range[1];
     if (keepView && admits) return null;
-    return { secOn: false, secOff: 0, secFlip: false, secFace: null, secRange: null };
+    return NO_SECTION;
   }
 
   /** The NAMES behind a list of leaf ids, in the tree on screen right now. */
@@ -2627,6 +2630,8 @@ export default class HammerolaViewer extends React.Component {
       // A view without joints has no motion row, so its popover cannot stay
       // open behind it and reappear on the way back.
       motionPop: d.restage || motionFor(d, s.motion) ? s.motionPop : false,
+      // A scene that came up without a plane: the section row starts over.
+      ...(d.section === false ? NO_SECTION : null),
       ...(rejoined || null),
     }), () => {
       // Not on a live one: `home` is the frame the library fitted, and a live
@@ -5228,6 +5233,7 @@ export default class HammerolaViewer extends React.Component {
     const motionRows = motion ? motion.joints.map((joint) => {
       const [lo, hi] = joint.limits;
       const value = motion.values[joint.id];
+      const shown = (at) => `${at.toFixed(1)}${{ revolute: '°', explode: ' %' }[joint.type] ?? ' mm'}`;
       return {
         key: joint.id,
         label: joint.id,
@@ -5237,7 +5243,10 @@ export default class HammerolaViewer extends React.Component {
         // very positions a pose and `sweep` stand at.
         step: 'any',
         value,
-        valueLabel: `${value.toFixed(1)}${{ revolute: '°', explode: ' %' }[joint.type] ?? ' mm'}`,
+        valueLabel: shown(value),
+        // The width of the longest value, so the row in the tree keeps its size
+        // while the slider moves.
+        valueWidth: `${Math.max(shown(lo).length, shown(hi).length)}ch`,
         onChange: (e) => this.setJointValues({
           ...motion.values, [joint.id]: parseFloat(e.target.value) }),
       };
@@ -5285,15 +5294,21 @@ export default class HammerolaViewer extends React.Component {
       },
     });
 
+    // Whether a plane has been laid on a face. The range arrives with the plane
+    // (the FACE handler) and goes with it (`NO_SECTION`), so it also answers for
+    // a plane the eye has hidden and for one the rings have turned off its face.
+    const secPlaced = Array.isArray(s.secRange);
+    const pickFace = () => {
+      this.set({ tool: 'cut', secPop: false });
+      this.toast('Click a face — the plane will sit on it');
+    };
+
     // ONE RESET BEHIND TWO DOORS — the section popover's `reset` button and the
-    // row menu's Delete. They are one closure and not two copies of the same
-    // four fields, because the fields are not the whole of it: the `__resetCut`
-    // beside them is what tells the viewport to drop the plane as well
-    // (`element.js`), and a copy that lost it would leave the cut on screen
-    // while every field on this side read as cleared.
-    const clearSection = () => this.set(
-      { secOn: false, secFace: null, secOff: 0, secFlip: false },
-      { __resetCut: true });
+    // row menu's Delete. They are one closure, because the fields are not the
+    // whole of it: the `__resetCut` beside them is what tells the viewport to
+    // drop the plane as well (`element.js`), and a copy that lost it would leave
+    // the cut on screen while every field on this side read as cleared.
+    const clearSection = () => this.set(NO_SECTION, { __resetCut: true });
 
     // The only question the narrow layout asks; every answer depending on it is
     // baked into a style string below rather than branched on in `render()`,
@@ -5484,7 +5499,9 @@ export default class HammerolaViewer extends React.Component {
       // panel: a panel in the page's column takes height from the canvas, so
       // every press and release of the hold key would resize the model.
       secRowStyle: HOLDABLE + 'flex:none;display:inline-flex;align-items:center;gap:7px;margin:0 0 3px;padding:4px 8px;border-radius:5px;border:1px solid ' + (cutOn ? 'var(--accent-line);background:var(--accent-bg-soft)' : 'transparent;background:var(--float-bg-soft)'),
-      secEyeClick: stop(() => this.set({ secOn: !s.secOn })),
+      // Turning the section on with no plane laid yet asks for the face, as a
+      // click on the row's name does: without a plane there is nothing to show.
+      secEyeClick: stop(() => (s.secOn || secPlaced ? this.set({ secOn: !s.secOn }) : pickFace())),
       // THE SAME GESTURE THE PARTS BELOW ANSWER TO, on the row above them: a
       // right-click here opens the one shared menu under `SECTION_ROW`, where
       // `menuItems` has the cut's own two items waiting. `menuAt` and not a
@@ -5497,9 +5514,12 @@ export default class HammerolaViewer extends React.Component {
       }),
       secEyeOuter: eyeOuter(cutOn ? 'on' : 'off'), secEyeDot: eyeDot(cutOn ? 'on' : 'off'),
       secSub: s.held ? `held · ${HOLD_KEY_LABEL}` : secSub,
-      // One of the two popovers of the rows above the tree at a time: they open
-      // at the same corner.
-      openSecPop: stop(() => this.setState({ secPop: true, motionPop: false })),
+      // The row's name and its subtitle: with no plane they go straight to
+      // picking a face; with a plane, or a second time while picking, they open
+      // the popover. One of the two popovers of the rows above the tree at a
+      // time: they open at the same corner.
+      secNameClick: stop(() => (secPlaced || s.tool === 'cut'
+        ? this.setState({ secPop: true, motionPop: false }) : pickFace())),
       closeSecPop: stop(() => this.setState({ secPop: false })),
       // Clamped to the screen: at `left:278px` and 270px wide, the close cross
       // sits past 540px, off a phone screen. `rootClick` does not clear this
@@ -5510,7 +5530,7 @@ export default class HammerolaViewer extends React.Component {
       secPopStyle: popover({
         narrow, anchor: 'left:278px;top:52px', width: '270px', radius: '10px',
         pad: '13px 14px', z: 15, open: s.secPop }),
-      pickFace: stop(() => { this.set({ tool: 'cut', secPop: false }); this.toast('Click a face — the plane will sit on it'); }),
+      pickFace: stop(pickFace),
       pickFaceStyle: `padding:7px;text-align:center;border-radius:6px;font:600 11.5px ${MONO};cursor:pointer;` + (s.tool === 'cut' ? 'background:var(--accent-bg);color:var(--accent-text);border:1px solid var(--accent-line)' : ON_ACCENT_EDGE),
       pickFaceText: s.tool === 'cut' ? 'now click a face on the model…' : (s.secFace ? 'pick another face' : 'pick a face to place the plane'),
       secOff: s.secOff, secMin: secRange[0], secMax: secRange[1],
@@ -5530,6 +5550,9 @@ export default class HammerolaViewer extends React.Component {
       motionShown: !!motion,
       motionRowStyle: 'flex:none;display:inline-flex;align-items:center;gap:7px;margin:0 0 3px;padding:4px 8px;border-radius:5px;border:1px solid ' + (posedNow ? 'var(--accent-line);background:var(--accent-bg-soft)' : 'transparent;background:var(--float-bg-soft)'),
       motionSub: posedNow ? 'moved' : 'rest',
+      // The joint of a view that has just one: the row holds its slider, so
+      // moving it takes no popover.
+      motionOnly: motionRows.length === 1 ? motionRows[0] : null,
       // The switch in the slot the section row keeps its eye in, drawn like
       // that eye: on, a press on a moving part drags it; off, it turns the view.
       motionDragClick: stop(() => this.set({ jointDrag: !s.jointDrag })),
@@ -5537,9 +5560,10 @@ export default class HammerolaViewer extends React.Component {
       motionDragDot: eyeDot(s.jointDrag ? 'on' : 'off'),
       openMotionPop: stop(() => this.setState({ motionPop: true, secPop: false })),
       closeMotionPop: stop(() => this.setState({ motionPop: false })),
-      // The section popover's recipe, one row lower.
+      // The section popover's recipe, under the motion row: with one joint's
+      // slider in it the row reaches past the popover's left edge.
       motionPopStyle: popover({
-        narrow, anchor: 'left:278px;top:80px', width: '270px', radius: '10px',
+        narrow, anchor: 'left:278px;top:96px', width: '270px', radius: '10px',
         pad: '13px 14px', z: 15, open: s.motionPop && !!motion }),
       motionRows,
       motionPills,
@@ -5788,20 +5812,32 @@ export default class HammerolaViewer extends React.Component {
                     <span style={css(v.secEyeOuter)}><span style={css(v.secEyeDot)} /></span>
                   </div>
                   <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--text-soft)" strokeWidth="1.4" style={{ flex: 'none' }}><rect x="2" y="2" width="12" height="12" rx="1" /><path d="M2 14L14 2" /></svg>
-                  <span onClick={v.openSecPop} style={css(`font:600 12px ${MONO};color:var(--text);cursor:pointer;white-space:nowrap`)}>section</span>
-                  <span onClick={v.openSecPop} style={css(`font:400 10.5px ${MONO};color:var(--text-muted);cursor:pointer;white-space:nowrap;padding-right:2px`)}>{v.secSub}</span>
+                  <span onClick={v.secNameClick} style={css(`font:600 12px ${MONO};color:var(--text);cursor:pointer;white-space:nowrap`)}>section</span>
+                  <span onClick={v.secNameClick} style={css(`font:400 10.5px ${MONO};color:var(--text-muted);cursor:pointer;white-space:nowrap;padding-right:2px`)}>{v.secSub}</span>
                 </div>
 
                 {/* The joints of the view. In the eye's slot, under the
-                    section's, the switch for dragging moving parts. */}
+                    section's, the switch for dragging moving parts. A view
+                    with one joint has that joint's name, slider and value in
+                    the row; the name opens the popover, which holds the poses
+                    and Reset. */}
                 {v.motionShown && (
                   <div style={css(v.motionRowStyle)}>
                     <div onClick={v.motionDragClick} title="drag moving parts with the mouse" style={css('width:24px;flex:none;display:flex;justify-content:center;cursor:pointer;padding:2px 0')}>
                       <span style={css(v.motionDragOuter)}><span style={css(v.motionDragDot)} /></span>
                     </div>
                     <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--text-soft)" strokeWidth="1.4" style={{ flex: 'none' }}><circle cx="8" cy="8" r="1.6" /><path d="M8 8L14 4" /><path d="M2.5 8a5.5 5.5 0 0 1 11 0" /></svg>
-                    <span onClick={v.openMotionPop} style={css(`font:600 12px ${MONO};color:var(--text);cursor:pointer;white-space:nowrap`)}>motion</span>
-                    <span onClick={v.openMotionPop} style={css(`font:400 10.5px ${MONO};color:var(--text-muted);cursor:pointer;white-space:nowrap;padding-right:2px`)}>{v.motionSub}</span>
+                    <span onClick={v.openMotionPop} style={css(`font:600 12px ${MONO};color:var(--text);cursor:pointer;white-space:nowrap`)}>{v.motionOnly ? v.motionOnly.label : 'motion'}</span>
+                    {v.motionOnly ? (
+                      <>
+                        <input type="range" min={v.motionOnly.min} max={v.motionOnly.max} step={v.motionOnly.step}
+                               value={v.motionOnly.value} onChange={v.motionOnly.onChange} aria-label={v.motionOnly.label}
+                               style={css('width:130px;flex:none;margin:0;accent-color:var(--accent)')} />
+                        <span style={css(`font:400 10.5px ${MONO};color:var(--text-muted);white-space:nowrap;text-align:right;padding-right:2px;min-width:${v.motionOnly.valueWidth}`)}>{v.motionOnly.valueLabel}</span>
+                      </>
+                    ) : (
+                      <span onClick={v.openMotionPop} style={css(`font:400 10.5px ${MONO};color:var(--text-muted);cursor:pointer;white-space:nowrap;padding-right:2px`)}>{v.motionSub}</span>
+                    )}
                   </div>
                 )}
 
