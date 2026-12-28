@@ -64,10 +64,12 @@
 //     swipe does (`touch`);
 //   * a row under the pointer lights its parts; a click on a row, not on a
 //     designator, a datasheet or a checkbox, selects it, a second click puts it
-//     out. A click on a part in a picture selects the row that holds it as the
-//     table is searched, filtered and grouped now, the smallest box first where
-//     boxes overlap, and scrolls it into view; a
-//     click on no part of a row shown puts the selection out;
+//     out. A row picked so brings to its parts a magnified picture that does
+//     not show all of them on its side (`viewHolding`). A click on a part in a
+//     picture selects the row that holds it as the table is searched, filtered
+//     and grouped now, the smallest box first where boxes overlap, and scrolls
+//     it into view, the picture staying where it is under the pointer; a click
+//     on no part of a row shown puts the selection out;
 //   * the Sourced and Placed columns first, a checkbox each, their heads plain.
 //     A row's box is checked when all its parts are, half-checked when some
 //     are, and a click ticks all of them or none. The ticks are this browser's,
@@ -79,7 +81,7 @@ import React from 'react';
 import { wheelMove } from './gerber.js';
 import {
   amountText, BOM_COLUMNS, BOM_SORT, bomFilters, boardPoint, bomParts, bomTable, bomTotal, entryOrder, fingersMove,
-  insideOutline, NO_FILTER, nextSort, partLooks, pictureSize, pictureView, sumText, WHOLE,
+  insideOutline, NO_FILTER, nextSort, partLooks, pictureSize, pictureView, sumText, viewHolding, WHOLE,
 } from './kicadbom.js';
 import { datasheetDocument } from './kicadsheets.js';
 import { HOLD_PX } from './longpress.js';
@@ -435,10 +437,29 @@ export default class BomView extends React.Component {
   }
 
   /** A click at a row `key`, outside its designators, its datasheet and its
-   *  checkboxes: the row selected, or put out where it was. */
+   *  checkboxes: the row selected and its parts shown (`showSelected`), or put
+   *  out where it was. */
   pickRow(key, event) {
     if (event.target.closest('[data-ref], [data-doc], a, input')) return;
-    this.setState({ selected: this.state.selected === key ? null : key });
+    this.setState({ selected: this.state.selected === key ? null : key }, () => this.showSelected());
+  }
+
+  /** Each picture moved to the selected row's parts on its side, where it does
+   *  not show them all (`viewHolding`). */
+  showSelected() {
+    const looks = this.looks();
+    for (const [name, bottom] of SIDES) {
+      const overlay = this.overlays[name];
+      const affine = this.affines[name];
+      if (!overlay || !affine) continue;
+      const [a, b, c, d, e, f] = affine;
+      const corners = this.boxes.filter((box) => box.bottom === bottom && looks.get(box.reference) === 'selected')
+        .flatMap((box) => box.outline.map(([x, y]) => [a * x + c * y + e, b * x + d * y + f]));
+      const view = viewHolding(this.views[name], corners, overlay.clientWidth, overlay.clientHeight);
+      if (view === this.views[name]) continue;
+      this.views[name] = view;
+      this.drawPicture(name);
+    }
   }
 
   /** A click on the picture of side `name`: the row holding the smallest box

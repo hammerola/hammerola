@@ -11,7 +11,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import BomView from '../src/BomView.jsx'
 import {
   amountText, boardPoint, BOM_SORT, bomFilters, bomParts, bomTable, bomTotal, compareValues, entryOrder, insideOutline,
-  NO_FILTER, partPackage, partType, pictureSize, priceOf, valueMagnitude,
+  NO_FILTER, partPackage, partType, pictureSize, priceOf, valueMagnitude, viewHolding,
 } from '../src/kicadbom.js'
 import { collect, texts } from './eltree.js'
 
@@ -455,6 +455,25 @@ describe('the BOM on screen', () => {
       expect([drawn[2], overlay.style.touchAction]).toEqual([{ bottom: false, zoom: 1, x: 0, y: 0 }, ''])
     })
 
+    it('moves a magnified picture to the parts of a row picked in the table, and only the side they are on', () => {
+      const drawn = []
+      const view = assembled({ board: { getFootprintBoxes: () => BOXES,
+        renderBoardPicture: (canvas, options) => { drawn.push(options); return AFFINES[options.bottom ? 'Bottom' : 'Top'] } } })
+      view.overlays = Object.fromEntries(['Top', 'Bottom'].map((name) => [name,
+        { clientWidth: 50, clientHeight: 50, style: {}, getContext: () => null }]))
+      view.views = { Top: { zoom: 4, x: 0, y: 0 }, Bottom: { zoom: 4, x: 0, y: 0 } }
+      view.setState = (patch, done) => {
+        Object.assign(view.state, patch)
+        done()
+      }
+      drawn.length = 0
+      row(view, 'U1').props.onClick(outside)
+      // U1 stands at 40 to 60 px of a picture 50 px wide: its middle comes to the picture's
+      expect(drawn).toEqual([{ bottom: false, zoom: 4, x: expect.closeTo(0.125), y: expect.closeTo(0.125) }])
+      row(view, 'U1').props.onClick(outside)
+      expect([view.state.selected, drawn.length]).toEqual([null, 1])
+    })
+
     it('selects the row that holds the part clicked on a picture, as the table is grouped and filtered, and none off a row', () => {
       const view = assembled()
       clickBoard(view, 'Top', 2, 1)
@@ -529,6 +548,18 @@ describe('a picture of the board', () => {
     expect(pictureSize({ width: 100, height: 50 }, 300, 200)).toEqual({ width: 300, height: 150 })
     expect(pictureSize({ width: 100, height: 50 }, 300, 100)).toEqual({ width: 200, height: 100 })
     expect(pictureSize({ width: 30, height: 70 }, 161, 240.5)).toEqual({ width: 103, height: 240 })
+  })
+
+  it('goes to points it does not show, magnified as it was or as much as holds them, and stays where it shows them', () => {
+    const view = { zoom: 4, x: 0.25, y: 0.25 }
+    expect(viewHolding(view, [[0, 0], [200, 100]], 200, 100)).toBe(view)
+    expect(viewHolding(view, [], 200, 100)).toBe(view)
+    // a part to the right of the picture, the middle of it 1.05 pictures across
+    expect(viewHolding(view, [[200, 40], [220, 60]], 200, 100)).toEqual({ zoom: 4, x: expect.closeTo(0.3875), y: 0.25 })
+    // two parts three pictures apart: a third of it less a tenth
+    const both = viewHolding(view, [[-200, 40], [400, 60]], 200, 100)
+    expect(both).toEqual({ zoom: expect.closeTo(1.2), x: expect.closeTo(0), y: expect.closeTo(0) })
+    expect(viewHolding(view, [[-200, -100], [600, 300]], 200, 100)).toEqual({ zoom: 1, x: 0, y: 0 })
   })
 
   it('takes a pixel back to the board through the map it was drawn with, mirrored or turned', () => {

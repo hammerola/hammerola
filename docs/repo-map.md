@@ -893,7 +893,8 @@
   scrolling table, a canvas over each lighting the parts of the row selected or
   under the pointer and the placed ones in their boxes, pads included
   (`getFootprintBoxes`), a click on a part selecting its row, a pinch on a
-  touchpad or a touch screen magnifying a picture (`pictureView`), and the
+  touchpad or a touch screen magnifying a picture (`pictureView`), which goes to
+  the parts of a row picked in the table (`viewHolding`), and the
   Sourced and Placed checkboxes, kept in this browser by project and design
   (`readAssembly` in `store.js`)
 - `ui/src/kicadsheets.js` — which file a part's `Datasheet` field names:

@@ -34,10 +34,10 @@
 //
 // THE ASSEMBLY VIEW over the table draws the board's pictures in its
 // proportions (`pictureSize`), each magnified by a touchpad or by fingers
-// (`fingersMove`, `pictureView`), and lights parts on them: how each looks
-// (`partLooks`), and which part a click on a picture is on, the click taken
-// back to the board (`boardPoint`) and found in a part's box
-// (`insideOutline`).
+// (`fingersMove`, `pictureView`) and brought to the parts of a row picked
+// (`viewHolding`), and lights parts on them: how each looks (`partLooks`), and
+// which part a click on a picture is on, the click taken back to the board
+// (`boardPoint`) and found in a part's box (`insideOutline`).
 
 /** The type of a BOM's document. */
 export const BOM_TYPE = 'bom';
@@ -362,6 +362,19 @@ export function pictureView({ zoom, x, y }, { factor, dx, dy }, px, py, width, h
     x: inside(x + (px / zoom - (px + dx) / next) / width),
     y: inside(y + (py / zoom - (py + dy) / next) / height),
   };
+}
+
+/** What a picture `width` by `height` CSS pixels that shows `view` shows for
+ *  its `points` to be in it: the same where they all are, else the middle of
+ *  them in its middle, magnified as it was, or less where they and a tenth of
+ *  the picture to spare take that. */
+export function viewHolding(view, points, width, height) {
+  const [xs, ys] = [0, 1].map((axis) => points.map((point) => point[axis]));
+  const [west, east, north, south] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  if (west >= 0 && north >= 0 && east <= width && south <= height) return view;
+  const [px, py] = [(west + east) / 2, (north + south) / 2];
+  const factor = Math.min(1, (0.9 * width) / (east - west), (0.9 * height) / (south - north));
+  return pictureView(view, { factor, dx: width / 2 - px, dy: height / 2 - py }, px, py, width, height);
 }
 
 /** The point of the board, in its millimetres, under the CSS pixel `x`, `y`
