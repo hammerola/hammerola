@@ -33,10 +33,11 @@
 // total under the table is the Sum of the fitted rows shown (`bomTotal`).
 //
 // THE ASSEMBLY VIEW over the table draws the board's pictures in its
-// proportions (`pictureSize`), each magnified by a touchpad (`pictureView`),
-// and lights parts on them: how each looks (`partLooks`), and which part a
-// click on a picture is on, the click taken back to the board (`boardPoint`)
-// and found in a part's box (`insideOutline`).
+// proportions (`pictureSize`), each magnified by a touchpad or by fingers
+// (`fingersMove`, `pictureView`) and brought to the parts of a row picked
+// (`viewHolding`), and lights parts on them: how each looks (`partLooks`), and
+// which part a click on a picture is on, the click taken back to the board
+// (`boardPoint`) and found in a part's box (`insideOutline`).
 
 /** The type of a BOM's document. */
 export const BOM_TYPE = 'bom';
@@ -335,11 +336,22 @@ export function pictureSize({ width, height }, room, most) {
 }
 
 /** What a picture of the board shows of it, as the element's
- *  `renderBoardPicture` takes it, before a touchpad moved it: all of it. */
+ *  `renderBoardPicture` takes it, before the reader moved it: all of it. */
 export const WHOLE = { zoom: 1, x: 0, y: 0 };
 
+/** What one finger or two, moved from the points `was` of a picture to `now`,
+ *  do to it, as `pictureView` takes it: two magnify it by how far apart they
+ *  went, about the point between them, and it follows that point, or the one
+ *  finger. */
+export function fingersMove(was, now) {
+  const [px, py, x, y] = [was, now].flatMap((points) => [0, 1]
+    .map((axis) => points.reduce((sum, point) => sum + point[axis], 0) / points.length));
+  const apart = ([one, other]) => (other ? Math.hypot(one[0] - other[0], one[1] - other[1]) || 1 : 1);
+  return { move: { factor: apart(now) / apart(was), dx: x - px, dy: y - py }, px, py };
+}
+
 /** What a picture `width` by `height` CSS pixels that showed `view` shows
- *  after the wheel event `move` (`wheelMove` in gerber.js) at its point `px`,
+ *  after `move` (`wheelMove` in gerber.js, `fingersMove`) at its point `px`,
  *  `py`: magnified about that point or moved with the fingers, never less than
  *  all of the board and never past the picture's edge. */
 export function pictureView({ zoom, x, y }, { factor, dx, dy }, px, py, width, height) {
@@ -350,6 +362,19 @@ export function pictureView({ zoom, x, y }, { factor, dx, dy }, px, py, width, h
     x: inside(x + (px / zoom - (px + dx) / next) / width),
     y: inside(y + (py / zoom - (py + dy) / next) / height),
   };
+}
+
+/** What a picture `width` by `height` CSS pixels that shows `view` shows for
+ *  its `points` to be in it: the same where they all are, else the middle of
+ *  them in its middle, magnified as it was, or less where they and a tenth of
+ *  the picture to spare take that. */
+export function viewHolding(view, points, width, height) {
+  const [xs, ys] = [0, 1].map((axis) => points.map((point) => point[axis]));
+  const [west, east, north, south] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  if (west >= 0 && north >= 0 && east <= width && south <= height) return view;
+  const [px, py] = [(west + east) / 2, (north + south) / 2];
+  const factor = Math.min(1, (0.9 * width) / (east - west), (0.9 * height) / (south - north));
+  return pictureView(view, { factor, dx: width / 2 - px, dy: height / 2 - py }, px, py, width, height);
 }
 
 /** The point of the board, in its millimetres, under the CSS pixel `x`, `y`

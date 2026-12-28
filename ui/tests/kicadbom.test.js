@@ -11,7 +11,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import BomView from '../src/BomView.jsx'
 import {
   amountText, boardPoint, BOM_SORT, bomFilters, bomParts, bomTable, bomTotal, compareValues, entryOrder, insideOutline,
-  NO_FILTER, partPackage, partType, pictureSize, priceOf, valueMagnitude,
+  NO_FILTER, partPackage, partType, pictureSize, priceOf, valueMagnitude, viewHolding,
 } from '../src/kicadbom.js'
 import { collect, texts } from './eltree.js'
 
@@ -404,6 +404,76 @@ describe('the BOM on screen', () => {
       expect(drawn[3]).toEqual({ bottom: false, zoom: 1, x: 0, y: 0 })
     })
 
+    it('magnifies a picture by two fingers, moves it by one, and leaves one over the whole board to the rows', () => {
+      const drawn = []
+      const view = assembled({ board: { getFootprintBoxes: () => BOXES,
+        renderBoardPicture: (canvas, options) => { drawn.push(options); return AFFINES.Top } } })
+      const overlay = document.createElement('canvas')
+      overlay.getContext = () => null
+      overlay.getBoundingClientRect = () => ({ left: 10, top: 20, width: 200, height: 100 })
+      view.setOverlay.Top(overlay)
+      /** The fingers at `points` of the picture; was the event taken. */
+      const touch = (type, points, cancelable = true) => {
+        const event = new Event(type, { cancelable })
+        event.targetTouches = points.map(([x, y]) => ({ clientX: 10 + x, clientY: 20 + y }))
+        overlay.dispatchEvent(event)
+        return event.defaultPrevented
+      }
+      drawn.length = 0
+      // one finger over the whole board is the rows', and so are two that join it once they scroll
+      expect([touch('touchstart', [[90, 50]]), touch('touchmove', [[90, 40]])]).toEqual([false, false])
+      touch('touchstart', [[90, 40], [110, 40]], false)
+      touch('touchmove', [[80, 40], [120, 40]], false)
+      expect([drawn, overlay.style.touchAction]).toEqual([[], ''])
+      touch('touchend', [])
+      // two fingers going twice as far apart about the middle of the picture
+      touch('touchstart', [[90, 50]])
+      expect(touch('touchstart', [[90, 50], [110, 50]])).toBe(true)
+      expect(touch('touchmove', [[80, 50], [120, 50]])).toBe(true)
+      expect(drawn).toEqual([{ bottom: false, zoom: 2, x: expect.closeTo(0.25), y: expect.closeTo(0.25) }])
+      expect(overlay.style.touchAction).toBe('none')
+      touch('touchend', [[120, 50]])
+      // the finger left moves the magnified picture from where it stands, none
+      // of it prevented, so that a tap that slides is still a click
+      expect(touch('touchmove', [[100, 60]])).toBe(false)
+      expect(drawn[1]).toEqual({ bottom: false, zoom: 2, x: expect.closeTo(0.3), y: expect.closeTo(0.2) })
+      expect(touch('touchend', [])).toBe(false)
+      // the click Safari sends after that finger selects nothing, one after a
+      // finger that slid less does
+      const press = (points) => {
+        overlay.dispatchEvent(new Event('pointerdown'))
+        points.forEach((point, i) => touch(i ? 'touchmove' : 'touchstart', [point]))
+        touch('touchend', [])
+        clickBoard(view, 'Top', 2, 1)
+        return view.state.selected
+      }
+      expect([press([[60, 60], [60, 72]]), press([[60, 72], [60, 63]])]).toEqual([null, 'C1'])
+      drawn.length = 2
+      // two fingers back together: the whole board, scrolling the rows again
+      touch('touchstart', [[60, 50], [140, 50]])
+      touch('touchmove', [[90, 50], [110, 50]])
+      expect([drawn[2], overlay.style.touchAction]).toEqual([{ bottom: false, zoom: 1, x: 0, y: 0 }, ''])
+    })
+
+    it('moves a magnified picture to the parts of a row picked in the table, and only the side they are on', () => {
+      const drawn = []
+      const view = assembled({ board: { getFootprintBoxes: () => BOXES,
+        renderBoardPicture: (canvas, options) => { drawn.push(options); return AFFINES[options.bottom ? 'Bottom' : 'Top'] } } })
+      view.overlays = Object.fromEntries(['Top', 'Bottom'].map((name) => [name,
+        { clientWidth: 50, clientHeight: 50, style: {}, getContext: () => null }]))
+      view.views = { Top: { zoom: 4, x: 0, y: 0 }, Bottom: { zoom: 4, x: 0, y: 0 } }
+      view.setState = (patch, done) => {
+        Object.assign(view.state, patch)
+        done()
+      }
+      drawn.length = 0
+      row(view, 'U1').props.onClick(outside)
+      // U1 stands at 40 to 60 px of a picture 50 px wide: its middle comes to the picture's
+      expect(drawn).toEqual([{ bottom: false, zoom: 4, x: expect.closeTo(0.125), y: expect.closeTo(0.125) }])
+      row(view, 'U1').props.onClick(outside)
+      expect([view.state.selected, drawn.length]).toEqual([null, 1])
+    })
+
     it('selects the row that holds the part clicked on a picture, as the table is grouped and filtered, and none off a row', () => {
       const view = assembled()
       clickBoard(view, 'Top', 2, 1)
@@ -478,6 +548,18 @@ describe('a picture of the board', () => {
     expect(pictureSize({ width: 100, height: 50 }, 300, 200)).toEqual({ width: 300, height: 150 })
     expect(pictureSize({ width: 100, height: 50 }, 300, 100)).toEqual({ width: 200, height: 100 })
     expect(pictureSize({ width: 30, height: 70 }, 161, 240.5)).toEqual({ width: 103, height: 240 })
+  })
+
+  it('goes to points it does not show, magnified as it was or as much as holds them, and stays where it shows them', () => {
+    const view = { zoom: 4, x: 0.25, y: 0.25 }
+    expect(viewHolding(view, [[0, 0], [200, 100]], 200, 100)).toBe(view)
+    expect(viewHolding(view, [], 200, 100)).toBe(view)
+    // a part to the right of the picture, the middle of it 1.05 pictures across
+    expect(viewHolding(view, [[200, 40], [220, 60]], 200, 100)).toEqual({ zoom: 4, x: expect.closeTo(0.3875), y: 0.25 })
+    // two parts three pictures apart: a third of it less a tenth
+    const both = viewHolding(view, [[-200, 40], [400, 60]], 200, 100)
+    expect(both).toEqual({ zoom: expect.closeTo(1.2), x: expect.closeTo(0), y: expect.closeTo(0) })
+    expect(viewHolding(view, [[-200, -100], [600, 300]], 200, 100)).toEqual({ zoom: 1, x: 0, y: 0 })
   })
 
   it('takes a pixel back to the board through the map it was drawn with, mirrored or turned', () => {

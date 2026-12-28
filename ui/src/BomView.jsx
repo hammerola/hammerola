@@ -59,13 +59,17 @@
 //     again when the band or that box changes size, and drawn again once they
 //     are and when the theme changes. A pinch on a touchpad magnifies a
 //     picture about the pointer, and a two-finger swipe then moves it; over a
-//     picture showing the whole board the swipe scrolls the rows;
+//     picture showing the whole board the swipe scrolls the rows. On a touch
+//     screen two fingers magnify and move it, and one finger does what the
+//     swipe does (`touch`);
 //   * a row under the pointer lights its parts; a click on a row, not on a
 //     designator, a datasheet or a checkbox, selects it, a second click puts it
-//     out. A click on a part in a picture selects the row that holds it as the
-//     table is searched, filtered and grouped now, the smallest box first where
-//     boxes overlap, and scrolls it into view; a
-//     click on no part of a row shown puts the selection out;
+//     out. A row picked so brings to its parts a magnified picture that does
+//     not show all of them on its side (`viewHolding`). A click on a part in a
+//     picture selects the row that holds it as the table is searched, filtered
+//     and grouped now, the smallest box first where boxes overlap, and scrolls
+//     it into view, the picture staying where it is under the pointer; a click
+//     on no part of a row shown puts the selection out;
 //   * the Sourced and Placed columns first, a checkbox each, their heads plain.
 //     A row's box is checked when all its parts are, half-checked when some
 //     are, and a click ticks all of them or none. The ticks are this browser's,
@@ -76,10 +80,11 @@ import React from 'react';
 
 import { wheelMove } from './gerber.js';
 import {
-  amountText, BOM_COLUMNS, BOM_SORT, bomFilters, boardPoint, bomParts, bomTable, bomTotal, entryOrder, insideOutline,
-  NO_FILTER, nextSort, partLooks, pictureSize, pictureView, sumText, WHOLE,
+  amountText, BOM_COLUMNS, BOM_SORT, bomFilters, boardPoint, bomParts, bomTable, bomTotal, entryOrder, fingersMove,
+  insideOutline, NO_FILTER, nextSort, partLooks, pictureSize, pictureView, sumText, viewHolding, WHOLE,
 } from './kicadbom.js';
 import { datasheetDocument } from './kicadsheets.js';
+import { HOLD_PX } from './longpress.js';
 import { btn, CHECK, OFF, ON_ACCENT_EDGE, SEGMENTED, SUNKEN } from './panelstyle.js';
 import { readAssembly, writeAssembly } from './store.js';
 import { css, MONO, SANS } from './style.jsx';
@@ -201,15 +206,18 @@ export default class BomView extends React.Component {
       assembly: false, frame: null, selected: null, hovered: null, marks: readAssembly(props.pid, props.design),
     };
     // The assembly view's band, each side's picture and overlay by name, what
-    // of the board each picture shows (`pictureView`), the map from the board
-    // to each picture its last drawing gave (the board element's
-    // `renderBoardPicture`), the parts' boxes it was drawn with, and what
-    // watches the band's and the scrolling box's sizes and the theme while the
-    // band is on screen.
+    // of the board each picture shows (`pictureView`), where the fingers on
+    // each stand and how far they moved it since the last press (`touch`), the
+    // map from the board to each picture its last drawing gave (the board
+    // element's `renderBoardPicture`), the parts' boxes it was drawn with, and
+    // what watches the band's and the scrolling box's sizes and the theme
+    // while the band is on screen.
     this.band = null;
     this.pictures = {};
     this.overlays = {};
     this.views = Object.fromEntries(SIDES.map(([name]) => [name, WHOLE]));
+    this.fingers = {};
+    this.slid = {};
     this.affines = {};
     this.boxes = [];
     this.watch = [];
@@ -230,9 +238,16 @@ export default class BomView extends React.Component {
     }]));
     this.setOverlay = Object.fromEntries(SIDES.map(([name]) => [name, (node) => {
       this.overlays[name] = node;
-      // Not React's `onWheel`, whose listener is passive: the browser would
-      // zoom the whole page.
-      if (node) node.addEventListener('wheel', (event) => this.wheel(name, event), { passive: false });
+      if (!node) return;
+      // Not React's `onWheel` and `onTouchMove`, whose listeners are passive:
+      // the browser would zoom the whole page.
+      node.addEventListener('wheel', (event) => this.wheel(name, event), { passive: false });
+      node.addEventListener('pointerdown', () => {
+        this.slid[name] = 0;
+      });
+      for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+        node.addEventListener(type, (event) => this.touch(name, event), { passive: false });
+      }
     }]));
     // The open filter's card and its column's funnel, which a press outside of
     // closes it.
@@ -330,13 +345,35 @@ export default class BomView extends React.Component {
     this.drawPicture(name);
   }
 
+  /** A touch event over side `name`: two fingers magnify the picture and move
+   *  it, one moves a magnified one (`fingersMove`). Over the whole board one
+   *  finger is the browser's, which scrolls the rows, and so are two that join
+   *  a scroll it has begun (not `cancelable`). A move of one finger is not
+   *  prevented, as Safari would drop the click of a tap that slid with it:
+   *  `touch-action` keeps the browser off a magnified picture (`paint`). */
+  touch(name, event) {
+    const { left, top, width, height } = event.currentTarget.getBoundingClientRect();
+    const was = this.fingers[name];
+    const now = [...event.targetTouches].slice(0, 2).map((one) => [one.clientX - left, one.clientY - top]);
+    this.fingers[name] = now;
+    if (this.views[name].zoom === 1 && (now.length < 2 || !event.cancelable)) return;
+    if (now.length === 2) event.preventDefault();
+    if (event.type !== 'touchmove') return;
+    const { move, px, py } = fingersMove(was, now);
+    this.slid[name] += Math.hypot(move.dx, move.dy);
+    this.views[name] = pictureView(this.views[name], move, px, py, width, height);
+    this.drawPicture(name);
+  }
+
   /** The overlay of side `name`: each of its parts that is lit (`looks`), in
    *  its box, through the map its picture was drawn with, in the theme's
-   *  colours, read off the overlay itself, since a canvas takes no `var()`. */
+   *  colours, read off the overlay itself, since a canvas takes no `var()`;
+   *  and, over a magnified picture, none of the browser's own gestures. */
   paint(name) {
     const overlay = this.overlays[name];
     const affine = this.affines[name];
     if (!overlay) return;
+    overlay.style.touchAction = this.views[name].zoom > 1 ? 'none' : '';
     const ratio = window.devicePixelRatio || 1;
     overlay.width = Math.round(overlay.clientWidth * ratio);
     overlay.height = Math.round(overlay.clientHeight * ratio);
@@ -400,19 +437,39 @@ export default class BomView extends React.Component {
   }
 
   /** A click at a row `key`, outside its designators, its datasheet and its
-   *  checkboxes: the row selected, or put out where it was. */
+   *  checkboxes: the row selected and its parts shown (`showSelected`), or put
+   *  out where it was. */
   pickRow(key, event) {
     if (event.target.closest('[data-ref], [data-doc], a, input')) return;
-    this.setState({ selected: this.state.selected === key ? null : key });
+    this.setState({ selected: this.state.selected === key ? null : key }, () => this.showSelected());
+  }
+
+  /** Each picture moved to the selected row's parts on its side, where it does
+   *  not show them all (`viewHolding`). */
+  showSelected() {
+    const looks = this.looks();
+    for (const [name, bottom] of SIDES) {
+      const overlay = this.overlays[name];
+      const affine = this.affines[name];
+      if (!overlay || !affine) continue;
+      const [a, b, c, d, e, f] = affine;
+      const corners = this.boxes.filter((box) => box.bottom === bottom && looks.get(box.reference) === 'selected')
+        .flatMap((box) => box.outline.map(([x, y]) => [a * x + c * y + e, b * x + d * y + f]));
+      const view = viewHolding(this.views[name], corners, overlay.clientWidth, overlay.clientHeight);
+      if (view === this.views[name]) continue;
+      this.views[name] = view;
+      this.drawPicture(name);
+    }
   }
 
   /** A click on the picture of side `name`: the row holding the smallest box
    *  under it that a row shown holds selected and scrolled into view, or
    *  none. Smallest first, as a box is square to the axes and a turned part's
-   *  covers its neighbours. */
+   *  covers its neighbours. The click Safari sends after a finger that moved
+   *  the picture is none. */
   pickPart(name, event) {
     const affine = this.affines[name];
-    if (!affine) return;
+    if (!affine || this.slid[name] > HOLD_PX) return;
     const frame = event.currentTarget.getBoundingClientRect();
     const point = boardPoint(affine, event.clientX - frame.left, event.clientY - frame.top);
     const bottom = name === 'Bottom';
