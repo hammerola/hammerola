@@ -404,6 +404,57 @@ describe('the BOM on screen', () => {
       expect(drawn[3]).toEqual({ bottom: false, zoom: 1, x: 0, y: 0 })
     })
 
+    it('magnifies a picture by two fingers, moves it by one, and leaves one over the whole board to the rows', () => {
+      const drawn = []
+      const view = assembled({ board: { getFootprintBoxes: () => BOXES,
+        renderBoardPicture: (canvas, options) => { drawn.push(options); return AFFINES.Top } } })
+      const overlay = document.createElement('canvas')
+      overlay.getContext = () => null
+      overlay.getBoundingClientRect = () => ({ left: 10, top: 20, width: 200, height: 100 })
+      view.setOverlay.Top(overlay)
+      /** The fingers at `points` of the picture; was the event taken. */
+      const touch = (type, points, cancelable = true) => {
+        const event = new Event(type, { cancelable })
+        event.targetTouches = points.map(([x, y]) => ({ clientX: 10 + x, clientY: 20 + y }))
+        overlay.dispatchEvent(event)
+        return event.defaultPrevented
+      }
+      drawn.length = 0
+      // one finger over the whole board is the rows', and so are two that join it once they scroll
+      expect([touch('touchstart', [[90, 50]]), touch('touchmove', [[90, 40]])]).toEqual([false, false])
+      touch('touchstart', [[90, 40], [110, 40]], false)
+      touch('touchmove', [[80, 40], [120, 40]], false)
+      expect([drawn, overlay.style.touchAction]).toEqual([[], ''])
+      touch('touchend', [])
+      // two fingers going twice as far apart about the middle of the picture
+      touch('touchstart', [[90, 50]])
+      expect(touch('touchstart', [[90, 50], [110, 50]])).toBe(true)
+      expect(touch('touchmove', [[80, 50], [120, 50]])).toBe(true)
+      expect(drawn).toEqual([{ bottom: false, zoom: 2, x: expect.closeTo(0.25), y: expect.closeTo(0.25) }])
+      expect(overlay.style.touchAction).toBe('none')
+      touch('touchend', [[120, 50]])
+      // the finger left moves the magnified picture from where it stands, none
+      // of it prevented, so that a tap that slides is still a click
+      expect(touch('touchmove', [[100, 60]])).toBe(false)
+      expect(drawn[1]).toEqual({ bottom: false, zoom: 2, x: expect.closeTo(0.3), y: expect.closeTo(0.2) })
+      expect(touch('touchend', [])).toBe(false)
+      // the click Safari sends after that finger selects nothing, one after a
+      // finger that slid less does
+      const press = (points) => {
+        overlay.dispatchEvent(new Event('pointerdown'))
+        points.forEach((point, i) => touch(i ? 'touchmove' : 'touchstart', [point]))
+        touch('touchend', [])
+        clickBoard(view, 'Top', 2, 1)
+        return view.state.selected
+      }
+      expect([press([[60, 60], [60, 72]]), press([[60, 72], [60, 63]])]).toEqual([null, 'C1'])
+      drawn.length = 2
+      // two fingers back together: the whole board, scrolling the rows again
+      touch('touchstart', [[60, 50], [140, 50]])
+      touch('touchmove', [[90, 50], [110, 50]])
+      expect([drawn[2], overlay.style.touchAction]).toEqual([{ bottom: false, zoom: 1, x: 0, y: 0 }, ''])
+    })
+
     it('selects the row that holds the part clicked on a picture, as the table is grouped and filtered, and none off a row', () => {
       const view = assembled()
       clickBoard(view, 'Top', 2, 1)

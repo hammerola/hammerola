@@ -892,9 +892,9 @@
   board's proportions (`getBoardPictureSize`), in a band held over the
   scrolling table, a canvas over each lighting the parts of the row selected or
   under the pointer and the placed ones in their boxes, pads included
-  (`getFootprintBoxes`), a click on a part selecting its row, a pinch
-  magnifying a picture (`pictureView`), and the Sourced
-  and Placed checkboxes, kept in this browser by project and design
+  (`getFootprintBoxes`), a click on a part selecting its row, a pinch on a
+  touchpad or a touch screen magnifying a picture (`pictureView`), and the
+  Sourced and Placed checkboxes, kept in this browser by project and design
   (`readAssembly` in `store.js`)
 - `ui/src/kicadsheets.js` — which file a part's `Datasheet` field names:
   reference → value from the placed symbols of the schematics and the
