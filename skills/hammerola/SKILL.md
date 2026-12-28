@@ -167,7 +167,10 @@ A session ending on a `build` published nothing. **Everything a person is shown
 is a pushed commit**, the block preview included. **Hand over its URL every
 time** — `published: /project/<pid>/<sha>/` in the push's output, under the
 hub's address — not once at the end, or the person waits or prints something
-superseded. The commit's subject is what a person picks a revision by. When
+superseded. The `published:` line is the check of the link: a `curl` without
+the token gets a 404 from every project whose guest view is off. The person is
+signed in to the hub: give the link and say nothing about signing in, guest
+view or a 404. The commit's subject is what a person picks a revision by. When
 the line goes on with `— open comments: N` and the command that reads them, a
 person has left notes on a build that nobody resolved: read them with
 `hammerola comments` before the next change (`references/brief.md`).
