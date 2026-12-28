@@ -5228,6 +5228,7 @@ export default class HammerolaViewer extends React.Component {
     const motionRows = motion ? motion.joints.map((joint) => {
       const [lo, hi] = joint.limits;
       const value = motion.values[joint.id];
+      const shown = (at) => `${at.toFixed(1)}${{ revolute: '°', explode: ' %' }[joint.type] ?? ' mm'}`;
       return {
         key: joint.id,
         label: joint.id,
@@ -5237,7 +5238,10 @@ export default class HammerolaViewer extends React.Component {
         // very positions a pose and `sweep` stand at.
         step: 'any',
         value,
-        valueLabel: `${value.toFixed(1)}${{ revolute: '°', explode: ' %' }[joint.type] ?? ' mm'}`,
+        valueLabel: shown(value),
+        // The width of the longest value, so the row in the tree keeps its size
+        // while the slider moves.
+        valueWidth: `${Math.max(shown(lo).length, shown(hi).length)}ch`,
         onChange: (e) => this.setJointValues({
           ...motion.values, [joint.id]: parseFloat(e.target.value) }),
       };
@@ -5530,6 +5534,9 @@ export default class HammerolaViewer extends React.Component {
       motionShown: !!motion,
       motionRowStyle: 'flex:none;display:inline-flex;align-items:center;gap:7px;margin:0 0 3px;padding:4px 8px;border-radius:5px;border:1px solid ' + (posedNow ? 'var(--accent-line);background:var(--accent-bg-soft)' : 'transparent;background:var(--float-bg-soft)'),
       motionSub: posedNow ? 'moved' : 'rest',
+      // The joint of a view that has just one: the row holds its slider, so
+      // moving it takes no popover.
+      motionOnly: motionRows.length === 1 ? motionRows[0] : null,
       // The switch in the slot the section row keeps its eye in, drawn like
       // that eye: on, a press on a moving part drags it; off, it turns the view.
       motionDragClick: stop(() => this.set({ jointDrag: !s.jointDrag })),
@@ -5537,9 +5544,10 @@ export default class HammerolaViewer extends React.Component {
       motionDragDot: eyeDot(s.jointDrag ? 'on' : 'off'),
       openMotionPop: stop(() => this.setState({ motionPop: true, secPop: false })),
       closeMotionPop: stop(() => this.setState({ motionPop: false })),
-      // The section popover's recipe, one row lower.
+      // The section popover's recipe, under the motion row: with one joint's
+      // slider in it the row reaches past the popover's left edge.
       motionPopStyle: popover({
-        narrow, anchor: 'left:278px;top:80px', width: '270px', radius: '10px',
+        narrow, anchor: 'left:278px;top:96px', width: '270px', radius: '10px',
         pad: '13px 14px', z: 15, open: s.motionPop && !!motion }),
       motionRows,
       motionPills,
@@ -5793,15 +5801,27 @@ export default class HammerolaViewer extends React.Component {
                 </div>
 
                 {/* The joints of the view. In the eye's slot, under the
-                    section's, the switch for dragging moving parts. */}
+                    section's, the switch for dragging moving parts. A view
+                    with one joint has that joint's name, slider and value in
+                    the row; the name opens the popover, which holds the poses
+                    and Reset. */}
                 {v.motionShown && (
                   <div style={css(v.motionRowStyle)}>
                     <div onClick={v.motionDragClick} title="drag moving parts with the mouse" style={css('width:24px;flex:none;display:flex;justify-content:center;cursor:pointer;padding:2px 0')}>
                       <span style={css(v.motionDragOuter)}><span style={css(v.motionDragDot)} /></span>
                     </div>
                     <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--text-soft)" strokeWidth="1.4" style={{ flex: 'none' }}><circle cx="8" cy="8" r="1.6" /><path d="M8 8L14 4" /><path d="M2.5 8a5.5 5.5 0 0 1 11 0" /></svg>
-                    <span onClick={v.openMotionPop} style={css(`font:600 12px ${MONO};color:var(--text);cursor:pointer;white-space:nowrap`)}>motion</span>
-                    <span onClick={v.openMotionPop} style={css(`font:400 10.5px ${MONO};color:var(--text-muted);cursor:pointer;white-space:nowrap;padding-right:2px`)}>{v.motionSub}</span>
+                    <span onClick={v.openMotionPop} style={css(`font:600 12px ${MONO};color:var(--text);cursor:pointer;white-space:nowrap`)}>{v.motionOnly ? v.motionOnly.label : 'motion'}</span>
+                    {v.motionOnly ? (
+                      <>
+                        <input type="range" min={v.motionOnly.min} max={v.motionOnly.max} step={v.motionOnly.step}
+                               value={v.motionOnly.value} onChange={v.motionOnly.onChange} aria-label={v.motionOnly.label}
+                               style={css('width:130px;flex:none;margin:0;accent-color:var(--accent)')} />
+                        <span style={css(`font:400 10.5px ${MONO};color:var(--text-muted);white-space:nowrap;text-align:right;padding-right:2px;min-width:${v.motionOnly.valueWidth}`)}>{v.motionOnly.valueLabel}</span>
+                      </>
+                    ) : (
+                      <span onClick={v.openMotionPop} style={css(`font:400 10.5px ${MONO};color:var(--text-muted);cursor:pointer;white-space:nowrap;padding-right:2px`)}>{v.motionSub}</span>
+                    )}
                   </div>
                 )}
 

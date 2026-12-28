@@ -926,8 +926,9 @@
   moves (`jointNodes`) and where a node stands at a value (`jointPose`,
   `M(v) ∘ loc`). `parts.js` writes it onto the groups composed after the Move
   tool's offset (`stand`, `applyJoints`), the element takes the values from the
-  page (`setJoints`), and the page's motion row in the parts tree holds a slider
-  per joint, the poses and Reset (`motionFor` in `HammerolaViewer.jsx`). It also
+  page (`setJoints`), and the page's motion row in the parts tree opens a popover
+  with a slider per joint, the poses and Reset (`motionFor` in
+  `HammerolaViewer.jsx`); a view with one joint has its slider in the row. It also
   holds the arithmetic of dragging a jointed part in the scene (`jointAbove`,
   `rayAngle`, `slidBy`), whose press `tools.js` takes while the motion row's
   switch is on (`jointDrag`, off at load) and whose values go up as
