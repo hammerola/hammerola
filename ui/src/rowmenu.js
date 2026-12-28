@@ -41,10 +41,10 @@ export function rowMenu(s, deps) {
   // file for it. `bedItems` below are its own.
   const bedMenu = s.menu && Number.isInteger(s.menu.plate) ? s.menu.plate : null;
 
-  // Whether there is a section for Delete to clear: any of the four fields
-  // `clearSection` writes differs from its cleared value. Not `s.secOn`: the
-  // eye on the row hides the cut but keeps the plane and the offset.
-  const secSet = s.secOn || !!s.secFace || s.secOff !== 0 || s.secFlip;
+  // Whether there is a section for Delete to clear: any of the fields
+  // `clearSection` writes differs from its cleared value. Not `s.secOn` alone:
+  // the eye on the row hides the cut but keeps the plane and the offset.
+  const secSet = s.secOn || !!s.secFace || s.secOff !== 0 || s.secFlip || Array.isArray(s.secRange);
   // `mName` is the row's label and heads the menu; `mKey` is the catalogue key
   // everything about the PART is looked up under (note, files). A group or a
   // leaf that names no key has no catalogue entry — never the name used as a
@@ -148,9 +148,8 @@ export function rowMenu(s, deps) {
   /**
    * The section's two items — the whole of what that row's right-click offers.
    *
-   * Edit opens the section popover (the same one a click on the row opens) by
-   * writing its flag; `openSecPop` is not called because it is `stop()`-wrapped
-   * for a DOM event, and `mi` already stops the click and closes the menu.
+   * Edit opens the section popover, with a plane laid or not, by writing its
+   * flag; `mi` already stops the click and closes the menu.
    *
    * With nothing to delete, Delete is a grey 'said' row, like `fileRows`.
    */

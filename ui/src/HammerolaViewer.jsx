@@ -414,6 +414,9 @@ function snapsKept(steps, doc) {
   return kept;
 }
 
+/** The state's section fields with no plane laid. */
+const NO_SECTION = { secOn: false, secFace: null, secOff: 0, secFlip: false, secRange: null };
+
 /**
  * The joints of the view a model event has just drawn, and the value each one
  * stands at: `{view, joints, poses, values}`, or null for a view with none (no
@@ -2166,7 +2169,7 @@ export default class HammerolaViewer extends React.Component {
       && Number.isFinite(range[0]) && Number.isFinite(range[1])
       && s.secOff >= range[0] && s.secOff <= range[1];
     if (keepView && admits) return null;
-    return { secOn: false, secOff: 0, secFlip: false, secFace: null, secRange: null };
+    return NO_SECTION;
   }
 
   /** The NAMES behind a list of leaf ids, in the tree on screen right now. */
@@ -2627,6 +2630,8 @@ export default class HammerolaViewer extends React.Component {
       // A view without joints has no motion row, so its popover cannot stay
       // open behind it and reappear on the way back.
       motionPop: d.restage || motionFor(d, s.motion) ? s.motionPop : false,
+      // A scene that came up without a plane: the section row starts over.
+      ...(d.section === false ? NO_SECTION : null),
       ...(rejoined || null),
     }), () => {
       // Not on a live one: `home` is the frame the library fitted, and a live
@@ -5289,15 +5294,21 @@ export default class HammerolaViewer extends React.Component {
       },
     });
 
+    // Whether a plane has been laid on a face. The range arrives with the plane
+    // (the FACE handler) and goes with it (`NO_SECTION`), so it also answers for
+    // a plane the eye has hidden and for one the rings have turned off its face.
+    const secPlaced = Array.isArray(s.secRange);
+    const pickFace = () => {
+      this.set({ tool: 'cut', secPop: false });
+      this.toast('Click a face — the plane will sit on it');
+    };
+
     // ONE RESET BEHIND TWO DOORS — the section popover's `reset` button and the
-    // row menu's Delete. They are one closure and not two copies of the same
-    // four fields, because the fields are not the whole of it: the `__resetCut`
-    // beside them is what tells the viewport to drop the plane as well
-    // (`element.js`), and a copy that lost it would leave the cut on screen
-    // while every field on this side read as cleared.
-    const clearSection = () => this.set(
-      { secOn: false, secFace: null, secOff: 0, secFlip: false },
-      { __resetCut: true });
+    // row menu's Delete. They are one closure, because the fields are not the
+    // whole of it: the `__resetCut` beside them is what tells the viewport to
+    // drop the plane as well (`element.js`), and a copy that lost it would leave
+    // the cut on screen while every field on this side read as cleared.
+    const clearSection = () => this.set(NO_SECTION, { __resetCut: true });
 
     // The only question the narrow layout asks; every answer depending on it is
     // baked into a style string below rather than branched on in `render()`,
@@ -5488,7 +5499,9 @@ export default class HammerolaViewer extends React.Component {
       // panel: a panel in the page's column takes height from the canvas, so
       // every press and release of the hold key would resize the model.
       secRowStyle: HOLDABLE + 'flex:none;display:inline-flex;align-items:center;gap:7px;margin:0 0 3px;padding:4px 8px;border-radius:5px;border:1px solid ' + (cutOn ? 'var(--accent-line);background:var(--accent-bg-soft)' : 'transparent;background:var(--float-bg-soft)'),
-      secEyeClick: stop(() => this.set({ secOn: !s.secOn })),
+      // Turning the section on with no plane laid yet asks for the face, as a
+      // click on the row's name does: without a plane there is nothing to show.
+      secEyeClick: stop(() => (s.secOn || secPlaced ? this.set({ secOn: !s.secOn }) : pickFace())),
       // THE SAME GESTURE THE PARTS BELOW ANSWER TO, on the row above them: a
       // right-click here opens the one shared menu under `SECTION_ROW`, where
       // `menuItems` has the cut's own two items waiting. `menuAt` and not a
@@ -5501,9 +5514,12 @@ export default class HammerolaViewer extends React.Component {
       }),
       secEyeOuter: eyeOuter(cutOn ? 'on' : 'off'), secEyeDot: eyeDot(cutOn ? 'on' : 'off'),
       secSub: s.held ? `held · ${HOLD_KEY_LABEL}` : secSub,
-      // One of the two popovers of the rows above the tree at a time: they open
-      // at the same corner.
-      openSecPop: stop(() => this.setState({ secPop: true, motionPop: false })),
+      // The row's name and its subtitle: with no plane they go straight to
+      // picking a face; with a plane, or a second time while picking, they open
+      // the popover. One of the two popovers of the rows above the tree at a
+      // time: they open at the same corner.
+      secNameClick: stop(() => (secPlaced || s.tool === 'cut'
+        ? this.setState({ secPop: true, motionPop: false }) : pickFace())),
       closeSecPop: stop(() => this.setState({ secPop: false })),
       // Clamped to the screen: at `left:278px` and 270px wide, the close cross
       // sits past 540px, off a phone screen. `rootClick` does not clear this
@@ -5514,7 +5530,7 @@ export default class HammerolaViewer extends React.Component {
       secPopStyle: popover({
         narrow, anchor: 'left:278px;top:52px', width: '270px', radius: '10px',
         pad: '13px 14px', z: 15, open: s.secPop }),
-      pickFace: stop(() => { this.set({ tool: 'cut', secPop: false }); this.toast('Click a face — the plane will sit on it'); }),
+      pickFace: stop(pickFace),
       pickFaceStyle: `padding:7px;text-align:center;border-radius:6px;font:600 11.5px ${MONO};cursor:pointer;` + (s.tool === 'cut' ? 'background:var(--accent-bg);color:var(--accent-text);border:1px solid var(--accent-line)' : ON_ACCENT_EDGE),
       pickFaceText: s.tool === 'cut' ? 'now click a face on the model…' : (s.secFace ? 'pick another face' : 'pick a face to place the plane'),
       secOff: s.secOff, secMin: secRange[0], secMax: secRange[1],
@@ -5796,8 +5812,8 @@ export default class HammerolaViewer extends React.Component {
                     <span style={css(v.secEyeOuter)}><span style={css(v.secEyeDot)} /></span>
                   </div>
                   <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--text-soft)" strokeWidth="1.4" style={{ flex: 'none' }}><rect x="2" y="2" width="12" height="12" rx="1" /><path d="M2 14L14 2" /></svg>
-                  <span onClick={v.openSecPop} style={css(`font:600 12px ${MONO};color:var(--text);cursor:pointer;white-space:nowrap`)}>section</span>
-                  <span onClick={v.openSecPop} style={css(`font:400 10.5px ${MONO};color:var(--text-muted);cursor:pointer;white-space:nowrap;padding-right:2px`)}>{v.secSub}</span>
+                  <span onClick={v.secNameClick} style={css(`font:600 12px ${MONO};color:var(--text);cursor:pointer;white-space:nowrap`)}>section</span>
+                  <span onClick={v.secNameClick} style={css(`font:400 10.5px ${MONO};color:var(--text-muted);cursor:pointer;white-space:nowrap;padding-right:2px`)}>{v.secSub}</span>
                 </div>
 
                 {/* The joints of the view. In the eye's slot, under the

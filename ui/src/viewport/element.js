@@ -920,6 +920,10 @@ export class HmrViewport extends HTMLElement {
         // document's own joints and poses, empty for a view that has none.
         joints: Array.isArray(shapes.joints) ? shapes.joints : [],
         poses: Array.isArray(shapes.poses) ? shapes.poses : [],
+        // Whether a section plane stands in this scene: another view starts
+        // without one, and only a live swap lays the cut on screen again
+        // (`restoreLive`).
+        section: !!this.sectionSeed,
       });
     } catch (error) {
       if (token !== this.loadToken) return;
