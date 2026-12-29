@@ -11,8 +11,9 @@ hub serves for that revision; HUB_URL and EDIT_TOKEN come from the environment o
 The file runs twice. Under python3 it fetches the document, checks the clip against it and
 starts Blender on itself; inside Blender it builds the scene and renders it. Everything between
 "The clip file" and "Rendering" is the meaning of the format (where each part, the camera and
-each label is at a moment of a shot): plain numbers, standard library only, no bpy, so another
-player of the same file can be held to the same cases (tests/test_skill_clip.py).
+each label is at a moment of a shot): plain numbers, standard library only, no bpy. The build
+page plays the same file with the same functions in ui/src/clip.js, held to these by
+ui/tests/fixtures/clip-cases.json.
 
 Units of that part: millimetres, seconds from the start of the shot, degrees. A placement is
 `(position, quaternion)` with the quaternion as (x, y, z, w), as `loc` is in the document.
@@ -339,7 +340,7 @@ def _near(name, known):
 
 def check_against(clip, scene):
     """Refuse a part or a joint the view lacks, a look or a label at a part with nothing to
-    see, and a joint value outside its limits."""
+    see, a shot that hides everything, and a joint value outside its limits."""
     def part(name, where):
         if name not in scene["paths"]:
             refuse(f"{where}: {name!r} is no part or group of the view {clip['view']!r}; "
@@ -359,6 +360,8 @@ def check_against(clip, scene):
             part(move["part"], f"{where} move {index}")
         for index, name in enumerate(shot["hide"], 1):
             part(name, f"{where} hide entry {index}")
+        if not shown_of(scene, shot):
+            refuse(f"{where} hides every part of the view {clip['view']!r}")
         for index, label in enumerate(shot["labels"], 1):
             visible(label["part"], f"{where} label {index}")
         for joint, keys in shot["joints"].items():
@@ -421,10 +424,21 @@ def leaves_of(scene, path):
             if leaf["path"] == path or leaf["path"].startswith(prefix)]
 
 
+def hidden_of(scene, shot):
+    """The indices of the leaves the shot hides."""
+    return {index for part in shot["hide"] for index in leaves_of(scene, part)}
+
+
+def shown_of(scene, shot):
+    """The indices of the leaves the shot shows."""
+    hidden = hidden_of(scene, shot)
+    return [index for index in range(len(scene["leaves"])) if index not in hidden]
+
+
 def seen_of(scene, shot, path):
     """The leaves a part's box goes round: the ones the shot shows, or all of a part hidden
     whole. A hidden cable does not widen the box of the unit it belongs to."""
-    hidden = {index for part in shot["hide"] for index in leaves_of(scene, part)}
+    hidden = hidden_of(scene, shot)
     leaves = leaves_of(scene, path)
     return [index for index in leaves if index not in hidden] or leaves
 
@@ -589,6 +603,14 @@ def frame_count(shot, fps):
     return max(1, round(shot["seconds"] * fps))
 
 
+def extent(scene, shot, fps):
+    """The box round all the shot shows, wherever it goes in the shot -> (low, high). A frame more
+    is taken on each side, for the blur of the first and the last."""
+    shown = shown_of(scene, shot)
+    return bounds([point for frame in range(-1, frame_count(shot, fps) + 1)
+                   for point in bounds(corners(scene, shown, placements(scene, shot, frame / fps)))])
+
+
 def shot_at(clip, seconds):
     """The shot at a time of the whole clip and the time in it, as `(shot, t)`. A cut belongs to
     the shot after it, and the end of the clip to the last one."""
@@ -635,6 +657,11 @@ def linear(color):
     """"#rrggbb" as the light it stands for, 0..1 a channel."""
     channels = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
     return tuple(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels)
+
+
+def ink_over(color):
+    """The colour of the letters on a tag of `color`: black over a light one, else white."""
+    return "#000000" if _dot(linear(color), LUMINANCE) > 0.18 else "#ffffff"
 
 
 def face_rounding(shape):
@@ -898,7 +925,7 @@ def set_shot(scene, things, floor, model, shot, clip, size):
     fps = clip["fps"]
     frames = range(-1, frame_count(shot, fps) + 1)
     stands = [placements(model, shot, frame / fps) for frame in frames]
-    hidden = {index for part in shot["hide"] for index in leaves_of(model, part)}
+    hidden = hidden_of(model, shot)
     for index, thing in things.items():
         thing.hide_render = index in hidden
         thing.animation_data_clear()
@@ -912,9 +939,7 @@ def set_shot(scene, things, floor, model, shot, clip, size):
     scene.camera.animation_data_clear()
     _lay(scene.camera, frames, [(view["eye"], _facing(view)) for view in cameras])
 
-    shown = [index for index in things if index not in hidden]
-    points = [point for stand in stands for point in bounds(corners(model, shown, stand))]
-    low, high = bounds(points)
+    low, high = extent(model, shot, fps)
     radius = math.dist(low, high) / 2
     # The floor is under the lowest point of the shot. A camera that goes below it sees the
     # underside against the paper alone, lit from below.
@@ -1029,7 +1054,8 @@ def draw_label(picture, label, lettering):
     """The rectangle and its filled tag, on whole pixels so that both stay sharp."""
     import numpy as np
     height, width = picture.shape[:2]
-    color = np.array([int(label["color"][i:i + 2], 16) for i in (1, 3, 5)], dtype=np.uint8)
+    color, ink = (np.array([int(one[i:i + 2], 16) for i in (1, 3, 5)], dtype=np.uint8)
+                  for one in (label["color"], ink_over(label["color"])))
     line = max(1, round(width * LABEL_LINE))
     left, top, right, bottom = map(round, label["box"])
     for rows, columns in ((slice(top, top + line), slice(left, right)),
@@ -1045,8 +1071,6 @@ def draw_label(picture, label, lettering):
     left, top = max(0, min(left, width - wide)), max(0, top - tall)
     tag = picture[top:top + tall, left:left + wide]
     tag[:] = color
-    dark = _dot(linear(label["color"]), LUMINANCE) > 0.18
-    ink = np.array((0, 0, 0) if dark else (255, 255, 255))
     letters = tag[:, space:space + text.shape[1]]
     letters[:] = (letters * (1 - text[:, :letters.shape[1]])
                   + ink * text[:, :letters.shape[1]] + 0.5).astype(np.uint8)
@@ -1084,8 +1108,7 @@ def render_clip(job, folder):
     set_up_room(scene, clip["background"])
     floor = set_up_floor(scene, clip["background"])
     materials = Materials(document.get("materials", {}))
-    hidden = [{index for part in shot["hide"] for index in leaves_of(model, part)}
-              for shot, _ in takes]
+    hidden = [hidden_of(model, shot) for shot, _ in takes]
     things = {}
     for index, leaf in enumerate(model["leaves"]):
         if all(index in out for out in hidden):

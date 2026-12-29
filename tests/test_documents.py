@@ -55,17 +55,19 @@ DOCUMENTS = {
     "page.html": b"<!doctype html><script>document.title = 'ran'</script>",
     "drawing.svg": b"<svg xmlns='http://www.w3.org/2000/svg'><script/></svg>",
     "fab/board_gerber.zip": gerber_zip(),
+    "demo.clip": b'{"shots": []}',
 }
 # The order project.json lists them in, which is the order of the rows in the list of views.
 LISTED = ["list.md", "ref/photo.png", "docs/report.pdf", "page.html", "drawing.svg",
-          "fab/board_gerber.zip"]
+          "fab/board_gerber.zip", "demo.clip"]
 
 TYPES = {"list.md": "text/markdown; charset=utf-8",
          "docs/report.pdf": "application/pdf",
          "ref/photo.png": "image/png",
          "page.html": "text/html; charset=utf-8",
          "drawing.svg": "image/svg+xml",
-         "fab/board_gerber.zip": "application/zip"}
+         "fab/board_gerber.zip": "application/zip",
+         "demo.clip": "application/json"}
 
 # What the suite pushes in place of a model's geometry (`good_build`'s members).
 ARTEFACTS = {"meta.json": meta_bytes(), "assembled.json": view_bytes("a"),
@@ -736,3 +738,11 @@ def test_the_page_and_the_hub_spell_the_gerbers_type_the_same_way():
     source = (ROOT / "ui" / "src" / "gerber.js").read_text(encoding="utf-8")
     spelled = re.search(r"export const GERBERS_TYPE = '([^']+)'", source)
     assert spelled and spelled.group(1) == render.DOCUMENT_TYPES[".zip"]
+
+
+def test_the_page_and_the_hub_spell_the_clip_type_the_same_way():
+    # The page picks the clip's player by this type; renamed on one side only,
+    # the clip goes to an iframe, which shows its JSON.
+    source = (ROOT / "ui" / "src" / "clip.js").read_text(encoding="utf-8")
+    spelled = re.search(r"export const CLIP_TYPE = '([^']+)'", source)
+    assert spelled and spelled.group(1) == render.DOCUMENT_TYPES[".clip"]

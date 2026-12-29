@@ -380,6 +380,13 @@ ui-fixture: install ## Regenerate the JS test fixture with the real exporter
 ui-fixture-data: install ## ...and publish it into data/ as a build `make run` can serve
 	$(PY) ui/tests/fixtures/make_fixture.py --data data
 
+# What a `.clip` file means, as clip.py of the skill computes it, for the two readers of
+# the format to be held to: run after a change of the meaning, then make ui/src/clip.js
+# follow. Standard library alone, so it needs no dependency installed.
+.PHONY: clip-cases
+clip-cases: venv ## Regenerate the cases ui/src/clip.js and clip.py are both held to
+	$(PY) ui/tests/fixtures/make_clip_cases.py
+
 # --- Housekeeping ------------------------------------------------------------
 .PHONY: clean
 clean: ## Remove the venv and Python caches

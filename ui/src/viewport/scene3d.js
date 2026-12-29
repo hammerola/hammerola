@@ -138,6 +138,12 @@ function fanoutOn(viewer) {
   return hook[FANOUT];
 }
 
+/** Have `paint` run at the top of every frame `viewer` draws, for as long as the
+ *  viewer lives. */
+export function beforeEveryFrame(viewer, paint) {
+  fanoutOn(viewer).widgets.add(paint);
+}
+
 /** The viewport's one press listener, tagged on it so a second widget finds it. */
 const PRESSES = Symbol("hammerola.presses");
 

@@ -2824,8 +2824,8 @@ export default class HammerolaViewer extends React.Component {
   // scene in its existing viewport and the report where the tree usually is.
   //
   // One scene and one viewport: `hmr:state` goes out on `window` with nothing
-  // saying which element it is for, so a second `<hmr-viewport>` would answer
-  // every patch too.
+  // saying which element it is for, so a second `<hmr-viewport>` that listens to
+  // the page (a `posed` one does not) would answer every patch too.
 
   /**
    * The commit a revision name stands for, or '' where there is none.
@@ -6288,7 +6288,8 @@ export default class HammerolaViewer extends React.Component {
                 in place of it: the viewport stays mounted underneath, camera,
                 cut and hidden parts and all. Drawn by the component the
                 documents page uses (`DocumentLayers` in DocumentView.jsx),
-                handed the views for a markdown link that names one. A KiCad
+                handed the views for a markdown link that names one and for a
+                clip, which plays on one. A KiCad
                 design opened over this revision stays there, hidden, while
                 the model or another document is on screen: a hidden layer is
                 neither drawn nor hit by the pointer, so the model under it
@@ -6297,7 +6298,7 @@ export default class HammerolaViewer extends React.Component {
                             documents={this.state.meta.documents} views={this.state.meta.views}
                             base={PAGE.base} onOpen={v.onDocOpen} comment={v.docComment}
                             onTools={(tools) => this.setState({ docTools: tools })}
-                            onReady={() => this.docReady()} />
+                            onReady={() => this.docReady()} windowOpen={this.props.windowOpen} />
 
             {/* views and tools. THE LAYER IS A VALUE rather than a constant
                 here — see `toolbarStyle`: the view menu opens INSIDE this

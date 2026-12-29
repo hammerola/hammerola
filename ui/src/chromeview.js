@@ -86,6 +86,8 @@ export function chromeView(s, props, deps) {
   // A document over the model that takes a comment (`COMMENTABLE`): a place
   // taken on it is the comment's place, which arming the tool says how to take.
   const docCommentable = !!docOpen && COMMENTABLE.has(docOpen.type);
+  // Whether that document's view can be brought back to the frame it opened in.
+  const docFit = !!(docOpen && s.docTools && s.docTools.fit);
   // The insets of a KiCad schematic or board over the model, as its view told
   // the page (`insets` of `docTools`, KicadView.jsx), or null: over the model
   // and over any other document the tool is out of service.
@@ -495,12 +497,12 @@ export function chromeView(s, props, deps) {
     // FIT AND FRAME ACT ON WHAT IS ON SCREEN: the model, or the document over
     // it through what its view told the page it can do (`docTools`, `onTools`
     // in DocumentView.jsx). Over a document whose view cannot — a page of text,
-    // a picture, a PDF — both are out of service, and there is no handler to
-    // call: the button carries none, as the documents page's does not
-    // (`docBar` in DocShell.jsx). Under the picture of Render there is nothing
-    // of either to act on.
-    fitView: docOpen ? (s.docTools ? () => s.docTools.fit() : undefined) : () => fitView(),
-    fitBtnStyle: quietBtn(s.picture || (!!docOpen && !s.docTools)),
+    // a picture, a PDF, and for Fit a clip — the button is out of service, and
+    // there is no handler to call: it carries none, as the documents page's does
+    // not (`docBar` in DocShell.jsx). Under the picture of Render there is
+    // nothing of either to act on.
+    fitView: docFit ? () => s.docTools.fit() : docOpen ? undefined : () => fitView(),
+    fitBtnStyle: quietBtn(s.picture || (!!docOpen && !docFit)),
     grabFrame: docOpen ? (s.docTools ? () => saveFrame(s.docTools.frame()) : undefined) : () => saveFrame(),
     frameBtnStyle: quietBtn(s.picture || (!!docOpen && !s.docTools)),
     // RENDER, a picture of the model laid over it (RenderPicture.jsx): lit

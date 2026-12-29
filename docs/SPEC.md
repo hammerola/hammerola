@@ -761,7 +761,8 @@ Remote `hammerola-<pid>` — `<HUB_URL>/git/<pid>.git`, запрос несёт
 "ref/terr-raspil.svg"]` в `project.json` — пути в дереве исходников, порядок —
 порядок строк в списке видов. Расширение решает только, **как страница показывает**
 файл (`render.DOCUMENT_TYPES`: `.md`, `.pdf`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`,
-`.html`, `.htm`, `.svg`, `.kicad_sch`, `.kicad_pcb`, `.glb`, `.zip`, и текстовые
+`.html`, `.htm`, `.svg`, `.kicad_sch`, `.kicad_pcb`, `.glb`, `.zip`, `.clip` — ролик о
+сборке, который страница играет на модели названного в нём вида, — и текстовые
 `.txt`, `.csv`, `.tsv`, `.json`, `.xml`, `.yaml`, `.yml`, `.toml`, `.ini`, `.log` —
 тип `text`, страница показывает их текст как есть моноширинным шрифтом, а CSV —
 таблицей с первой строкой в заголовке, решение 2026-10-30, issue #133); файл любого
@@ -1615,8 +1616,8 @@ URL этого проекта навсегда. Правило: по выдан�
 Открыто только то, без чего не нарисовать модель и не показать картинку, и
 документы сборки — их страница сборки показывает по той же ссылке: `.json` и все
 расширения документов, `.md`, `.pdf`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`,
-`.html`, `.htm`, `.svg`, `.kicad_sch`, `.kicad_pcb`, `.glb`, `.zip` (герберы), и файл-спутник схемы и
-платы, `.kicad_pro` — без них вьювер не нарисует схему (решение 2026-10-23, §4)
+`.html`, `.htm`, `.svg`, `.kicad_sch`, `.kicad_pcb`, `.glb`, `.zip` (герберы),
+`.clip` (ролик о сборке), и файл-спутник схемы и платы, `.kicad_pro` — без них вьювер не нарисует схему (решение 2026-10-23, §4)
 (`OPEN_SUFFIXES` в `src/app.py` из `render.DOCUMENT_TYPES` и
 `render.KICAD_SUFFIXES`). Расширение — первая из двух причин открытости; вторая —
 **список самой сборки** (решение 2026-10-25, §4): путь, который `meta.json` этой
@@ -1826,7 +1827,8 @@ WebAssembly: `eval` и `new Function` обычного JS, инлайн-скри
 `text/markdown; charset=utf-8`, `.pdf` → `application/pdf`, `.png`/`.jpg`/`.jpeg`/
 `.gif`/`.webp` → свои `image/*`, `.html`/`.htm` → `text/html; charset=utf-8`, `.svg`
 → `image/svg+xml`, файлы KiCad `.kicad_pro`/`.kicad_sch`/`.kicad_pcb` →
-`text/plain; charset=utf-8`, `.glb` → `model/gltf-binary`, `.zip` → `application/zip`. **Всё остальное** → `application/octet-stream` +
+`text/plain; charset=utf-8`, `.glb` → `model/gltf-binary`, `.zip` → `application/zip`,
+`.clip` → `application/json`. **Всё остальное** → `application/octet-stream` +
 `Content-Disposition: attachment`. Исключение — `meta.json`, который хаб перезаписывает
 сам после валидации, и `index.html`, который вообще не берётся из каталога сборки
 (см. выше). Ссылаться на них нельзя ниоткуда: `GENERATED_FILES` отвергается в

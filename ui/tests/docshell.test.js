@@ -573,6 +573,9 @@ describe('the page of a build with no model', () => {
     const tools = { fit: vi.fn(), frame: vi.fn(async () => blob) }
     const live = bar({ tools })
     expect(KEYS.map((key) => off(live, key))).toEqual([true, true, true, true, false, false, true, true])
+    // a view with a camera of its own, a clip's, can only save its frame
+    const posed = bar({ tools: { frame: tools.frame } })
+    expect([off(posed, 'fitBtnStyle'), posed.fitView, off(posed, 'frameBtnStyle')]).toEqual([true, undefined, false])
     // Insets where the view hands them (a KiCad design's, KicadView.jsx), lit while the mode is on
     const insets = { on: true, toggle: vi.fn() }
     const kicad = bar({ tools: { ...tools, insets } })

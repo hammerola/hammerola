@@ -27,7 +27,7 @@ const DEGREES = Math.PI / 180;
 const IDENTITY = [[0, 0, 0], [0, 0, 0, 1]];
 
 /** A turn of `degrees` about the unit vector `axis`, as `[x, y, z, w]`. */
-function aboutAxis(axis, degrees) {
+export function aboutAxis(axis, degrees) {
   const half = (degrees * DEGREES) / 2;
   const s = Math.sin(half);
   return [axis[0] * s, axis[1] * s, axis[2] * s, Math.cos(half)];

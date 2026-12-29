@@ -24,6 +24,8 @@
 //              page lists after it (kicadbom.js), not a document of the hub's
 //   gerbers    a zip of a board's Gerber and drill files, unpacked and drawn
 //              layer by layer (GerberView.jsx)
+//   clip       an assembly video described in a file, played on the model of the
+//              build's view it names (`views`; ClipView.jsx)
 //   text       a JSON, a log, a config and the like, fetched and shown as it
 //              is, in monospace; a CSV as a table, its first row the header.
 //              A `file` of a text file's extension is shown the same way
@@ -43,10 +45,10 @@
 // pages (`toolBar` in viewlist.jsx) has Fit and Frame; a view that can bring
 // itself back to the frame it opened in and save what it draws as a PNG says so
 // by handing the page `{ fit, frame }` once it can — `fit()` moves the view,
-// `frame()` answers a promise of a PNG blob — and the page greys both while it
-// holds none. The Gerbers, the board and the schematic, and the board's 3D
-// model can; a markdown page, a text file, an image and a file in a frame
-// cannot. The view
+// `frame()` answers a promise of a PNG blob — and the page greys what it holds
+// none of. The Gerbers, the board and the schematic, and the board's 3D
+// model can do both; a clip, whose camera is its own, only `frame`; a markdown
+// page, a text file, an image and a file in a frame neither. The view
 // on screen of a KiCad design says it again for each member, and again when it
 // is shown after being kept hidden (KicadView.jsx); this component says null as
 // it comes and as it goes, so a document starts grey whatever was on screen
@@ -55,7 +57,8 @@
 //
 // WHEN IT HAS ITS FILE (`onReady`), the page is told: a markdown or a text file in,
 // a picture or a frame loaded, a KiCad design's files for the view on screen
-// in (KicadView.jsx), a zip of Gerbers in; a failure tells it too, and a file
+// in (KicadView.jsx), a zip of Gerbers in, a clip's model standing; a failure
+// tells it too, and a file
 // the page does not draw tells it at once. A model's page opened on this
 // document (`?d=`) holds the model back until then, so the two do not share
 // the line (HammerolaViewer.jsx, `sync`). While a file comes in, its view
@@ -77,6 +80,8 @@
 import React from 'react';
 
 import { follow, format, parse, respell } from './address.js';
+import { CLIP_TYPE } from './clip.js';
+import ClipView from './ClipView.jsx';
 import { decodeCsv, parseCsv } from './csv.js';
 import {
   findQuote, markdownElements, NOWRAP_CLASS, offsetOf, quoteOf, rangeOf, SHORT_CELL, TAG_STYLE, textIndex,
@@ -390,12 +395,14 @@ function setUpSvg(frame) {
  *  page's comments (KicadView.jsx, GerberView.jsx), and `quoting` what a
  *  markdown article does for them (`DocumentView`): its ref, its pointer's
  *  handlers, and whether the pointer is over a quote; `views` the build's,
- *  none on the page of a build with no model, for a markdown link naming one;
- *  `shown` false for a KiCad design kept hidden (KicadView.jsx).
+ *  none on the page of a build with no model, for a markdown link naming one
+ *  and for a clip, which plays on one; `shown` false for a KiCad design kept
+ *  hidden (KicadView.jsx); `windowOpen` a window of the page over this one,
+ *  whose the keys a clip answers then are.
  *  Pure but for a link's address, which is the page's current one
  *  (`docLinks`). */
 export function documentBody(doc, base, text, error, documents, onOpen, onTools, onReady, received, comment,
-  quoting, views, shown) {
+  quoting, views, shown, windowOpen) {
   if (doc.type === 'markdown') {
     if (error) return <div style={css(NOTE)}>{error}</div>;
     if (text === null) return <div style={css(LOADING)}>{loadBar(received, doc.bytes, false)}</div>;
@@ -427,6 +434,10 @@ export function documentBody(doc, base, text, error, documents, onOpen, onTools,
   if (doc.type === GERBERS_TYPE) {
     return <GerberView url={docUrl(base, doc)} bytes={doc.bytes} onTools={onTools} onReady={onReady}
                        doc={doc} comment={comment} />;
+  }
+  if (doc.type === CLIP_TYPE) {
+    return <ClipView doc={doc} url={docUrl(base, doc)} base={base} views={views} onTools={onTools} onReady={onReady}
+                     windowOpen={windowOpen} />;
   }
   // Before the frame: a browser handed a type it does not render downloads the
   // file from inside the frame, which leaves an empty page behind and no way
@@ -611,10 +622,10 @@ export default class DocumentView extends React.Component {
   }
 
   render() {
-    const { doc, base, documents, onOpen, onTools, onReady, comment, views, shown } = this.props;
+    const { doc, base, documents, onOpen, onTools, onReady, comment, views, shown, windowOpen } = this.props;
     const { text, error, received, pointing } = this.state;
     return documentBody(doc, base, text, error, documents, onOpen, onTools, onReady, received,
-      comment, comment ? { ...this.quoting, pointing } : null, views, shown);
+      comment, comment ? { ...this.quoting, pointing } : null, views, shown, windowOpen);
   }
 }
 

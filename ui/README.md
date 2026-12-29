@@ -188,8 +188,9 @@ has an item that opens the listed document it names in a window over the view;
 it, and a net's menu has an item per other sheet the same net is on; both
 read the texts with `src/sexpr.js`. `src/GerberView.jsx` draws a listed `.zip` of Gerbers (`src/gerber.js`
 reads the zip and the layers; the renderer is the vendored `static/_v/wasm_gerber_processor.js`,
-imported by URL on first use), beside the board's own view. The viewer is the vendored `static/_v/ecad-viewer.js`, imported by
-URL when a design is opened, as `src/viewport/library.js` imports
+imported by URL on first use), beside the board's own view. `src/ClipView.jsx`
+plays a listed `.clip` on the build's model, by the rules of `src/clip.js`. The
+board's viewer is the vendored `static/_v/ecad-viewer.js`, imported by URL when a design is opened, as `src/viewport/library.js` imports
 `three-cad-viewer`, so it is in neither the bundle nor the page until then.
 `src/viewport/` is the imperative half: one custom element (`<hmr-viewport>`)
 around the vendored `three-cad-viewer`, and the modules that draw on top of it —

@@ -498,8 +498,9 @@ a picture, HTML and SVG are shown as they are; a CSV is drawn as a table, its
 first row the header, split on whichever of comma, semicolon or tab that row
 holds most and read as windows-1251 when it is not UTF-8, and any other text file — `.txt`, `.tsv`, `.json`, `.xml`,
 `.yaml`, `.yml`, `.toml`, `.ini`, `.log` — as its text, in monospace;
-`.kicad_sch`, `.kicad_pcb`, `.glb` and `.zip` are the board, below. A file of
-any other extension — a supplier's STEP, a firmware image — is a plain file:
+`.kicad_sch`, `.kicad_pcb`, `.glb` and `.zip` are the board, below; a `.clip`
+is an assembly video described in a text file, which the page plays on the
+model. A file of any other extension — a supplier's STEP, a firmware image — is a plain file:
 choosing it shows its name, extension and size instead of drawing it. A
 `.dxf` is a plain file with a picture: the hub draws an SVG of it when the push
 is checked, publishes it at `<path>.svg`, and the page shows that picture above

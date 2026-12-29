@@ -99,8 +99,8 @@ const BAR = `${BAR_LAYER}18`;
  * armed or put down by `onComment`; Comment and Add primitive are hidden from
  * a reader without a token (`viewer`), as they are there, and Add primitive
  * on a hub without ENABLE_PRIMITIVES as well; Fit and Frame act on
- * the document when its view can do them (`tools`, `onTools` in
- * DocumentView.jsx) and are out of service when it cannot; so is Insets, in
+ * the document, each when its view can do it (`tools`, `onTools` in
+ * DocumentView.jsx), and are out of service when it cannot; so is Insets, in
  * service over a KiCad schematic or board whose view hands `tools.insets`
  * (KicadView.jsx) and lit while its mode is on. `split` and `onSplit` are
  * Split's, BuildPage's: lit while the second view is open, out of service with
@@ -130,8 +130,8 @@ export function docBar({
     tSplit: onSplit ? () => onSplit() : undefined,
     splitBtnStyle: btn(!!split, false, !onSplit),
     splitTitle: split ? 'two views side by side — click for one' : 'open a second view beside this one',
-    fitView: tools ? () => tools.fit() : undefined,
-    fitBtnStyle: quietBtn(!tools),
+    fitView: tools && tools.fit ? () => tools.fit() : undefined,
+    fitBtnStyle: quietBtn(!(tools && tools.fit)),
     // No toast for it: a frame that is not there saves nothing.
     grabFrame: tools ? () => tools.frame().then((blob) => blob && savePng(blob, meta))
       .catch((error) => console.warn('frame', error)) : undefined,

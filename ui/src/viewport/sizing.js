@@ -32,10 +32,13 @@ export function measureChrome(vp, reqW, reqH) {
 }
 
 /** Size from the CONTAINER, never from the window: an assumed header height puts
- *  the header off-screen the moment it is wrong. */
+ *  the header off-screen the moment it is wrong. No smaller than a model can be
+ *  looked at in, but for a posed viewport (pose.js), whose picture has a shape to
+ *  keep. */
 export function sized(vp) {
-  return [Math.max(320, vp.box.clientWidth - vp.chrome[0]),
-          Math.max(240, vp.box.clientHeight - vp.chrome[1])];
+  const [least, lowest] = vp.posed ? [1, 1] : [320, 240];
+  return [Math.max(least, vp.box.clientWidth - vp.chrome[0]),
+          Math.max(lowest, vp.box.clientHeight - vp.chrome[1])];
 }
 
 /**

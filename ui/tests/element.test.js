@@ -2256,6 +2256,18 @@ describe('the widgets connectedCallback puts on the page', () => {
       .toBeGreaterThan(kids.findIndex((c) => c.className === 'hmr_overlay'))
   })
 
+  it('mounts none where the scene is posed, and the page\'s state is not for that one', () => {
+    const el = document.createElement(TAG)
+    el.setAttribute('posed', '')
+    document.body.appendChild(el)
+    expect(cubeIn(el)).toBeUndefined()
+    expect(el.box.inert).toBe(true)
+    window.dispatchEvent(new CustomEvent('hmr:state', { detail: { studio: true } }))
+    expect(el.state.studio).toBe(false)
+    el.destroy()
+    expect(el.children).toHaveLength(0)
+  })
+
   it('takes it down again when the element leaves the document', () => {
     // Not merely tidiness: the cube owns a rAF loop, and one left running holds
     // the element, its `vp` and the scene behind it for the life of the page.

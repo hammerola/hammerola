@@ -12,8 +12,8 @@ a group that comes apart):
   * a label's box goes round the picture of what is shown of the part and stays inside the frame;
   * a wrong file is refused by the shot and the entry, with the near names.
 
-The cases are numbers a second player of the file can be held to. The script imports the standard
-library only at load; nothing here needs Blender.
+The page's player of the file is held to the script by tests/test_clip_cases.py. The script imports
+the standard library only at load; nothing here needs Blender.
 """
 
 import importlib.util

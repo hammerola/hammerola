@@ -111,6 +111,10 @@ DOCUMENT_TYPES = {
     # The page unpacks it and draws the layers (ui/src/GerberView.jsx); the hub
     # neither opens nor checks it.
     ".zip": "gerbers",
+    # An assembly clip, which the page plays on the build's own model
+    # (ui/src/ClipView.jsx) and `clip.py` of the skill renders. The hub does not
+    # check it: the page says what is wrong with one.
+    ".clip": "clip",
 }
 SCHEMATIC_TYPE = DOCUMENT_TYPES[".kicad_sch"]
 BOARD_TYPE = DOCUMENT_TYPES[".kicad_pcb"]

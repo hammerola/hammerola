@@ -2,9 +2,10 @@
 
 Read when the person wants a clip of the product: parts dropping onto a board,
 a case closing, an exploded view coming together, a promo reel, «ролик»,
-«видео сборки», «анимация». One file describes the clip, and a script renders
-it in Blender from a published build: soft studio light, shadows, depth of
-field, motion blur, thin label boxes over the parts.
+«видео сборки», «анимация». One file describes the clip: the build's page plays
+it as a draft, and a script renders it in Blender from a published build: soft
+studio light, shadows, depth of field, motion blur, thin label boxes over the
+parts.
 
 The description is a `.clip` file beside `model.py`, in JSON. Millimetres,
 seconds from the start of the shot, degrees:
@@ -79,6 +80,19 @@ limits are refused by the shot and the entry, with the near names.
   own is what the tree lists; a board taken as one record per colour moves as
   one piece.
 
+## The draft on the build's page
+
+List the file in `documents` of `project.json` (`references/documents.md`) and
+publish: the page plays it on the model of its `view`, with a play button and a
+slider. Every frame has the parts, the camera and the labels where the video has
+them; the light and the shadows are the page's own, and nothing is blurred. Of a
+clip that does not fit its build the page says what is wrong instead.
+
+**The person sees the draft before the full render.** Push the commit, give them
+its address with `?d=demo.clip` after it (`?d=` takes the path with `/` written
+as `__`) and wait for their word on it: a movement or a label corrected in the
+draft costs a push, in the video another render. Then render that revision.
+
 ## Rendering
 
 It needs Blender (`blender`) and `ffmpeg` on your machine, and a published
@@ -95,10 +109,11 @@ python3 <skill>/scripts/clip.py PROJECT demo.clip still.png --frame 1.5 --scale 
 `--scale 0.5` renders at half the size, `--samples 32` (default 128) faster and
 rougher.
 
-**Look at stills before rendering the clip**: the start, the middle and the end
-of every shot, at `--scale 0.5`, a few seconds each (`Read` shows a PNG). The
-moment of a cut is the first frame of the shot after it: the end of a 2.5 s shot
-is `--frame 2.46`. Then the whole at half size, then in full.
+**Look at stills before rendering the clip**, for the light and the blur, which
+the draft does not show: the start, the middle and the end of every shot, at
+`--scale 0.5`, a few seconds each (`Read` shows a PNG). The moment of a cut is
+the first frame of the shot after it: the end of a 2.5 s shot is `--frame 2.46`.
+Then the whole at half size, then in full.
 
 **Say how long it will take before starting the full one**: the script prints
 the seconds a frame took and the minutes left. On a laptop with an M4 a frame
