@@ -5,10 +5,15 @@ export loop: a name two characters over the hub's limit must not cost a whole
 build of the parts ahead of it.
 """
 
+import base64
+from pathlib import Path
+import re
+
 import pytest
 
 from src import render
 from src.cadbuild.errors import BuildError
+from src.cadbuild.materials import MATERIALS
 from src.cadbuild.hubspec import (MAX_NOTE_CHARS, MAX_PARTS,
                                   MAX_VIEW_DEPTH, MAX_VIEW_NAME_CHARS,
                                   MEMBER_RE, RESERVED_NAMES, hub_text_problem)
@@ -17,7 +22,7 @@ from src.cadbuild.parts import (KINDS, MESH_ATTRS, catalogue_colors,
                                 check_stem, printable_keys, read_catalogue)
 from src.cadbuild.project import MAX_TITLE_CHARS
 
-from fakes import Mesh, part
+from fakes import Mesh, part, picture_png
 
 
 class Model:
@@ -154,11 +159,11 @@ def test_a_minimal_catalogue_reads():
     read = read_catalogue(Model({"body": entry()}))
     assert list(read) == ["body"]
     assert read["body"]["kind"] == "printable"
-    # Normalised to the same six keys whatever the entry left out, so nothing
+    # Normalised to the same eight keys whatever the entry left out, so nothing
     # downstream has to ask whether a key is there -- `views._read_reference`
     # routes on `mesh is None` and would see no key at all on a solid entry.
-    assert set(read["body"]) == {"shape", "mesh", "kind", "color", "note",
-                                  "export"}
+    assert set(read["body"]) == {"shape", "mesh", "picture", "kind", "color",
+                                 "material", "note", "export"}
     assert read["body"]["color"] is None and read["body"]["note"] is None
     assert read["body"]["mesh"] is None
 
@@ -272,8 +277,8 @@ def test_an_entry_carrying_both_a_shape_and_a_mesh_is_refused():
     assert 'both "shape" and "mesh"' in message
 
 
-def test_an_entry_with_neither_a_shape_nor_a_mesh_is_refused():
-    assert "no \"shape\" and no \"mesh\"" in refusal(
+def test_an_entry_with_no_geometry_at_all_is_refused():
+    assert 'no "shape", no "mesh" and no "image"' in refusal(
         {"body": {"kind": "printable"}})
 
 
@@ -338,6 +343,70 @@ def test_a_real_trimesh_carries_every_attribute_the_build_reads():
 
 
 # --------------------------------------------------------------------------
+# A picture
+# --------------------------------------------------------------------------
+
+@pytest.fixture
+def labels(isolated_project):
+    """`labels/` of the project: a PNG, one cut short, and what is no PNG."""
+    from PIL import Image
+    folder = isolated_project / "labels"
+    folder.mkdir()
+    (folder / "front.png").write_bytes(picture_png())
+    (folder / "cut.png").write_bytes(picture_png()[:-60])
+    Image.new("RGB", (4, 4)).save(folder / "photo.png", "JPEG")
+    (isolated_project.parent / "outside.png").write_bytes(picture_png())
+    return folder
+
+
+def label(**extra):
+    return {"image": "labels/front.png", "size": (90, 50), "kind": "mock",
+            **extra}
+
+
+def test_a_picture_is_a_rectangle_of_its_size_and_the_file_itself(labels):
+    pytest.importorskip("trimesh", exc_type=ImportError)
+    read = read_catalogue(Model({"front": label(note=" polyester ")}))["front"]
+    assert read["mesh"].bounds.tolist() == [[-45, -25, 0], [45, 25, 0]]
+    assert read["mesh"].vertex_normals.tolist() == [[0, 0, 1]] * 4
+    assert read["picture"]["width"] == 90 and read["picture"]["height"] == 50
+    assert base64.b64decode(read["picture"]["image"]["data"]) == (
+        labels / "front.png").read_bytes()
+    assert (read["shape"], read["kind"], read["note"]) == (
+        None, "mock", "polyester")
+
+
+@pytest.mark.parametrize("bad, said", [
+    ({"shape": part()}, 'both "shape" and "image"'),
+    ({"mesh": Mesh()}, 'both "mesh" and "image"'),
+    ({"size": None}, "millimetres"),
+    ({"size": (90,)}, "millimetres"),
+    ({"size": (90, 0)}, "millimetres"),
+    ({"size": (90, float("nan"))}, "millimetres"),
+    ({"size": "90x50"}, "millimetres"),
+    ({"kind": "printable"}, "no solid in it"),
+    ({"kind": "hardware"}, "no solid in it"),
+    ({"color": "#ff0000"}, "its own colours"),
+    ({"material": "abs-black"}, '"material" beside "image"'),
+    ({"export": True}, "no solid to export"),
+    ({"image": 7}, "not a string"),
+    ({"image": "labels/back.png"}, "no such file"),
+    ({"image": "labels"}, "no such file"),
+    ({"image": "../outside.png"}, "outside the project"),
+    ({"image": "labels/photo.png"}, "cannot be read as a PNG"),
+    ({"image": "labels/cut.png"}, "cannot be read as a PNG"),
+])
+def test_a_picture_that_cannot_be_laid_is_refused(labels, bad, said):
+    pytest.importorskip("trimesh", exc_type=ImportError)
+    message = refusal({"front": label(**bad)})
+    assert "'front'" in message and said in message
+
+
+def test_a_size_belongs_to_a_picture_alone():
+    assert '"size" without "image"' in refusal({"body": entry(size=(90, 50))})
+
+
+# --------------------------------------------------------------------------
 # The kind
 # --------------------------------------------------------------------------
 
@@ -355,6 +424,30 @@ def test_an_unknown_kind_is_refused_and_the_three_are_named():
     assert "'bought'" in message
     assert "'printable'" in message and "'hardware'" in message
     assert "'mock'" in message
+
+
+def test_a_material_is_a_name_from_the_table():
+    read = read_catalogue(Model({"body": entry(material="abs-black"),
+                                 "scan": {"mesh": Mesh(), "kind": "mock",
+                                          "material": "nylon"}}))
+    assert [read[key]["material"] for key in read] == ["abs-black", "nylon"]
+
+
+@pytest.mark.parametrize("bad", ["brushed-aluminium", 7])
+def test_an_unknown_material_is_refused_with_the_names(bad):
+    message = refusal({"body": entry(material=bad)})
+    assert all(repr(name) in message for name in MATERIALS)
+    if bad == "brushed-aluminium":
+        # The closest name comes first.
+        assert "not one of 'brushed-aluminum'" in message
+
+
+def test_the_skill_lists_the_materials_there_are():
+    """The names a model's author can write are the names the build accepts."""
+    reference = (Path(__file__).parents[2] / "skills" / "hammerola"
+                 / "references" / "model-py.md").read_text(encoding="utf-8")
+    listed = reference.split("<!-- materials -->")[1]
+    assert sorted(re.findall(r"`([a-z-]+)`", listed)) == sorted(MATERIALS)
 
 
 def test_a_catalogue_with_nothing_to_print_is_read():
@@ -399,7 +492,8 @@ def test_an_unknown_record_key_is_said_out_loud(capsys):
     read_catalogue(Model({"body": entry(colour="#ff0000", qty=4)}))
     printed = capsys.readouterr().out
     assert "'colour'" in printed and "'qty'" in printed
-    assert "Known keys: color, export, kind, mesh, note, shape" in printed
+    assert ("Known keys: color, export, image, kind, material, mesh, note, "
+            "shape, size") in printed
 
 
 # --------------------------------------------------------------------------

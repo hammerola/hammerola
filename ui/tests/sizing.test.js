@@ -1,12 +1,12 @@
-// viewport/sizing.js — `throttled`, which holds the canvas resizes a
-// ResizeObserver drives to one per RESIZE_MS.
+// viewport/sizing.js — `sized`, the room a canvas gets, and `throttled`, which
+// holds the canvas resizes a ResizeObserver drives to one per RESIZE_MS.
 //
 // The clock is faked, and only the calls the throttle makes:
 // `performance.now()`, `setTimeout` and `clearTimeout`.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { RESIZE_MS, throttled } from '../src/viewport/sizing.js'
+import { RESIZE_MS, sized, throttled } from '../src/viewport/sizing.js'
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
@@ -14,6 +14,12 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+})
+
+it('keeps a canvas large enough to look at a model in, and a posed one in the shape of its picture', () => {
+  const vp = { chrome: [0, 0], box: { clientWidth: 146, clientHeight: 260 } }
+  expect(sized(vp)).toEqual([320, 260])
+  expect(sized({ ...vp, posed: true })).toEqual([146, 260])
 })
 
 describe('throttled', () => {

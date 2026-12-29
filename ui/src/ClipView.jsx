@@ -1,0 +1,361 @@
+// An assembly clip (`clip` in render.DOCUMENT_TYPES), played on the model of the
+// view it names: the draft of the video that `clip.py` of the skill renders from
+// the same file in Blender. Same parts in the same places, same camera, same
+// labels; none of the video's light, blur or depth of field.
+//
+// WHAT THE FILE MEANS is clip.js, where it is tested. This component fetches the
+// file, stands the model in an `<hmr-viewport>` of its own as the file says
+// (`setPose` in viewport/pose.js) and draws the labels over it. What clip.js
+// refuses, the file itself or a part, a joint or a view this build lacks, stands
+// as text in place of the picture.
+//
+// WHAT IS ON SCREEN is always a frame of the video (`frameAt`): the moment under
+// the slider held at `fps` frames a second, so that a label or a part stands here
+// where the video has it. Playing follows the clock: a frame the GPU has no time
+// for is not drawn, and the clip does not get longer.
+//
+// THE LABELS are drawn here, on a canvas over the model at the screen's own
+// pixels, by the rules of `draw_label` in clip.py: the rectangle's line and the
+// letters are shares of the frame's width (`LABEL_LINE`, `LABEL_FONT`), so a
+// small frame on the page and the full size look alike.
+//
+// Props:
+//   doc, url    the document and where its file is served from
+//   base, views the build's directory and its views, none of a build of
+//               documents alone
+//   onTools     told `{ frame }` once the model stands: the frame on screen at the
+//               clip's own size, labels included. No `fit`: the camera is the
+//               clip's (DocumentView.jsx)
+//   onReady     told once the clip is on screen or is refused (DocumentView.jsx)
+//   windowOpen  a window of the page is open over this one, and the keys are its
+
+import React from 'react';
+
+import {
+  camera, checkAgainst, extent, FIELD_OF_VIEW, frameAt, inkOver, LABEL_FONT, LABEL_LINE, labels, readClip, readScene,
+  rounded, standing, timesOf, viewOfClip,
+} from './clip.js';
+import { ERROR, MODEL, PROGRESS, UP_EVENTS, VIEWPORT_TAG } from './events.js';
+import { fetchBody, loadBar } from './loadbar.jsx';
+import { OFF } from './panelstyle.js';
+import { css, MONO } from './style.jsx';
+import { typingTarget } from './viewport/holdkey.js';
+
+const STRIP_PX = 40;
+/** The slider's thumb, as wide as browsers draw it: the middle of it stands half
+ *  of this inside either end of the track, and the marks with it. */
+const THUMB_PX = 16;
+
+// The frame is as large as the area holds with the strip under it, and the strip
+// as wide as the frame, but for one too narrow to drag a slider in: both are
+// sized by the shell, which is the container.
+const SHELL = 'position:relative;height:100%;overflow:hidden;container-type:size;display:flex;'
+  + 'flex-direction:column;align-items:center;justify-content:center';
+const frameWidth = ([width, height]) => `min(100cqw,(100cqh - ${STRIP_PX}px)*${width / height})`;
+// `--studio-bg` is what the viewport paints Studio's canvas with.
+const frameBox = ({ size, background }) => `position:relative;flex:none;overflow:hidden;width:${frameWidth(size)};`
+  + `aspect-ratio:${size[0]}/${size[1]};background:${background};--studio-bg:${background}`;
+const FILL = 'position:absolute;inset:0;width:100%;height:100%';
+const OVER = 'position:absolute;left:0;top:0;pointer-events:none';
+const NOTE = `padding:24px 28px;font:400 12.5px ${MONO};color:var(--text-muted);user-select:text`;
+const strip = (size) => `flex:none;display:flex;align-items:center;gap:8px;width:${frameWidth(size)};`
+  + `min-width:min(100cqw,240px);height:${STRIP_PX}px;box-sizing:border-box;padding:0 10px 0 4px;color:var(--text-soft)`;
+const PLAY = 'flex:none;display:flex;padding:8px;cursor:pointer';
+const TRACK = 'position:relative;flex:1;min-width:0;display:flex;align-items:center';
+const SLIDER = 'width:100%;margin:0;accent-color:var(--accent)';
+const mark = (share) => `position:absolute;top:0;bottom:0;width:1px;background:var(--text-muted);pointer-events:none;`
+  + `left:calc(${THUMB_PX / 2}px + (100% - ${THUMB_PX}px)*${share})`;
+const time = (characters) => `flex:none;width:${characters}ch;text-align:right;white-space:nowrap;`
+  + `font:400 11.5px ${MONO}`;
+
+const icon = (path) => <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d={path} /></svg>;
+const PLAY_ICON = icon('M4 2l10 6-10 6z');
+const PAUSE_ICON = icon('M3.5 2h3v12h-3zM9.5 2h3v12h-3z');
+
+// The face Blender draws the labels in, then the ones other systems have in its
+// place; Menlo is the same face under another name, letter for letter as wide.
+const LETTERS = '"DejaVu Sans Mono",Menlo,Consolas,"Liberation Mono",monospace';
+
+/** Draw the labels over the whole of `context`'s canvas, `shown` being where they
+ *  are at its size: a thin rectangle, and on its top left corner a filled tag with
+ *  the text, inside the frame where the rectangle leaves it. On whole pixels, so
+ *  that both stay sharp. */
+function drawLabels(context, shown) {
+  const { width } = context.canvas;
+  const line = Math.max(1, rounded(width * LABEL_LINE));
+  const letters = Math.max(8, rounded(width * LABEL_FONT));
+  const space = rounded(letters * 0.4);
+  const tall = rounded(letters * 1.25);
+  context.font = `${letters}px ${LETTERS}`;
+  for (const { text, color, box } of shown) {
+    const [left, top, right, bottom] = box.map(rounded);
+    context.fillStyle = color;
+    context.fillRect(left, top, right - left, line);
+    context.fillRect(left, bottom - line, right - left, line);
+    context.fillRect(left, top, line, bottom - top);
+    context.fillRect(right - line, top, line, bottom - top);
+    const wide = Math.ceil(context.measureText(text).width) + 2 * space;
+    const x = Math.max(0, Math.min(left, width - wide));
+    const y = Math.max(0, top - tall);
+    context.fillRect(x, y, wide, tall);
+    context.fillStyle = inkOver(color);
+    context.fillText(text, x + space, y + tall - rounded(letters * 0.28));
+  }
+}
+
+export default class ClipView extends React.Component {
+  constructor(props) {
+    super(props);
+    // `clip`: the file, read, once its view is found; `load`: what the viewport
+    // has told of the model's file, null once the model stands; `at`: the
+    // moment under the slider, in seconds of the clip.
+    this.state = { clip: null, error: '', load: null, ready: false, at: 0, playing: false };
+    this.shell = React.createRef();
+    this.host = React.createRef();
+    this.sheet = React.createRef();
+    // The model as clip.js reads it, once it stands, the nodes any shot moves,
+    // and the height of the ground in each shot: under the lowest point of it.
+    this.scene = null;
+    this.moving = [];
+    this.grounds = null;
+    // The moment under the slider, ahead of `state.at` by a render of React's;
+    // the frame drawn for it, `[shot, t]`, null when it has to be drawn again.
+    this.at = 0;
+    this.drawn = null;
+    // Playing: when it started, less where in the clip; null when paused.
+    this.started = null;
+    this.asked = 0;
+    this.onKey = (event) => this.key(event);
+    this.onFrame = () => this.frameCame();
+    this.togglePlay = () => this.play(!this.state.playing);
+    this.onSlider = (event) => {
+      this.play(false);
+      this.go(Number(event.target.value));
+    };
+    // The viewport's events stop here: the page listens for its own on the window.
+    this.heard = (event) => {
+      event.stopPropagation();
+      if (event.type === PROGRESS) this.setState({ load: event.detail });
+      if (event.type === ERROR) this.refuse(`${this.props.doc.file}: the model did not load: ${event.detail.message}`);
+      if (event.type === MODEL) this.modelStands();
+    };
+  }
+
+  componentDidMount() {
+    for (const name of UP_EVENTS) this.shell.current.addEventListener(name, this.heard);
+    // In the capture phase: the model under the document may still have the focus,
+    // and its viewer keeps Space from the window (viewport/holdkey.js).
+    window.addEventListener('keydown', this.onKey, true);
+    // The labels are drawn at the frame's size on screen, so again at each new
+    // one; the viewport follows its own.
+    this.observer = new ResizeObserver(() => this.letter());
+    this.observer.observe(this.shell.current);
+    this.load();
+  }
+
+  componentDidUpdate(_, before) {
+    if (before.clip || !this.state.clip) return;
+    const { base, views } = this.props;
+    // Without the view's beds, which the video does not show either.
+    const { id, file, bytes, glb, glb_bytes } = viewOfClip(this.state.clip, views);
+    this.host.current.setState({
+      base, views: [{ id, file, bytes, glb, glb_bytes }], view: id, studio: true, perspective: true,
+    });
+  }
+
+  componentWillUnmount() {
+    this.gone = true;
+    cancelAnimationFrame(this.asked);
+    this.observer.disconnect();
+    window.removeEventListener('keydown', this.onKey, true);
+  }
+
+  async load() {
+    const { doc, url, views } = this.props;
+    let text;
+    try {
+      text = await fetchBody(url, () => {}, true);
+    } catch (error) {
+      this.refuse(`${doc.file} did not load: ${error.message}`);
+      return;
+    }
+    if (this.gone) return;
+    try {
+      const clip = readClip(text);
+      viewOfClip(clip, views || []);
+      this.setState({ clip });
+    } catch (error) {
+      this.refuse(`${doc.file}: ${error.message}`);
+    }
+  }
+
+  /** `error` in place of the picture, for good: the viewport goes with it. */
+  refuse(error) {
+    if (this.gone) return;
+    this.setState({ error, clip: null });
+    this.props.onReady();
+  }
+
+  /** The viewport has drawn the clip's view: the first frame over it, in the same
+   *  task, so the model is never seen from the viewport's own angle. */
+  modelStands() {
+    const { clip } = this.state;
+    const scene = readScene(this.host.current.payload);
+    try {
+      checkAgainst(clip, scene);
+    } catch (error) {
+      this.refuse(`${this.props.doc.file}: ${error.message}`);
+      return;
+    }
+    this.scene = scene;
+    const moved = new Set(clip.shots.flatMap((shot) => shot.move.map(({ part }) => scene.paths.get(part))));
+    const jointed = ({ joint }) => joint && clip.shots.some((shot) => shot.joints.has(joint.id));
+    this.moving = scene.nodes.flatMap((node, index) => (moved.has(index) || jointed(node) ? [index] : []));
+    this.grounds = new Map(clip.shots.map((shot) => [shot, extent(scene, shot, clip.fps)[0][2]]));
+    this.draw();
+    this.setState({ load: null, ready: true });
+    this.props.onTools({ frame: () => this.picture() });
+    this.props.onReady();
+  }
+
+  /** The frame of the moment under the slider, drawn: the model and its labels. */
+  draw() {
+    const { clip } = this.state;
+    const [shot, t] = frameAt(clip, this.at);
+    const hosted = this.host.current;
+    if (!this.drawn || this.drawn[0] !== shot) {
+      hosted.setState({ hidden: shot.hide.map((part) => this.scene.nodes[this.scene.paths.get(part)].id) });
+    }
+    const { own } = standing(this.scene, shot, t);
+    hosted.setPose({
+      nodes: this.moving.map((index) => [this.scene.nodes[index].id, own[index]]),
+      camera: camera(this.scene, shot, t, clip.size),
+      fieldOfView: FIELD_OF_VIEW,
+      ground: this.grounds.get(shot),
+    });
+    this.drawn = [shot, t];
+    this.letter();
+  }
+
+  /** The labels of the frame drawn, on the canvas over it. */
+  letter() {
+    if (!this.drawn || !this.sheet.current) return;
+    const canvas = this.sheet.current;
+    const { clientWidth, clientHeight } = canvas.parentElement;
+    const ratio = window.devicePixelRatio || 1;
+    // Setting the width clears the canvas as well. Its size on the page is in
+    // whole pixels, as the model's canvas is, or the browser would scale it.
+    canvas.width = Math.round(clientWidth * ratio);
+    canvas.height = Math.round(clientHeight * ratio);
+    canvas.style.width = `${clientWidth}px`;
+    canvas.style.height = `${clientHeight}px`;
+    drawLabels(canvas.getContext('2d'), labels(this.scene, ...this.drawn, [canvas.width, canvas.height]));
+  }
+
+  /** The frame on screen as a PNG of the clip's own size. */
+  picture() {
+    const { size, background } = this.state.clip;
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = size;
+    const context = canvas.getContext('2d');
+    context.fillStyle = background;
+    context.fillRect(0, 0, ...size);
+    this.host.current.paintPose(context);
+    drawLabels(context, labels(this.scene, ...this.drawn, size));
+    return new Promise((resolve) => { canvas.toBlob(resolve, 'image/png'); });
+  }
+
+  /** The clip's length in seconds. */
+  end() {
+    return timesOf(this.state.clip).at(-1);
+  }
+
+  /** Play from where the slider stands, from the start on the last frame. */
+  play(on) {
+    if (on) {
+      const { clip } = this.state;
+      const [shot, t] = frameAt(clip, this.at);
+      const [last, end] = frameAt(clip, this.end());
+      if (shot === last && t === end) this.at = 0;
+      this.started = performance.now() / 1000 - this.at;
+      this.ask();
+    } else {
+      this.started = null;
+    }
+    this.setState({ playing: on });
+  }
+
+  /** Stand on the moment `at`, drawn on the next animation frame. */
+  go(at) {
+    this.at = at;
+    this.setState({ at });
+    this.ask();
+  }
+
+  ask() {
+    if (!this.asked) this.asked = requestAnimationFrame(this.onFrame);
+  }
+
+  /** An animation frame: the clock moved on, and the frame of its moment drawn if
+   *  it is another one and the GPU is done with the last; else on the next. */
+  frameCame() {
+    this.asked = 0;
+    if (this.started !== null) {
+      this.at = Math.min(performance.now() / 1000 - this.started, this.end());
+      this.setState({ at: this.at });
+      if (this.at === this.end()) this.play(false);
+      else this.ask();
+    }
+    const [shot, t] = frameAt(this.state.clip, this.at);
+    if (this.drawn[0] === shot && this.drawn[1] === t) return;
+    if (this.host.current.isDrawing()) this.ask();
+    else this.draw();
+  }
+
+  /** Space plays and pauses, unless it is typed into something, presses a button
+   *  that has the focus or belongs to a window over the page. */
+  key(event) {
+    if (event.key !== ' ' || event.repeat || event.defaultPrevented || !this.state.ready || this.props.windowOpen
+        || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || typingTarget()
+        || document.activeElement instanceof HTMLButtonElement) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.togglePlay();
+  }
+
+  render() {
+    const { clip, error, load, ready, at, playing } = this.state;
+    return (
+      <div ref={this.shell} style={css(error ? 'height:100%' : SHELL)}>
+        {error && <div style={css(NOTE)}>{error}</div>}
+        {clip && this.player(clip, load, ready, at, playing)}
+      </div>
+    );
+  }
+
+  player(clip, load, ready, at, playing) {
+    const times = timesOf(clip);
+    const end = times.at(-1);
+    const total = end.toFixed(1);
+    return (
+      <>
+        <div style={css(frameBox(clip))}>
+          {React.createElement(VIEWPORT_TAG, { ref: this.host, posed: '', style: css(FILL) })}
+          <canvas ref={this.sheet} style={css(OVER)} />
+          {load && loadBar(load.received, load.total, load.done)}
+        </div>
+        <div style={css(ready ? strip(clip.size) : `${strip(clip.size)};${OFF}`)}>
+          <div onClick={this.togglePlay} title={playing ? 'Pause' : 'Play'} style={css(PLAY)}>
+            {playing ? PAUSE_ICON : PLAY_ICON}
+          </div>
+          <div style={css(TRACK)}>
+            <input type="range" min={0} max={end} step="any" value={at} onChange={this.onSlider}
+                   disabled={!ready} aria-label="Time" style={css(SLIDER)} />
+            {times.slice(1, -1).map((cut) => <div key={cut} style={css(mark(cut / end))} />)}
+          </div>
+          <div style={css(time(2 * total.length + 5))}>{`${at.toFixed(1)} / ${total} s`}</div>
+        </div>
+      </>
+    );
+  }
+}

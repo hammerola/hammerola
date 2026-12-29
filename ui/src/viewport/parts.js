@@ -150,9 +150,11 @@ export function applyGhost(viewer, ghost, opacity = GHOST_OPACITY) {
     if (!group || typeof group.setTransparent !== "function") continue;
     const on = list.some((entry) => covers(entry, path));
     try {
-      // Divided, because the library shows the face at
-      // `group.opacity * group.alpha`, and `opacity` (`GHOST_OPACITY`, or
-      // Studio's) is what that product must be. `Math.min` makes it a ceiling
+      // Divided, because the library shows a ghosted face at
+      // `group.opacity * group.alpha`, or less where Studio shows the part's
+      // material (glass) more see-through than that, and `opacity`
+      // (`GHOST_OPACITY`, or Studio's) is what the product must be. `Math.min`
+      // makes it a ceiling
       // (`min(alpha, opacity)`), so an already translucent part is not dimmed
       // again (see options.js). `|| 1` avoids dividing by an alpha of 0.
       if (on) group.opacity = Math.min(1, opacity / (group.alpha || 1));
@@ -172,7 +174,8 @@ export function applyGhost(viewer, ghost, opacity = GHOST_OPACITY) {
 }
 
 /**
- * Paint the cut faces of the selected parts, and put every other one back.
+ * Paint the cut faces of the selected parts over the colours the library gives
+ * them, which every other one gets back.
  *
  * A cap is not in the shader's state texture (it is a quad the library builds
  * for a solid and the plane that cuts it, with no `componentId`), so
@@ -190,22 +193,17 @@ export function paintCutFaces(g, list) {
     const uniform = hl && hl.uniforms && hl.uniforms.uHighlightSelectedColor;
     const tint = uniform && uniform.value;
     if (!Array.isArray(units) || !groups || !tint) return;
+    // Asked of the library each time: a cap's own colour follows the part's,
+    // which Studio changes for a part with a material.
+    g.clipping.refreshCapColors();
     const chosen = new Set();
     for (const path of list) if (path && groups[path]) chosen.add(groups[path]);
     for (const unit of units) {
       const caps = unit && unit.capMeshes;
-      if (!Array.isArray(caps)) continue;
-      const on = chosen.has(unit.solid);
+      if (!Array.isArray(caps) || !chosen.has(unit.solid)) continue;
       for (const cap of caps) {
         const material = cap && cap.material;
-        if (!material || !material.color) continue;
-        // Memoised, not recomputed from the solid's colour, which is the cap's
-        // colour only while `clipObjectColors` is on (options.js). It lives on
-        // the material, so a scene rebuilt by `show()` starts clean.
-        if (!material.userData.capColor) {
-          material.userData.capColor = material.color.clone();
-        }
-        material.color.copy(on ? tint : material.userData.capColor);
+        if (material && material.color) material.color.copy(tint);
       }
     }
   } catch (error) {

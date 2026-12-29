@@ -33,6 +33,7 @@ import { createZones, zoneFrame } from "./zones.js";
 import { createGizmo } from "./gizmo.js";
 import { createHandle } from "./handle.js";
 import { createPins } from "./pins.js";
+import { fillElement, holdLens, paintPose, standPose } from "./pose.js";
 import { createRings } from "./rings.js";
 import { createViewCube } from "./viewcube.js";
 import { internals } from "./internals.js";
@@ -48,6 +49,7 @@ import { applySection, keepSectionCut, suspendSectionCut } from "./section.js";
 import { GHOST_OPACITY, STUDIO_GHOST_OPACITY, displayOptions, renderOptions,
   viewerOptions } from "./options.js";
 import { showXr, usdzOf } from "../ar.js";
+import { drawnModel } from "./drawn.js";
 
 /** The state the viewport starts in — the mock-up's shape, plus the fields a
  *  real build needs (where the geometry comes from). */
@@ -293,6 +295,12 @@ export class HmrViewport extends HTMLElement {
     this.box.style.cssText = "position:absolute;inset:0";
     this.appendChild(this.box);
 
+    // `<hmr-viewport posed>`: a scene whose parts and camera somebody stands at
+    // every frame (`setPose`), so nothing here answers the reader's hands, and
+    // what the page tells its own viewport on `hmr:state` is not for this one.
+    this.posed = this.hasAttribute("posed");
+    this.box.inert = this.posed;
+
     this.state = { ...INITIAL_STATE };
     this.applied = {
       hidden: null, ghost: null, selected: undefined, camera: null,
@@ -366,8 +374,8 @@ export class HmrViewport extends HTMLElement {
     // AFTER the overlay: the overlay's layer covers the whole canvas, and of two
     // absolutely-positioned siblings the later is painted on top, so a
     // measurement label never covers a cell.
-    this.viewcube = createViewCube(this);
-    this.appendChild(this.viewcube.root);
+    this.viewcube = this.posed ? null : createViewCube(this);
+    if (this.viewcube) this.appendChild(this.viewcube.root);
 
     // The section grip, the move tool's arrows/quads/dot, its rotation handles,
     // the comment arrows and the printer's beds are meshes in the library's own
@@ -384,6 +392,21 @@ export class HmrViewport extends HTMLElement {
     this.beds = createBeds(this);
     this.zones = createZones(this);
 
+    // Sized from the CONTAINER, never from the window: the interface decides how
+    // much room the viewport gets, and an assumed header height puts the header
+    // off-screen the moment it is wrong. Throttled, because each refit
+    // reallocates the canvas's multisampled buffer (`RESIZE_MS` in sizing.js);
+    // `follow` keeps the model under the container in between. The refit goes
+    // first, so a tick it served leaves `follow` nothing to do.
+    this.resized = throttled(() => refit(this));
+    this.observer = new ResizeObserver(() => {
+      this.resized();
+      follow(this);
+    });
+    this.observer.observe(this);
+
+    // What answers the reader and the interface: the pointer, the keys, the state.
+    if (this.posed) return;
     setPointingDevice(this, initialPointingDevice(), false);
 
     this.teardown = [
@@ -422,19 +445,6 @@ export class HmrViewport extends HTMLElement {
 
     this.onState = (event) => this.setState(event.detail);
     addEventListener(EVENT_STATE, this.onState);
-
-    // Sized from the CONTAINER, never from the window: the interface decides how
-    // much room the viewport gets, and an assumed header height puts the header
-    // off-screen the moment it is wrong. Throttled, because each refit
-    // reallocates the canvas's multisampled buffer (`RESIZE_MS` in sizing.js);
-    // `follow` keeps the model under the container in between. The refit goes
-    // first, so a tick it served leaves `follow` nothing to do.
-    this.resized = throttled(() => refit(this));
-    this.observer = new ResizeObserver(() => {
-      this.resized();
-      follow(this);
-    });
-    this.observer.observe(this);
   }
 
   /**
@@ -503,7 +513,7 @@ export class HmrViewport extends HTMLElement {
   // -- the way in ------------------------------------------------------------
 
   /** Merge one state patch and reconcile. Also the method form of `hmr:state`,
-   *  which is what a page with two viewports on it will have to use. */
+   *  for the owner of a viewport that does not listen to the page (`posed`). */
   setState(patch) {
     if (!patch || typeof patch !== "object") return;
     const before = this.state;
@@ -796,6 +806,7 @@ export class HmrViewport extends HTMLElement {
         this.viewer = new Viewer(new Display(this.box, opts), opts,
                                  (changes) => this.onNotify(changes), null);
         this.frames = coalesceRenders(this.viewer, this.viewer.renderer.getContext());
+        if (this.posed) holdLens(this);
       } else {
         // The widgets come out of the scene before `clear()`, which runs
         // `deepDispose` over everything in it (viewer/src/core/viewer.ts). Their
@@ -843,7 +854,8 @@ export class HmrViewport extends HTMLElement {
       // Only now does the widget exist to be measured; the first pass asked for
       // the whole container, so re-fit it to what is left once its own chrome is
       // accounted for. A no-op on every later call.
-      measureChrome(this, w, h);
+      if (this.posed) fillElement(this);
+      else measureChrome(this, w, h);
       refit(this);
       const g = internals(this.viewer);
       if (g) muteStatusLine(this, g.display);
@@ -948,6 +960,19 @@ export class HmrViewport extends HTMLElement {
       applyHidden(this.viewer, s.hidden);
       this.applied.hidden = s.hidden;
     }
+    // Before the ghosts, which read what Studio has made of each part.
+    // Studio: the light and the edges at once, and a frame drawn; and the
+    // canvas under the model takes Studio's colour (`--studio-bg` in
+    // tokens.css). Inline on the box, because the box carries a `data-theme`
+    // the palette's `[data-theme][data-theme]` rule writes `--tcv-bg-color` on.
+    if (s.studio !== this.applied.studio) {
+      this.viewer.setStudio(s.studio);
+      const g = internals(this.viewer);
+      if (g) paintCutFaces(g, s.selected);
+      if (s.studio) this.box.style.setProperty("--tcv-bg-color", "var(--studio-bg)");
+      else this.box.style.removeProperty("--tcv-bg-color");
+      this.applied.studio = s.studio;
+    }
     // Studio ghosts denser (options.js `STUDIO_GHOST_OPACITY`), so turning it
     // on or off re-applies the ghosts as well.
     const ghostOpacity = s.studio ? STUDIO_GHOST_OPACITY : GHOST_OPACITY;
@@ -979,16 +1004,6 @@ export class HmrViewport extends HTMLElement {
     if (!same(s.cutHatch, this.applied.cutHatch)) {
       setCutHatch(internals(this.viewer), s.cutHatch);
       this.applied.cutHatch = s.cutHatch;
-    }
-    // Studio: the light and the edges at once, and a frame drawn; and the
-    // canvas under the model takes Studio's colour (`--studio-bg` in
-    // tokens.css). Inline on the box, because the box carries a `data-theme`
-    // the palette's `[data-theme][data-theme]` rule writes `--tcv-bg-color` on.
-    if (s.studio !== this.applied.studio) {
-      this.viewer.setStudio(s.studio);
-      if (s.studio) this.box.style.setProperty("--tcv-bg-color", "var(--studio-bg)");
-      else this.box.style.removeProperty("--tcv-bg-color");
-      this.applied.studio = s.studio;
     }
     // The hover tint, asked of the viewer rather than memo'd in `applied`: the
     // flag lives on the viewer across renders, and the setter is a no-op when
@@ -1140,6 +1155,24 @@ export class HmrViewport extends HTMLElement {
   setJoints(values) {
     this.jointValues = values;
     applyJoints(this);
+  }
+
+  /** Stand the parts and the camera of a posed viewport as `pose` says and draw
+   *  the frame in this task (`standPose` in pose.js). */
+  setPose(pose) {
+    standPose(this, pose);
+  }
+
+  /** Whether the GPU is still drawing the frame before: a player skips a moment
+   *  then, instead of showing it late. */
+  isDrawing() {
+    return this.frames.busy();
+  }
+
+  /** The pose standing, drawn over the whole of `context`'s canvas at its own
+   *  size (`paintPose` in pose.js). */
+  paintPose(context) {
+    paintPose(this, context);
   }
 
   /**
@@ -1300,6 +1333,13 @@ export class HmrViewport extends HTMLElement {
     const g = internals(this.viewer);
     if (!g || !g.nestedGroup || !this.three) return Promise.resolve(null);
     return usdzOf(this.three, g.nestedGroup.groups);
+  }
+
+  /** What is on screen as plain data, for the Render button's picture
+   * (`drawnModel` in drawn.js), or null before a model is drawn. */
+  drawn() {
+    const g = internals(this.viewer);
+    return g && g.nestedGroup ? drawnModel(g, this.getBoundingClientRect()) : null;
   }
 
   /** The parts on screen shown in WebXR AR `session` (`showXr` in

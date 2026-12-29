@@ -109,6 +109,20 @@ describe('the scene View in AR exports', () => {
     expect([lid.material.metalness, lid.material.roughness]).toEqual([0.3, 0.65])
   })
 
+  it('puts the picture of a part on its copy, cut out where it is transparent', () => {
+    const groups = model()
+    const { front } = groups['/m/ghost']
+    front.material.map = new THREE.Texture({ width: 4, height: 2 })
+    front.geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1]), 2))
+    const [lid, ghost] = meshes(arScene(THREE, groups))
+    expect([lid.material.map, lid.material.alphaTest]).toEqual([null, 0])
+    expect(ghost.material.map.image).toBe(front.material.map.image)
+    expect(ghost.geometry.getAttribute('uv')).toBe(front.geometry.getAttribute('uv'))
+    // A whole pixel of a ghosted part is its opacity, and has to be kept.
+    expect(ghost.material.alphaTest).toBeGreaterThan(0)
+    expect(ghost.material.alphaTest).toBeLessThan(ghost.material.opacity)
+  })
+
   it('reads as a USDZ file in metres with Y up, a geometry and a colour per part', async () => {
     const groups = model()
     const files = unzipSync(await new USDZExporter().parseAsync(arScene(THREE, groups)))

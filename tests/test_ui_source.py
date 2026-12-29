@@ -18,9 +18,9 @@ silent failure (the build is green, one feature is inert):
   * the comment form posts to a route with field names the hub decides; a rename
     gets a 404 or a 422 with the text already typed;
 
-  * the bundle is TWO output files, the entry and the editor's chunk, because
-    five files copy them by name (see ui/vite.config.mjs); another dynamic import
-    or an imported stylesheet adds a third;
+  * the bundle is the entry, the editor's chunk (ui/vite.config.mjs) and the
+    path tracer's file (ui/vite.render.config.mjs), because five files copy them
+    by name; another dynamic import or an imported stylesheet adds an output file;
 
   * the page is served under `default-src 'self'` (src/app.py), so an external
     font or CDN reference is silently blocked in production.
@@ -657,16 +657,21 @@ def test_the_build_picker_reads_the_fields_builds_json_carries():
         f"{sorted(fields - written)}")
 
 
-# -- two output files --------------------------------------------------------
+# -- the output files --------------------------------------------------------
 
-# The one dynamic import that is a chunk: the Files window's import of the
-# editor, which vite emits as `hammerola-editor.js` (ui/vite.config.mjs).
-EDITOR_IMPORT = (UI / "files.jsx", "import('./editor/editor.js')")
+# The dynamic imports of files built beside the entry: the Files window's of the
+# editor, `hammerola-editor.js`, a chunk (ui/vite.config.mjs), and the Render
+# button's of the path tracer, `hammerola-render.js`, a build of its own
+# (ui/vite.render.config.mjs).
+CHUNK_IMPORTS = {
+    UI / "files.jsx": "import('./editor/editor.js')",
+    UI / "RenderPicture.jsx": "import('./render/render.js')",
+}
 
 
 def test_nothing_splits_the_bundle():
     """No dynamic import and no imported stylesheet, either of which adds a file,
-    but the Files window's import of the editor (`EDITOR_IMPORT`).
+    but the chunks' own (`CHUNK_IMPORTS`).
 
     The other exception is marked in the source with `@vite-ignore`, which is
     what turns an unanalysable specifier into a deliberate one: vite leaves it as
@@ -680,16 +685,16 @@ def test_nothing_splits_the_bundle():
         for number, line in enumerate(strip_comments(read(path)).splitlines()):
             marker = raw[number] if number < len(raw) else ""
             if re.search(r"(?<![\w.])import\s*\(", line) and "@vite-ignore" not in marker:
-                if path == EDITOR_IMPORT[0] and EDITOR_IMPORT[1] in line:
-                    chunks.append(f"{path.name}:{number + 1}")
+                if path in CHUNK_IMPORTS and CHUNK_IMPORTS[path] in line:
+                    chunks.append(path)
                 else:
                     offenders.append(f"{path.name}:{number + 1} dynamic import")
             if re.search(r"import\s+['\"][^'\"]+\.css['\"]", line):
                 offenders.append(f"{path.name}:{number + 1} stylesheet import")
-    assert not offenders, f"these would make the build emit a third file: {offenders}"
-    assert len(chunks) == 1, (
-        f"the editor is imported at {chunks}, and the bundle contract names exactly "
-        f"one chunk for it, from {EDITOR_IMPORT[0].name}")
+    assert not offenders, f"these would make the build emit another file: {offenders}"
+    assert sorted(chunks) == sorted(CHUNK_IMPORTS), (
+        f"the chunks are imported by {[path.name for path in chunks]}, and the bundle "
+        f"contract names one import for each of {[path.name for path in CHUNK_IMPORTS]}")
 
 
 # -- the page's own CSP ------------------------------------------------------
@@ -1030,17 +1035,18 @@ def test_the_build_page_spends_the_palette_and_writes_no_colour_of_its_own():
     shade tempts a hex that would break the theme for one element; the answer is
     a role in tokens.css. Comments are stripped.
 
-    Two exemptions, `proposalgeom.js` and `hub.js`: their hexes colour model
-    parts (proposed bodies, and the comparison's published colours), like the
-    colours a view file carries. The tree swatch is `node.color`, from the model.
+    Three exemptions, `proposalgeom.js`, `hub.js` and `clip.js`: their hexes colour
+    model parts (proposed bodies, and the comparison's published colours), like
+    the colours a view file carries, or the picture of an assembly clip. The tree
+    swatch is `node.color`, from the model.
     """
     # The whole page via `page_draws_with`: panels and shared rules
     # (`panelstyle.js`) live in modules of their own.
     # The exemptions colour the payload, not the interface: `proposalgeom.js`
     # builds proposed bodies, `DIFF_COLOURS` in `hub.js` is the comparison's
-    # published palette the legend must match. Each module's header names this
-    # check.
-    excused = {"proposalgeom.js", "hub.js"}
+    # published palette the legend must match, `clip.js` gives a clip the colours
+    # its video has. Each module names this check.
+    excused = {"proposalgeom.js", "hub.js", "clip.js"}
     sources = page_draws_with()
     whole = ""
     for path in sources:

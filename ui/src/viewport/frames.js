@@ -36,6 +36,8 @@ const IN_FLIGHT = 1;
  * - `flush()` draws a pending render at once: for what reads what a render
  *   computes (the pick buffer, the camera's near and far planes).
  * - `cancel()` drops it, for a viewer being disposed.
+ * - `busy()` is whether the GPU still has IN_FLIGHT of them: for a player that
+ *   draws its own frames at once and drops one rather than queue it.
  *
  * `gl` is the renderer's context, fenced after every render so that a frame can
  * wait for the GPU; without it frames do not wait. The synchronous ways back
@@ -62,13 +64,14 @@ export function coalesceRenders(viewer, gl = null) {
       if (fences.length > IN_FLIGHT) gl.deleteSync(fences.shift());
     }
   };
-  // A fence's status changes only between tasks, so it is read here, in the
-  // animation frame: while the oldest of IN_FLIGHT renders is unfinished, the
-  // render goes to the next frame.
+  // A fence's status changes only between tasks, so it is read in the animation
+  // frame: while the oldest of IN_FLIGHT renders is unfinished, the render goes
+  // to the next frame.
+  const busy = () => fences.length === IN_FLIGHT
+    && gl.getSyncParameter(fences[0], gl.SYNC_STATUS) === gl.UNSIGNALED;
   const onFrame = () => {
     frame = 0;
-    if (fences.length === IN_FLIGHT
-        && gl.getSyncParameter(fences[0], gl.SYNC_STATUS) === gl.UNSIGNALED) {
+    if (busy()) {
       frame = requestAnimationFrame(onFrame);
       return;
     }
@@ -82,6 +85,7 @@ export function coalesceRenders(viewer, gl = null) {
     else if (!frame) frame = requestAnimationFrame(onFrame);
   };
   return {
+    busy,
     // A promise `fn` returns holds the synchronous renders until it settles:
     // `getImage` reads the canvas with `toBlob` a frame later, and without a
     // preserved drawing buffer only one drawn in that frame has the picture,

@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import type { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import { COMPONENT_ID_ATTRIBUTE, applyComponentIds } from "./id-picking.js";
+import { GRAIN_ATTRIBUTE } from "./grain.js";
 import { isObjectGroup, type ObjectGroup } from "../scene/objectgroup.js";
 import type { CompoundGroup } from "../scene/nestedgroup.js";
 import { disposeGeometry } from "../utils/utils.js";
@@ -108,10 +109,14 @@ const _box = new THREE.Box3();
 
 /**
  * The materials the leaves' own looks are made of. Another one (a texture, the
- * zebra stripes) is set up for one leaf's geometry, which is drawn alone.
+ * zebra stripes) is set up for one leaf's geometry, which is drawn alone. A
+ * physical material is a leaf's look only when it is marked as one
+ * (`userData.surface`): the library's Studio tab makes others, whose looks
+ * {@link STATE} does not tell apart.
  */
 const MATERIALS = new Set([
   "MeshStandardMaterial",
+  "MeshPhysicalMaterial",
   "MeshBasicMaterial",
   "LineMaterial",
   "PointsMaterial",
@@ -125,6 +130,8 @@ const MATERIALS = new Set([
 const STATE: readonly ((object: Drawable, material: any) => unknown)[] = [
   (object) => object.renderOrder,
   (object) => object.layers.mask,
+  (object) => object.castShadow,
+  (object) => object.receiveShadow,
   (object) => object.onBeforeRender,
   (_, material) => material.color.r,
   (_, material) => material.color.g,
@@ -140,20 +147,34 @@ const STATE: readonly ((object: Drawable, material: any) => unknown)[] = [
   (_, material) => material.clippingPlanes,
   (_, material) => material.clipIntersection,
   (_, material) => material.toneMapped,
+  (_, material) => material.envMap,
   (_, material) => material.metalness,
   (_, material) => material.roughness,
+  (_, material) => material.clearcoat,
+  (_, material) => material.clearcoatRoughness,
+  (_, material) => material.userData.grain?.depth.value,
+  (_, material) => material.userData.grain?.period.value.x,
+  (_, material) => material.userData.grain?.period.value.y,
   (_, material) => material.linewidth,
   (_, material) => material.size,
 ];
 
 /** The attributes a merged geometry carries; a layout names those a leaf has. */
-const ATTRIBUTES = ["position", "normal", COMPONENT_ID_ATTRIBUTE];
+const ATTRIBUTES = [
+  "position",
+  "normal",
+  COMPONENT_ID_ATTRIBUTE,
+  GRAIN_ATTRIBUTE,
+];
 
 /** How a drawable's geometry merges with its equals, null when it does not. */
 function layoutOf(object: Drawable): string | null {
   const { geometry } = object;
   const material = object.material as THREE.MeshBasicMaterial;
   if (!MATERIALS.has(material.type) || material.map || material.vertexColors) {
+    return null;
+  }
+  if (material.type === "MeshPhysicalMaterial" && !material.userData.surface) {
     return null;
   }
   const names = ATTRIBUTES.filter((name) => geometry.hasAttribute(name)).join();
@@ -193,7 +214,12 @@ function mergeAttribute(
   let at = 0;
   parts.forEach(({ place }, i) => {
     merged.set(arrays[i], at);
-    if (name !== COMPONENT_ID_ATTRIBUTE && !place.world.equals(IDENTITY)) {
+    // Ids stand nowhere, and the grain stays in its leaf's own frame.
+    if (
+      name !== COMPONENT_ID_ATTRIBUTE &&
+      name !== GRAIN_ATTRIBUTE &&
+      !place.world.equals(IDENTITY)
+    ) {
       const placed = new THREE.BufferAttribute(
         merged.subarray(at, at + arrays[i].length),
         3,
@@ -536,6 +562,9 @@ export class LeafBatches {
     batch.material = material!;
     batch.renderOrder = object.renderOrder;
     batch.layers.mask = object.layers.mask;
+    batch.castShadow = object.castShadow;
+    batch.customDepthMaterial = object.customDepthMaterial;
+    batch.receiveShadow = object.receiveShadow;
     batch.onBeforeRender = object.onBeforeRender;
     batch.matrixWorld
       .copy(carrier!.place.world)

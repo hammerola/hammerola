@@ -321,7 +321,7 @@ export default class BuildPage extends React.Component {
               <Page ref={this.page} meta={meta} token={token} readOnly={readOnly} theme={theme} builds={builds}
                     split={this.inPane || pane !== null} onSplit={this.inPane ? this.onUnsplit : this.onSplit}
                     onBuild={this.onBuild} onHeader={this.onHeader} shutHeader={this.shutHeader}
-                    onRename={this.onRename} />
+                    onRename={this.onRename} windowOpen={!!rename || files || accessOpen} />
             </div>
             {pane !== null && (
               <div style={css(DIVIDER)} onPointerDown={this.onDividerDown} onPointerMove={this.onDividerMove}

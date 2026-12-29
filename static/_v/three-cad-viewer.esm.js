@@ -1,5 +1,5 @@
 import * as THREE from '/_v/three.module.js';
-import { InstancedBufferGeometry, Float32BufferAttribute, InstancedInterleavedBuffer, InterleavedBufferAttribute, WireframeGeometry, Box3, Sphere, Vector3, ShaderMaterial, ShaderLib, UniformsUtils, Vector2, UniformsLib, Mesh, Vector4, Line3, Matrix4, MathUtils, LineSegments, BufferGeometry, LineBasicMaterial, Matrix3, ShapePath, Controls as Controls$1, MOUSE, TOUCH, Quaternion, Spherical, Ray, Plane, Scene, BoxGeometry, MeshStandardMaterial, BackSide, PointLight, MeshLambertMaterial, DataTextureLoader, HalfFloatType, FloatType, DataUtils, LinearSRGBColorSpace, LinearFilter, UnsignedByteType, SRGBColorSpace, DepthTexture, DepthStencilFormat, UnsignedInt248Type, WebGLRenderTarget, Uniform, LinearMipmapLinearFilter, REVISION, Color, LoadingManager, Texture, NearestFilter, BasicDepthPacking, OrthographicCamera, DoubleSide, FrontSide, EventDispatcher, NoColorSpace, NoBlending, PerspectiveCamera, AlwaysDepth, Material, BufferAttribute, RGBAFormat, DataTexture, RepeatWrapping, RedFormat, UnsignedIntType } from '/_v/three.module.js';
+import { InstancedBufferGeometry, Float32BufferAttribute, InstancedInterleavedBuffer, InterleavedBufferAttribute, WireframeGeometry, Box3, Sphere, Vector3, ShaderMaterial, ShaderLib, UniformsUtils, Vector2, UniformsLib, Mesh, Vector4, Line3, Matrix4, MathUtils, LineSegments, BufferGeometry, LineBasicMaterial, Matrix3, ShapePath, Controls as Controls$1, MOUSE, TOUCH, Quaternion, Spherical, Ray, Plane, Scene, BoxGeometry, MeshStandardMaterial, BackSide, PointLight, MeshLambertMaterial, DataTextureLoader, HalfFloatType, FloatType, LinearFilter, LinearSRGBColorSpace, DataUtils, UnsignedByteType, SRGBColorSpace, DepthTexture, DepthStencilFormat, UnsignedInt248Type, WebGLRenderTarget, Uniform, LinearMipmapLinearFilter, REVISION, Color, LoadingManager, Texture, NearestFilter, BasicDepthPacking, OrthographicCamera, DoubleSide, FrontSide, EventDispatcher, NoColorSpace, NoBlending, PerspectiveCamera, AlwaysDepth, Material, BufferAttribute, RGBAFormat, DataTexture, RepeatWrapping, RedFormat, UnsignedIntType } from '/_v/three.module.js';
 export { THREE };
 
 const _box$2 = new Box3();
@@ -292,7 +292,7 @@ UniformsLib.line = {
 
 	worldUnits: { value: 1 },
 	linewidth: { value: 1 },
-	resolution: { value: new Vector2( 1, 1 ) },
+	resolution: { value: new Vector2() },
 	dashOffset: { value: 0 },
 	dashScale: { value: 1 },
 	dashSize: { value: 1 },
@@ -352,18 +352,20 @@ ShaderLib[ 'line' ] = {
 
 		#endif
 
-		void trimSegment( const in vec4 start, inout vec4 end ) {
+		float trimSegmentAlpha( const in vec4 start, const in vec4 end ) {
 
-			// trim end segment so it terminates between the camera plane and the near plane
+			// compute the interpolation factor needed to trim the segment so it terminates
+			// between the camera plane and the near plane
 
 			// conservative estimate of the near plane
 			float a = projectionMatrix[ 2 ][ 2 ]; // 3nd entry in 3th column
 			float b = projectionMatrix[ 3 ][ 2 ]; // 3nd entry in 4th column
-			float nearEstimate = - 0.5 * b / a;
 
-			float alpha = ( nearEstimate - start.z ) / ( end.z - start.z );
+			// we need different nearEstimate formula for reversed and default depth buffer
+			// a is positive with a reversed depth buffer so it can be used for controlling the code flow
+			float nearEstimate = ( a > 0.0 ) ? ( - b / ( a + 1.0 ) ) : ( - 0.5 * b / a );
 
-			end.xyz = mix( start.xyz, end.xyz, alpha );
+			return ( nearEstimate - start.z ) / ( end.z - start.z );
 
 		}
 
@@ -375,18 +377,18 @@ ShaderLib[ 'line' ] = {
 
 			#endif
 
-			#ifdef USE_DASH
-
-				vLineDistance = ( position.y < 0.5 ) ? dashScale * instanceDistanceStart : dashScale * instanceDistanceEnd;
-				vUv = uv;
-
-			#endif
-
 			float aspect = resolution.x / resolution.y;
 
 			// camera space
 			vec4 start = modelViewMatrix * vec4( instanceStart, 1.0 );
 			vec4 end = modelViewMatrix * vec4( instanceEnd, 1.0 );
+
+			#ifdef USE_DASH
+
+				float lineDistanceStart = dashScale * instanceDistanceStart;
+				float lineDistanceEnd = dashScale * instanceDistanceEnd;
+
+			#endif
 
 			#ifdef WORLD_UNITS
 
@@ -410,15 +412,36 @@ ShaderLib[ 'line' ] = {
 
 				if ( start.z < 0.0 && end.z >= 0.0 ) {
 
-					trimSegment( start, end );
+					float alpha = trimSegmentAlpha( start, end );
+					end.xyz = mix( start.xyz, end.xyz, alpha );
+
+					#ifdef USE_DASH
+
+						lineDistanceEnd = mix( lineDistanceStart, lineDistanceEnd, alpha );
+
+					#endif
 
 				} else if ( end.z < 0.0 && start.z >= 0.0 ) {
 
-					trimSegment( end, start );
+					float alpha = trimSegmentAlpha( end, start );
+					start.xyz = mix( end.xyz, start.xyz, alpha );
+
+					#ifdef USE_DASH
+
+						lineDistanceStart = mix( lineDistanceEnd, lineDistanceStart, alpha );
+
+					#endif
 
 				}
 
 			}
+
+			#ifdef USE_DASH
+
+				vLineDistance = ( position.y < 0.5 ) ? lineDistanceStart : lineDistanceEnd;
+				vUv = uv;
+
+			#endif
 
 			// clip space
 			vec4 clipStart = projectionMatrix * start;
@@ -438,7 +461,7 @@ ShaderLib[ 'line' ] = {
 			#ifdef WORLD_UNITS
 
 				vec3 worldDir = normalize( end.xyz - start.xyz );
-				vec3 tmpFwd = normalize( mix( start.xyz, end.xyz, 0.5 ) );
+				vec3 tmpFwd = perspective ? normalize( mix( start.xyz, end.xyz, 0.5 ) ) : vec3( 0.0, 0.0, - 1.0 );
 				vec3 worldUp = normalize( cross( worldDir, tmpFwd ) );
 				vec3 worldFwd = cross( worldDir, worldUp );
 				worldPos = position.y < 0.5 ? start: end;
@@ -472,7 +495,9 @@ ShaderLib[ 'line' ] = {
 				// shift the depth of the projected points so the line
 				// segments overlap neatly
 				vec3 clipPose = ( position.y < 0.5 ) ? ndcStart : ndcEnd;
-				clip.z = clipPose.z * clip.w;
+
+				// only shift the depth of vertices in front of the camera (#35137)
+				if ( clip.w > 0.0 ) clip.z = clipPose.z * clip.w;
 
 			#else
 
@@ -608,15 +633,29 @@ ShaderLib[ 'line' ] = {
 
 			#ifdef WORLD_UNITS
 
-				// Find the closest points on the view ray and the line segment
-				vec3 rayEnd = normalize( worldPos.xyz ) * 1e5;
-				vec3 lineDir = worldEnd - worldStart;
-				vec2 params = closestLineToLine( worldStart, worldEnd, vec3( 0.0, 0.0, 0.0 ), rayEnd );
+				float len;
 
-				vec3 p1 = worldStart + lineDir * params.x;
-				vec3 p2 = rayEnd * params.y;
-				vec3 delta = p1 - p2;
-				float len = length( delta );
+				if ( isOrthographic ) {
+
+					// View rays are parallel to the z axis so the distance reduces to camera-space XY
+					vec2 lineDir = worldEnd.xy - worldStart.xy;
+					float t = clamp( dot( worldPos.xy - worldStart.xy, lineDir ) / dot( lineDir, lineDir ), 0.0, 1.0 );
+					len = length( worldStart.xy + lineDir * t - worldPos.xy );
+
+				} else {
+
+					// Find the closest points on the view ray and the line segment
+					vec3 rayEnd = normalize( worldPos.xyz ) * 1e5;
+					vec3 lineDir = worldEnd - worldStart;
+					vec2 params = closestLineToLine( worldStart, worldEnd, vec3( 0.0, 0.0, 0.0 ), rayEnd );
+
+					vec3 p1 = worldStart + lineDir * params.x;
+					vec3 p2 = rayEnd * params.y;
+					vec3 delta = p1 - p2;
+					len = length( delta );
+
+				}
+
 				float norm = len / linewidth;
 
 				#ifndef USE_DASH
@@ -1292,6 +1331,14 @@ class LineSegments2 extends Mesh {
 		if ( camera === null && ! worldUnits ) {
 
 			console.error( 'LineSegments2: "Raycaster.camera" needs to be set in order to raycast against LineSegments2 while worldUnits is set to false.' );
+
+		}
+
+		// early out if no resolution has been set (line was not rendered yet)
+
+		if ( worldUnits === false && ( this.material.resolution.x === 0 || this.material.resolution.y === 0 ) ) {
+
+			return;
 
 		}
 
@@ -2008,12 +2055,14 @@ function deepDispose(tree) {
     if (Array.isArray(tree.children)) {
         tree.children.forEach(deepDispose);
     }
-    if (tree.dispose) {
-        tree.dispose();
-    }
-    else if (tree.isMesh || tree.isLine || tree.isPoints) {
+    // HAMMEROLA'S PATCH: three gives every object a `dispose` that leaves its
+    // geometry and material to whoever made them, which for a mesh of a scene
+    // being thrown away is here.
+    const bare = !tree.dispose || tree.dispose === THREE.Object3D.prototype.dispose;
+    if (bare && (tree.isMesh || tree.isLine || tree.isPoints)) {
         disposeMesh(tree);
     }
+    tree.dispose?.();
 }
 class _KeyMapper {
     constructor() {
@@ -2454,6 +2503,12 @@ const HIGHLIGHT_COLOR_SELECTED$1 = 0x53a0e3;
 /** Highlight color when object is hovered but not selected */
 const HIGHLIGHT_COLOR_HOVER$1 = 0x89b9e3;
 /**
+ * HAMMEROLA'S PATCH: how much of its opacity a surface gives up per unit of
+ * transmission. Glass is drawn see-through by the opacity a ghosted part uses,
+ * so depth peeling draws it; a quarter is left to show that it is there.
+ */
+const TRANSMISSION_CLEARS = 0.75;
+/**
  * Type guard to check if a material has color and linewidth properties.
  * Parameter is THREE.Material or LineMaterial (which has incompatible vertexColors type).
  */
@@ -2506,6 +2561,10 @@ class ObjectGroup extends THREE.Group {
         this.type = "ObjectGroup";
         /** Type guard property following Three.js convention */
         this.isObjectGroup = true;
+        /** HAMMEROLA'S PATCH: what {@link setSurface} draws this part as, null for none. */
+        this.surface = null;
+        /** The part as it was before its surface; null while it is not shown. */
+        this._plain = null;
         this.opacity = opacity;
         this.alpha = alpha == null ? 1.0 : alpha;
         this.transparent = false;
@@ -2794,12 +2853,92 @@ class ObjectGroup extends THREE.Group {
         });
     }
     /**
+     * HAMMEROLA'S PATCH: draw the part as its {@link surface}, a metal one
+     * reflecting `metalRoom`; with null, put it back. Its materials stay the ones
+     * it has, which the highlight, the peeling, the clipping and the ghosting all
+     * hold.
+     */
+    setSurface(metalRoom) {
+        const { surface } = this;
+        const material = this.front?.material;
+        if (surface === null ||
+            !(material instanceof THREE.MeshPhysicalMaterial) ||
+            (metalRoom === null) === (this._plain === null)) {
+            return;
+        }
+        const grain = material.userData.grain;
+        if (metalRoom !== null) {
+            this._plain = {
+                color: this.originalColor.clone(),
+                backColor: this.originalBackColor?.clone() ?? null,
+                metalness: material.metalness,
+                roughness: material.roughness,
+                clearcoat: material.clearcoat,
+                clearcoatRoughness: material.clearcoatRoughness,
+            };
+            const color = new THREE.Color(surface.color);
+            this._setBaseColor(color, color);
+            material.metalness = surface.metalness;
+            material.roughness = surface.roughness;
+            if (surface.metalness) {
+                material.envMap = metalRoom.texture;
+                material.envMapRotation = metalRoom.rotation;
+            }
+            material.clearcoat = surface.clearcoat ?? 0;
+            material.clearcoatRoughness = surface.clearcoatRoughness ?? 0;
+            if (grain)
+                grain.depth.value = surface.grain.depth;
+        }
+        else {
+            const plain = this._plain;
+            this._plain = null;
+            this._setBaseColor(plain.color, plain.backColor);
+            material.metalness = plain.metalness;
+            material.roughness = plain.roughness;
+            material.envMap = null;
+            material.clearcoat = plain.clearcoat;
+            material.clearcoatRoughness = plain.clearcoatRoughness;
+            if (grain)
+                grain.depth.value = 0;
+        }
+        if (surface.transmission)
+            this.setTransparent(this.transparent);
+    }
+    /**
+     * The colour the faces have when nothing tints them. A selected part keeps
+     * its tint and takes the colour when the tint is dropped.
+     */
+    _setBaseColor(front, back) {
+        this.originalColor = front.clone();
+        if (back !== null)
+            this.originalBackColor = back.clone();
+        if (this.isSelected)
+            return;
+        this.front.material.color = front.clone();
+        if (this.back && back !== null)
+            this.back.material.color = back.clone();
+    }
+    /** The model's alpha, less what the surface on screen lets through. */
+    get _shownAlpha() {
+        const through = this._plain !== null ? this.surface.transmission ?? 0 : 0;
+        return this.alpha * (1 - TRANSMISSION_CLEARS * through);
+    }
+    /**
+     * The opacity of the faces: a ghosted part is shown at its ghost opacity, and
+     * never denser than it is shown unghosted.
+     */
+    get _faceOpacity() {
+        return this.transparent
+            ? Math.min(this.opacity * this.alpha, this._shownAlpha)
+            : this._shownAlpha;
+    }
+    /**
      * Enable or disable transparency mode.
      * Adjusts opacity and depth write settings.
      */
     setTransparent(flag) {
         this.transparent = flag;
-        const newOpacity = flag ? this.opacity * this.alpha : this.alpha;
+        const newOpacity = this._faceOpacity;
         if (this.back) {
             this.back.material.opacity = newOpacity;
         }
@@ -2808,7 +2947,7 @@ class ObjectGroup extends THREE.Group {
         }
         this._forEachMaterial((material) => {
             // turn depth write off for transparent objects
-            material.depthWrite = this.alpha < 1.0 ? false : !flag;
+            material.depthWrite = this._shownAlpha < 1.0 ? false : !flag;
             // but keep depth test
             material.depthTest = true;
             material.needsUpdate = true;
@@ -2848,7 +2987,7 @@ class ObjectGroup extends THREE.Group {
         this.opacity = opacity;
         // Only apply visually if transparent mode is enabled
         if (this.transparent) {
-            const newOpacity = this.opacity * this.alpha;
+            const newOpacity = this._faceOpacity;
             if (this.front) {
                 this.front.material.opacity = newOpacity;
                 this.front.material.needsUpdate = true;
@@ -3736,9 +3875,15 @@ class MaterialFactory {
     }
     /**
      * Create a standard material for front faces with PBR properties.
+     *
+     * HAMMEROLA'S PATCH: `physical` makes it a MeshPhysicalMaterial, which with
+     * nothing more set draws the same pixels and can take a clearcoat.
      */
-    createFrontFaceMaterial({ color, alpha, visible = true }, label) {
-        const material = new THREE.MeshStandardMaterial({
+    createFrontFaceMaterial({ color, alpha, visible = true }, label, physical = false) {
+        const Material = physical
+            ? THREE.MeshPhysicalMaterial
+            : THREE.MeshStandardMaterial;
+        const material = new Material({
             ...this._createBaseProps(alpha),
             color: color,
             metalness: this.metalness,
@@ -3853,19 +3998,6 @@ class MaterialFactory {
             visible: visible,
         });
         gpuTracker.track("material", material, label ?? "PointsMaterial (vertices)");
-        return material;
-    }
-    /**
-     * Create a basic material for texture-mapped surfaces.
-     */
-    createTextureMaterial({ texture, visible = true }, label) {
-        const material = new THREE.MeshBasicMaterial({
-            color: "#ffffff",
-            map: texture,
-            side: THREE.DoubleSide,
-            visible: visible,
-        });
-        gpuTracker.track("material", material, label ?? "MeshBasicMaterial (textured)");
         return material;
     }
     /**
@@ -5685,6 +5817,8 @@ class HighlightController {
  * A frame is split by three.js layers, assigned at the start of the frame and
  * restored at its end (see {@link assignPassLayers}):
  * - layer 0 (pass A): everything that is drawn as before;
+ * - {@link COLOUR_LAYER}: of those, what leaves nothing but colour behind, which
+ *   the pass that draws them again for their depth does without;
  * - {@link PEEL_LAYER}: the faces of translucent parts;
  * - {@link OVERLAY_LAYER}: the edges and vertices of translucent parts and
  *   everything drawn on top of the model (`renderOrder >= 1000`), drawn after
@@ -5696,6 +5830,8 @@ class HighlightController {
 const PEEL_LAYER = 4;
 /** Layer of the pass drawn over the composited translucent layers. */
 const OVERLAY_LAYER = 5;
+/** Layer of what is drawn in pass A alone, see {@link writesColourAlone}. */
+const COLOUR_LAYER = 6;
 /**
  * Objects at or above this `renderOrder` (their own or an ancestor's) are drawn
  * on top of the model: the library's highlight points and the section outline
@@ -5708,6 +5844,11 @@ function isPassRenderable(object) {
         object.isLine === true ||
         object.isPoints === true ||
         object.isSprite === true);
+}
+/** The stencil counts too: it decides where the caps of a section write depth. */
+function writesColourAlone(object) {
+    const { material } = object;
+    return material.depthWrite === false && !material.stencilWrite;
 }
 /**
  * Move this frame's renderables onto their pass layers, saving every mask it
@@ -5739,7 +5880,9 @@ function assignPassLayers(scene, camera, translucent, snapshot) {
                 ? PEEL_LAYER
                 : onTop || overlay.has(object)
                     ? OVERLAY_LAYER
-                    : 0;
+                    : writesColourAlone(object)
+                        ? COLOUR_LAYER
+                        : 0;
             if (layer !== 0) {
                 snapshot.objects.push(object);
                 snapshot.masks.push(object.layers.mask);
@@ -5774,6 +5917,7 @@ function createPeelUniforms() {
         uPeelPrevDepth: { value: null },
         uPeelResolution: { value: new THREE.Vector2(1, 1) },
         uPeelToneMapped: { value: false },
+        uPeelDepthOnly: { value: false },
         polygonOffsets: new WeakMap(),
     };
 }
@@ -5900,7 +6044,7 @@ void main() {
 }`;
 /** Margin around the projected bounding boxes, in drawing-buffer pixels. */
 const PEEL_RECT_PAD = 2;
-const _corner = new THREE.Vector3();
+const _corner$1 = new THREE.Vector3();
 /**
  * The drawing-buffer rectangle that holds the translucent `faces` on screen:
  * x, y, width, height in pixels from the bottom left, as `gl.scissor` takes
@@ -5927,19 +6071,19 @@ function peelRect(faces, camera, size, rect) {
         if (box.isEmpty())
             continue;
         for (let i = 0; i < 8; i++) {
-            _corner
+            _corner$1
                 .set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z)
                 .applyMatrix4(matrixWorld)
                 .applyMatrix4(camera.matrixWorldInverse);
-            if (perspective && _corner.z >= -near) {
+            if (perspective && _corner$1.z >= -near) {
                 rect.set(0, 0, size.x, size.y);
                 return true;
             }
-            _corner.applyMatrix4(camera.projectionMatrix);
-            minX = Math.min(minX, _corner.x);
-            minY = Math.min(minY, _corner.y);
-            maxX = Math.max(maxX, _corner.x);
-            maxY = Math.max(maxY, _corner.y);
+            _corner$1.applyMatrix4(camera.projectionMatrix);
+            minX = Math.min(minX, _corner$1.x);
+            minY = Math.min(minY, _corner$1.y);
+            maxX = Math.max(maxX, _corner$1.x);
+            maxY = Math.max(maxY, _corner$1.y);
         }
     }
     const x0 = Math.max(0, Math.floor((minX * 0.5 + 0.5) * size.x) - PEEL_RECT_PAD);
@@ -6049,12 +6193,16 @@ class DepthPeeling {
         try {
             assignPassLayers(scene, camera, translucent, this._snapshot);
             // (a) pass A, to the current target as before.
+            camera.layers.enable(COLOUR_LAYER);
             renderer.render(scene, camera);
             // (b) pass A again, for the opaque depth.
+            camera.layers.disable(COLOUR_LAYER);
             renderer.setClearColor(0x000000, 0);
             renderer.setRenderTarget(targets.opaque);
             renderer.clear(true, true, true);
+            uniforms.uPeelDepthOnly.value = true;
             renderer.render(scene, camera);
+            uniforms.uPeelDepthOnly.value = false;
             // (c) peel. The nearest surviving surface must OVERWRITE the layer, not
             // blend into it, and the depth it writes must be its gl_FragCoord.z, so
             // the next pass can peel behind it: no blending, depth written, no offset.
@@ -6128,6 +6276,7 @@ class DepthPeeling {
             // The depth textures are attached to targets; a sampler still pointing at
             // one when pass A is drawn into that target would be a feedback loop.
             uniforms.uPeelActive.value = false;
+            uniforms.uPeelDepthOnly.value = false;
             uniforms.uPeelOpaqueDepth.value = null;
             uniforms.uPeelPrevDepth.value = null;
             restorePassLayers(this._snapshot);
@@ -6204,6 +6353,576 @@ class DepthPeeling {
 }
 
 /**
+ * HAMMEROLA'S PATCH: the shadows Studio's key light casts on the parts and on
+ * the ground under them — a shadow map fitted to the parts as they stand, and
+ * the filter it is read through, which draws a shadow as a soft box does: sharp
+ * where a part touches what it stands on, softer the farther it falls.
+ */
+/** The side of the shadow map, in texels. */
+const MAP_SIZE = 1536;
+/** The size of the light: how wide a shadow is blurred per unit of the distance it falls. */
+const LIGHT_SPREAD = 0.28;
+/** The widest blur, as a share of the map: past it a shadow is no softer. */
+const WIDEST_BLUR = 0.09;
+/** How dark the shadow on the ground is. */
+const GROUND_OPACITY = 0.42;
+/**
+ * The sine of the lowest light the ground is prepared for. A lower one comes
+ * only with a camera under the ground (`StudioLook.aim`), which does not see it.
+ */
+const LEAST_RISE = 0.2;
+/** The side of the square of texels that repeats over the map, see {@link CasterMaterial}. */
+const SIEVE = 4;
+/** The texels of one kind in that square, ranked. */
+const RANKS = SIEVE ** 2 / 2;
+const SIEVE_ANCHOR = "#include <alphahash_fragment>";
+const _corner = new THREE.Vector3();
+const _size = new THREE.Vector3();
+const _centre = new THREE.Vector3();
+const _bounds = new THREE.Box3();
+/** The faces of every part of the model, hidden ones too. */
+const faces = ({ groups }) => Object.values(groups).flatMap((group) => isObjectGroup(group) && group.front !== null ? [group.front] : []);
+/** The corners of `mesh`'s bounding box in the world, one after another in one vector. */
+function* corners({ geometry, matrixWorld }) {
+    if (geometry.boundingBox === null)
+        geometry.computeBoundingBox();
+    const { min, max } = geometry.boundingBox;
+    for (let i = 0; i < 8; i++) {
+        yield _corner
+            .set(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z)
+            .applyMatrix4(matrixWorld);
+    }
+}
+/**
+ * What draws a part into the map, whose texels are of two kinds, as the squares
+ * of a chessboard. One kind holds the nearest face: a cut takes the far side of
+ * a part away, and an open mesh, a scan, may have none. The other holds the
+ * nearest face turned from the light: over the foot of a wall the first kind
+ * shows only its top, and the shadow there would be as soft as the top's.
+ *
+ * The map holds no opacity, so a see-through part is drawn as a sieve that keeps
+ * its opacity of the texels and drops the rest. Those of a kind are ranked, the
+ * same in every square of {@link SIEVE} by {@link SIEVE}, and kept from the first
+ * rank up, for the filter to weigh. A picture, whose `map` three hands over
+ * here, drops its transparent areas the same way.
+ */
+class CasterMaterial extends THREE.MeshDepthMaterial {
+    onBeforeCompile(shader) {
+        if (!shader.fragmentShader.includes(SIEVE_ANCHOR)) {
+            throw new Error(`CasterMaterial: shader anchor not found: ${SIEVE_ANCHOR}`);
+        }
+        shader.fragmentShader = shader.fragmentShader.replace(SIEVE_ANCHOR, 
+        /* glsl */ `
+  ivec2 hole = ivec2( gl_FragCoord.xy ) % ${SIEVE};
+  if ( gl_FrontFacing && ( hole.x + hole.y ) % 2 == 1 ) discard;
+  if ( diffuseColor.a * ${RANKS}.0 < float( hole.x / 2 + ${SIEVE / 2} * hole.y ) + 0.5 ) discard;`);
+    }
+}
+/** The light's shadow and the ground it falls on. */
+class StudioShadow {
+    constructor(_light) {
+        this._light = _light;
+        /** Seen only where it is in shadow, and only from above. */
+        this.ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: GROUND_OPACITY, depthWrite: false }));
+        /** The lowest vertex of a geometry, and the up row of the matrix it was found with. */
+        this._lowest = new WeakMap();
+        _light.castShadow = true;
+        _light.shadow.mapSize.set(MAP_SIZE, MAP_SIZE);
+        // The map is drawn in the first pass of a frame, which leaves the faces of
+        // see-through parts to the peeling.
+        _light.shadow.camera.layers.enable(PEEL_LAYER);
+        // Scenery: no ray finds it, so no tool or menu takes it for a part.
+        this.ground.raycast = () => { };
+        this.ground.receiveShadow = true;
+        const taps = { shadowSearch: { value: 0 }, shadowBlur: { value: 0 } };
+        patchShadowMaterial(this.ground.material, GROUND_TAPS, taps);
+        this.ground.onBeforeRender = (renderer) => {
+            // The smaller the pixels, the fewer taps each needs: the eye takes the mean
+            // of its neighbours. The page's Settings change them under a drawn model.
+            const share = 1 / Math.max(renderer.getPixelRatio(), 1) ** 2;
+            taps.shadowSearch.value = Math.ceil(96 * share);
+            taps.shadowBlur.value = RANKS * Math.ceil(8 * share);
+        };
+    }
+    /**
+     * Fit the map to the parts on screen, wherever Move and the joints have put
+     * them, and to the shadow they throw on the ground; put the ground at `level`,
+     * or under the lowest of them. Every blur and bias is a share of the map, so a
+     * chip and a two metre frame come out alike.
+     */
+    fit(model, upIsZ, level) {
+        model.rootGroup.updateMatrixWorld();
+        const parts = faces(model).filter((part) => part.visible && part.material.visible);
+        for (const part of parts) {
+            const { material } = part;
+            // A picture's edge is blended, whatever the opacity of the part.
+            const opaque = material.opacity === 1 && !material.map;
+            part.castShadow = true;
+            (part.customDepthMaterial ?? (part.customDepthMaterial = new CasterMaterial())).opacity = material.opacity;
+            // Of a one-sided face three would draw the far side alone.
+            material.shadowSide = THREE.DoubleSide;
+            // Of faces that lie behind one another a tile-based GPU (Apple's, a
+            // phone's) shades the nearest alone, but all of them if they blend, as
+            // every face here does. Each would go through the filter below, several
+            // times over in an assembly. Any other GPU shades them all either way, as
+            // three draws these faces from the farthest on.
+            if (part.receiveShadow) {
+                material.blending = opaque ? THREE.NoBlending : THREE.NormalBlending;
+            }
+        }
+        if (parts.length === 0)
+            return;
+        const { position, shadow } = this._light;
+        const { camera } = shadow;
+        const up = upIsZ ? 2 : 1;
+        const rise = Math.max(position.getComponent(up), LEAST_RISE);
+        const low = level ?? this._low(parts, up);
+        // As three places it when it renders the map: at the light, facing its
+        // target. Its up axis is the model's, so the map's x runs to the reader's
+        // right and y up, whichever way the model is turned.
+        camera.position.copy(position);
+        camera.up.set(0, 0, 0).setComponent(up, 1);
+        camera.lookAt(0, 0, 0);
+        camera.updateMatrixWorld();
+        _bounds.makeEmpty();
+        for (const part of parts) {
+            for (const corner of corners(part)) {
+                const fall = (corner.getComponent(up) - low) / rise;
+                _bounds.expandByPoint(corner.applyMatrix4(camera.matrixWorldInverse));
+                corner.z -= fall;
+                _bounds.expandByPoint(corner);
+            }
+        }
+        _bounds.getSize(_size);
+        _bounds.getCenter(_centre);
+        // Square, with room on every side for the widest blur.
+        const side = Math.max(_size.x, _size.y) / (1 - 2 * WIDEST_BLUR);
+        const texel = side / MAP_SIZE;
+        camera.left = _centre.x - side / 2;
+        camera.right = _centre.x + side / 2;
+        camera.bottom = _centre.y - side / 2;
+        camera.top = _centre.y + side / 2;
+        // The light sees the ground at a slant, so a blur reads it deeper than the
+        // shadow's own end.
+        const slant = Math.sqrt(1 - rise * rise) / rise;
+        camera.near = -_bounds.max.z - texel;
+        camera.far = -_bounds.min.z + texel + WIDEST_BLUR * side * slant;
+        camera.updateProjectionMatrix();
+        const depth = camera.far - camera.near;
+        shadow.bias = (-0.3 * texel) / depth;
+        shadow.radius = (LIGHT_SPREAD * depth) / side;
+        // What the map covers of the ground is `side` wide and `side / rise` long.
+        // The ground lies a texel below the parts: level with their undersides it
+        // would be lit up to a texel from where they touch it.
+        const { ground } = this;
+        ground.position.copy(_centre).applyMatrix4(camera.matrixWorld);
+        const above = ground.position.getComponent(up) - low + texel;
+        ground.position.addScaledVector(position, -above / rise);
+        ground.scale.setScalar((side * Math.SQRT2) / rise);
+        ground.rotation.x = upIsZ ? 0 : -Math.PI / 2;
+    }
+    /** The lowest point of `parts` along the axis `up`. */
+    _low(parts, up) {
+        // A turned part's bounding box hangs below the part, and the ground there
+        // would leave a gap, so the vertices decide; only those of the parts whose
+        // box reaches lower than what is found so far.
+        const reach = parts.map((part) => {
+            let low = Infinity;
+            for (const corner of corners(part))
+                low = Math.min(low, corner.getComponent(up));
+            return { part, low };
+        });
+        reach.sort((a, b) => a.low - b.low);
+        let lowest = Infinity;
+        for (const { part, low } of reach) {
+            if (low >= lowest)
+                break;
+            lowest = Math.min(lowest, this._lowestVertex(part, up));
+        }
+        return lowest;
+    }
+    _lowestVertex({ geometry, matrixWorld }, up) {
+        const { elements } = matrixWorld;
+        const row = [elements[up], elements[4 + up], elements[8 + up]];
+        let found = this._lowest.get(geometry);
+        if (found === undefined || found.row.some((value, i) => value !== row[i])) {
+            const { array } = geometry.getAttribute("position");
+            let low = Infinity;
+            for (let i = 0; i < array.length; i += 3) {
+                low = Math.min(low, row[0] * array[i] + row[1] * array[i + 1] + row[2] * array[i + 2]);
+            }
+            found = { row, low };
+            this._lowest.set(geometry, found);
+        }
+        return found.low + elements[12 + up];
+    }
+    /**
+     * Leave `model` as it was before the first `fit`, and give the map's memory
+     * back: the next frame with shadows makes a new one.
+     */
+    release(model) {
+        for (const part of faces(model)) {
+            part.castShadow = false;
+            part.customDepthMaterial?.dispose();
+            part.customDepthMaterial = undefined;
+            part.material.shadowSide = null;
+            part.material.blending = THREE.NormalBlending;
+        }
+        const { shadow } = this._light;
+        shadow.dispose();
+        shadow.map = null;
+    }
+    dispose() {
+        this._light.shadow.dispose();
+        this.ground.geometry.dispose();
+        this.ground.material.dispose();
+    }
+}
+/**
+ * Turn `renderer`'s shadow map on or off. On, it is rendered when a frame asks
+ * for it (`shadowMap.needsUpdate`) and not in every pass of the peeling, and is
+ * left as plain depths, which the filter below reads. Off, it is as three has it
+ * from the start.
+ */
+function switchShadowMap({ shadowMap }, on) {
+    shadowMap.enabled = on;
+    shadowMap.autoUpdate = !on;
+    shadowMap.type = on ? THREE.BasicShadowMap : THREE.PCFShadowMap;
+}
+const SHADOW_ANCHOR = "#include <shadowmap_pars_fragment>";
+/**
+ * How many depths the filter reads in a pixel, as its shader declares them: to
+ * find what stands in the light; to blur its shadow by one width, a whole number
+ * of times {@link RANKS}; and how many of the two widths a shadow is blurred by.
+ */
+const PART_TAPS = /* glsl */ `
+const int shadowSearch = 14;
+const int shadowBlur = 16;
+const int shadowWidths = 1;`;
+/**
+ * The ground shows the widest blurs on the plainest surface, where the grain of
+ * few taps is seen, and it is shaded once in a pixel however many parts there
+ * are. Its counts follow the pixel ratio, see the constructor of
+ * {@link StudioShadow}.
+ */
+const GROUND_TAPS = /* glsl */ `
+uniform int shadowSearch;
+uniform int shadowBlur;
+const int shadowWidths = 2;`;
+/**
+ * How far off a caster is still found, in the widths of its own blur. Of several
+ * casters one is blurred wider than its own, so its shadow reaches farther.
+ */
+const REACH = 1.5;
+/**
+ * Stands in for three's `getShadow` of a directional light: how much of the
+ * light reaches a point. A search finds what stands in the light: a depth beside
+ * the point only if it is far enough along for the light's size to reach it,
+ * which leaves out the swell of the surface itself and, beside a wall, the side
+ * of it that faces the light.
+ *
+ * A shadow is blurred the wider the farther its caster is, and casters at
+ * several heights disagree. The nearest (a mean of inverses) draws the contact
+ * under a foot, the mean the soft rim of what stands above it; the darker of the
+ * two is taken.
+ */
+const softShadow = (taps) => /* glsl */ `
+#define getShadow threeGetShadow
+${SHADOW_ANCHOR}
+#undef getShadow
+#ifdef USE_SHADOWMAP
+// How much of the key's light reaches this point, for the metals (studio-metal.ts).
+float keyLit = 1.0;${taps}
+vec2 shadowSpiral( float i, float turn ) {
+  float angle = i * 2.399963229728653 + turn;
+  return vec2( cos( angle ), sin( angle ) );
+}
+// The closest texel of a rank among those that hold the nearest face (kind 0) or
+// the nearest one turned from the light (kind 1).
+vec2 shadowTexel( vec2 size, vec2 at, int rank, int kind ) {
+  int row = rank / ${SIEVE / 2};
+  vec2 hole = vec2( 2 * ( rank % ${SIEVE / 2} ) + ( row + kind ) % 2, row ) + 0.5;
+  return ( ${SIEVE}.0 * floor( ( at * size - hole ) / ${SIEVE}.0 + 0.5 ) + hole ) / size;
+}
+// How wide the light blurs the shadow of what a texel holds: negative if that is
+// not wide enough to reach the point, 0 if nothing there is before the surface.
+// The surface is continued to the very texel that is read: a blur wide enough for
+// a soft shadow would otherwise need a bias as wide, which lifts shadows off the
+// parts that cast them. Only toward the light, though: what stands before a
+// surface that falls away, but deeper than the point itself, takes no light from
+// the point.
+float shadowReach( sampler2D shadowMap, vec3 at, vec2 slope, float radius, float finest, vec2 texel ) {
+  float gap = at.z + min( dot( slope, texel - at.xy ), 0.0 ) - texture2D( shadowMap, texel ).r;
+  if ( gap <= 0.0 ) return 0.0;
+  float reach = max( gap * radius, finest );
+  return distance( texel, at.xy ) < ${REACH} * reach + ${SIEVE}.0 * finest ? reach : - reach;
+}
+float shadowedLight( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
+  vec3 at = shadowCoord.xyz;
+  vec3 dx = dFdx( at );
+  vec3 dy = dFdy( at );
+  if ( any( lessThan( at, vec3( 0.0 ) ) ) || any( greaterThan( at, vec3( 1.0 ) ) ) ) return 1.0;
+  float area = dx.x * dy.y - dx.y * dy.x;
+  // A face the light sees from behind has none of it to lose.
+  if ( area <= 0.0 ) return 1.0;
+  // However steep: held to a gentler slope than its own, a face that the light
+  // only grazes would stand in its own shadow.
+  vec2 slope = vec2( dy.y * dx.z - dx.y * dy.z, dx.x * dy.z - dy.x * dx.z ) / area;
+  // Another angle in every pixel, so that too few taps show as fine grain and not
+  // as bands.
+  float turn = PI2 * fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+  float finest = 1.0 / shadowMapSize.x;
+  float widest = clamp( shadowRadius * at.z, 2.0 * finest, ${WIDEST_BLUR} );
+  at.z += shadowBias * ( 1.0 + length( slope ) );
+
+  float found = 0.0;
+  float reaches = 0.0;
+  float nearness = 0.0;
+  // Both kinds of texel straight ahead, for every pixel at a foot to find the
+  // foot, then around. In the first rank a see-through part is as whole as a
+  // solid one; a wire that passes between the texels of it is looked for in the
+  // very texel ahead and the one beside, which is of the other kind.
+  for ( int i = 0; i < shadowSearch; i ++ ) {
+    vec2 offset = widest * float( max( i - 1, 0 ) ) / float( shadowSearch - 2 ) * shadowSpiral( float( i ), turn );
+    float reach = shadowReach( shadowMap, at, slope, shadowRadius, finest, shadowTexel( shadowMapSize, at.xy + offset, 0, i % 2 ) );
+    if ( i < 2 && reach <= 0.0 ) {
+      reach = shadowReach( shadowMap, at, slope, shadowRadius, finest, ( floor( at.xy * shadowMapSize ) + vec2( i, 0 ) + 0.5 ) / shadowMapSize );
+    }
+    if ( reach > 0.0 ) {
+      found ++;
+      reaches += reach;
+      nearness += 1.0 / reach;
+    }
+  }
+  if ( found == 0.0 ) return 1.0;
+
+  float dark = 0.0;
+  for ( int j = 0; j < shadowWidths; j ++ ) {
+    float radius = min( j == 0 ? found / nearness : reaches / found, widest );
+    float blocked = 0.0;
+    // Every rank is read equally often, so a see-through part takes its share of
+    // the light and its holes are not seen. No tap is at the centre: that one
+    // would draw the caster's sharp outline over the soft one.
+    for ( int i = 0; i < shadowBlur; i ++ ) {
+      vec2 way = shadowSpiral( float( i ), turn );
+      float off = radius * sqrt( ( float( i ) + 0.5 ) / float( shadowBlur ) );
+      // Not in step with i, which the distance grows with.
+      int rank = ( i * 3 ) % ${RANKS};
+      float reach = shadowReach( shadowMap, at, slope, shadowRadius, finest, shadowTexel( shadowMapSize, at.xy + off * way, rank, 0 ) );
+      // Light that clears a low caster there may meet it nearer the point. Without
+      // this second look the shadow of an open or a cut part, whose low bottom is
+      // what the map shows, would have light spots.
+      if ( reach < 0.0 ) {
+        reach = shadowReach( shadowMap, at, slope, shadowRadius, finest, shadowTexel( shadowMapSize, at.xy - reach * way, rank, 0 ) );
+      }
+      if ( reach > 0.0 ) blocked ++;
+    }
+    dark = max( dark, blocked / float( shadowBlur ) );
+  }
+  return 1.0 - dark * shadowIntensity;
+}
+float getShadow( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
+  return keyLit = shadowedLight( shadowMap, shadowMapSize, shadowIntensity, shadowBias, shadowRadius, shadowCoord );
+}
+#endif`;
+/**
+ * Let `material` read shadows through the filter above. Chained like the other
+ * patches (`patchPeelMaterial`), and only in a program built while the shadow
+ * map is on: without Studio the shader is the one it would be without this.
+ */
+function patchShadowMaterial(material, taps = PART_TAPS, uniforms = {}) {
+    const prevCompile = material.onBeforeCompile;
+    const prevKey = material.customProgramCacheKey;
+    material.onBeforeCompile = (shader, renderer) => {
+        prevCompile.call(material, shader, renderer);
+        if (!renderer.shadowMap.enabled)
+            return;
+        // three's own `getShadow` would read this map too, only with hard edges, so
+        // an upgrade that renames the anchor must fail loudly.
+        if (!shader.fragmentShader.includes(SHADOW_ANCHOR)) {
+            throw new Error(`patchShadowMaterial: shader anchor not found: ${SHADOW_ANCHOR}`);
+        }
+        Object.assign(shader.uniforms, uniforms);
+        shader.fragmentShader = shader.fragmentShader.replace(SHADOW_ANCHOR, softShadow(taps));
+    };
+    material.customProgramCacheKey = () => `${prevKey.call(material)}|shadow`;
+    material.needsUpdate = true;
+}
+
+/**
+ * How much a face is bowed over the width of the model, for what it reflects
+ * only. Seen without perspective, a flat face reflects one point of the room and
+ * is one flat grey; bowed, it has the room's strips running across it.
+ */
+const BOW = 0.85;
+/**
+ * How much darker a reflection is where the key's light does not reach. What
+ * hides the light hides the room as well, and without this a metal, which has
+ * hardly any light of its own to lose, shows no shadow at all.
+ */
+const SHADE = 0.45;
+/** The include after the shadow map's, whose declarations the function needs. */
+const PARS_ANCHOR = "#include <bumpmap_pars_fragment>";
+const MAPS_ANCHOR = "#include <lights_fragment_maps>";
+// The place in the model comes from the shadow map, which covers the model and
+// turns with the camera. A face turning away from the key is not shaded: it is
+// dark in the room already, and its shadow would end in a sharp line.
+const METAL_RADIANCE = /* glsl */ `
+${PARS_ANCHOR}
+vec3 metalRadiance( const in vec3 viewDir, const in vec3 normal, const in float roughness ) {
+  vec2 place = vDirectionalShadowCoord[ 0 ].xy - 0.5;
+  float facing = saturate( 4.0 * dot( normal, directionalLights[ 0 ].direction ) );
+  return getIBLRadiance( viewDir, normalize( normal + vec3( ${BOW} * place, 0.0 ) ), roughness )
+    * mix( 1.0, keyLit, ${SHADE} * facing );
+}`;
+/**
+ * Let `material`, a metal's, reflect that way the room `ObjectGroup.setSurface`
+ * gives it. Without the room, which it has only in Studio, its shader and its
+ * key are those it would have without this. `keyLit` is `patchShadowMaterial`'s.
+ */
+function patchMetalMaterial(material) {
+    const prevCompile = material.onBeforeCompile;
+    const prevKey = material.customProgramCacheKey;
+    material.onBeforeCompile = (shader, renderer) => {
+        prevCompile.call(material, shader, renderer);
+        if (material.envMap === null)
+            return;
+        for (const anchor of [PARS_ANCHOR, MAPS_ANCHOR]) {
+            if (!shader.fragmentShader.includes(anchor)) {
+                throw new Error(`patchMetalMaterial: shader anchor not found: ${anchor}`);
+            }
+        }
+        shader.fragmentShader = shader.fragmentShader
+            .replace(PARS_ANCHOR, METAL_RADIANCE)
+            .replace(MAPS_ANCHOR, `#define getIBLRadiance metalRadiance\n${MAPS_ANCHOR}\n#undef getIBLRadiance`);
+    };
+    material.customProgramCacheKey = () => prevKey.call(material) + (material.envMap === null ? "" : "|metal");
+    material.needsUpdate = true;
+}
+
+/**
+ * HAMMEROLA'S PATCH: the grain of a part's surface — a bump of the shading
+ * normal from 3D noise, computed in the shader, with no textures.
+ *
+ * The noise is read at the vertex's position in the leaf's own frame, carried
+ * in an attribute of its own, so the grain is anchored to the part: it moves
+ * with it, keeps its size in millimetres, and stays put when the leaf is merged
+ * into a batch (leaf-batches.ts bakes `position` into the batch's frame and
+ * leaves this attribute as it is).
+ */
+/** The attribute the noise is read at; only the leaves with grain have it. */
+const GRAIN_ATTRIBUTE = "grainPosition";
+/** How much longer than wide the streaks of a brushed surface are. */
+const BRUSH_STRETCH = 40;
+/**
+ * The attribute for a geometry of `position` within `box`. A brushed grain runs
+ * along the part's longest side, so the axes are turned to put that one first.
+ */
+function grainAttribute(position, box, type) {
+    if (type !== "brushed")
+        return position;
+    const size = box.getSize(new THREE.Vector3()).toArray();
+    const first = size.indexOf(Math.max(...size));
+    const from = position.array;
+    const turned = new Float32Array(from.length);
+    for (let i = 0; i < from.length; i += 3) {
+        for (let axis = 0; axis < 3; axis++) {
+            turned[i + axis] = from[i + ((first + axis) % 3)];
+        }
+    }
+    return new THREE.BufferAttribute(turned, 3);
+}
+const VERTEX_HEADER = `
+attribute vec3 ${GRAIN_ATTRIBUTE};
+varying vec3 vGrainPosition;`;
+const FRAGMENT_HEADER = `
+uniform float uGrainDepth;
+uniform vec3 uGrainPeriod;
+varying vec3 vGrainPosition;
+// Gradient noise: value noise shows its grid as rows of like dots.
+vec3 grainGradient( vec3 p ) {
+  p = fract( p * vec3( 0.1031, 0.1030, 0.0973 ) );
+  p += dot( p, p.yxz + 33.33 );
+  return fract( ( p.xxy + p.yxx ) * p.zyx ) * 2.0 - 1.0;
+}
+float grainCorner( vec3 i, vec3 f, vec3 corner ) {
+  return dot( grainGradient( i + corner ), f - corner );
+}
+float grainNoise( vec3 p ) {
+  vec3 i = floor( p );
+  vec3 f = fract( p );
+  vec3 u = f * f * f * ( f * ( f * 6.0 - 15.0 ) + 10.0 );
+  return mix(
+    mix( mix( grainCorner( i, f, vec3( 0, 0, 0 ) ), grainCorner( i, f, vec3( 1, 0, 0 ) ), u.x ),
+         mix( grainCorner( i, f, vec3( 0, 1, 0 ) ), grainCorner( i, f, vec3( 1, 1, 0 ) ), u.x ), u.y ),
+    mix( mix( grainCorner( i, f, vec3( 0, 0, 1 ) ), grainCorner( i, f, vec3( 1, 0, 1 ) ), u.x ),
+         mix( grainCorner( i, f, vec3( 0, 1, 1 ) ), grainCorner( i, f, vec3( 1, 1, 1 ) ), u.x ), u.y ),
+    u.z );
+}`;
+// The bump of a surface without a tangent frame (Mikkelsen 2010), the height
+// taken from the noise at this pixel and at its two neighbours. It fades out
+// between four and two pixels a period, past which it would only shimmer. The
+// derivatives are taken outside the branches, where they are defined.
+const NORMAL_BUMP = `
+{
+  vec3 grainAt = vGrainPosition / uGrainPeriod;
+  vec3 grainDx = dFdx( grainAt );
+  vec3 grainDy = dFdy( grainAt );
+  vec3 sigmaX = dFdx( - vViewPosition );
+  vec3 sigmaY = dFdy( - vViewPosition );
+  float grainFade = 1.0 - smoothstep( 0.25, 0.5, max( length( grainDx ), length( grainDy ) ) );
+  if ( uGrainDepth > 0.0 && grainFade > 0.0 ) {
+    float height = grainNoise( grainAt );
+    vec2 slope = vec2( grainNoise( grainAt + grainDx ) - height,
+                       grainNoise( grainAt + grainDy ) - height ) * uGrainDepth * grainFade;
+    vec3 r1 = cross( sigmaY, normal );
+    vec3 r2 = cross( normal, sigmaX );
+    float det = dot( sigmaX, r1 );
+    normal = normalize( abs( det ) * normal - sign( det ) * ( slope.x * r1 + slope.y * r2 ) );
+  }
+}`;
+const VERTEX_ANCHOR = "#include <begin_vertex>";
+const FRAGMENT_ANCHOR = "#include <normal_fragment_maps>";
+/**
+ * Patch a face material for grain, flat until its depth is raised; the uniforms
+ * are kept as `userData.grain`. CHAINED as the peeling patch is: the previous
+ * `onBeforeCompile` still runs and the previous program key is extended.
+ */
+function patchGrainMaterial(material, grain) {
+    const prevCompile = material.onBeforeCompile;
+    const prevKey = material.customProgramCacheKey;
+    const stretch = grain.type === "brushed" ? BRUSH_STRETCH : 1;
+    const uniforms = {
+        depth: { value: 0 },
+        period: {
+            value: new THREE.Vector3(grain.size * stretch, grain.size, grain.size),
+        },
+    };
+    material.userData.grain = uniforms;
+    material.onBeforeCompile = (shader, renderer) => {
+        prevCompile.call(material, shader, renderer);
+        shader.uniforms.uGrainDepth = uniforms.depth;
+        shader.uniforms.uGrainPeriod = uniforms.period;
+        // A three upgrade that renames an anchor must fail loudly: the grain would
+        // otherwise be gone without a word.
+        if (!shader.vertexShader.includes(VERTEX_ANCHOR) ||
+            !shader.fragmentShader.includes(FRAGMENT_ANCHOR)) {
+            throw new Error("patchGrainMaterial: shader anchor not found");
+        }
+        shader.vertexShader =
+            VERTEX_HEADER +
+                "\n" +
+                shader.vertexShader.replace(VERTEX_ANCHOR, `${VERTEX_ANCHOR}\nvGrainPosition = ${GRAIN_ATTRIBUTE};`);
+        shader.fragmentShader =
+            FRAGMENT_HEADER +
+                "\n" +
+                shader.fragmentShader.replace(FRAGMENT_ANCHOR, `${FRAGMENT_ANCHOR}${NORMAL_BUMP}`);
+    };
+    material.customProgramCacheKey = () => `${prevKey.call(material)}|grain`;
+    material.needsUpdate = true;
+}
+
+/**
  * Draws the leaves of a model that look alike as one object.
  *
  * Every leaf has meshes and materials of its own, and a frame of depth peeling
@@ -6237,10 +6956,14 @@ const _normalMatrix = new THREE.Matrix3();
 const _box = new THREE.Box3();
 /**
  * The materials the leaves' own looks are made of. Another one (a texture, the
- * zebra stripes) is set up for one leaf's geometry, which is drawn alone.
+ * zebra stripes) is set up for one leaf's geometry, which is drawn alone. A
+ * physical material is a leaf's look only when it is marked as one
+ * (`userData.surface`): the library's Studio tab makes others, whose looks
+ * {@link STATE} does not tell apart.
  */
 const MATERIALS = new Set([
     "MeshStandardMaterial",
+    "MeshPhysicalMaterial",
     "MeshBasicMaterial",
     "LineMaterial",
     "PointsMaterial",
@@ -6253,6 +6976,8 @@ const MATERIALS = new Set([
 const STATE$2 = [
     (object) => object.renderOrder,
     (object) => object.layers.mask,
+    (object) => object.castShadow,
+    (object) => object.receiveShadow,
     (object) => object.onBeforeRender,
     (_, material) => material.color.r,
     (_, material) => material.color.g,
@@ -6268,18 +6993,32 @@ const STATE$2 = [
     (_, material) => material.clippingPlanes,
     (_, material) => material.clipIntersection,
     (_, material) => material.toneMapped,
+    (_, material) => material.envMap,
     (_, material) => material.metalness,
     (_, material) => material.roughness,
+    (_, material) => material.clearcoat,
+    (_, material) => material.clearcoatRoughness,
+    (_, material) => material.userData.grain?.depth.value,
+    (_, material) => material.userData.grain?.period.value.x,
+    (_, material) => material.userData.grain?.period.value.y,
     (_, material) => material.linewidth,
     (_, material) => material.size,
 ];
 /** The attributes a merged geometry carries; a layout names those a leaf has. */
-const ATTRIBUTES = ["position", "normal", COMPONENT_ID_ATTRIBUTE];
+const ATTRIBUTES = [
+    "position",
+    "normal",
+    COMPONENT_ID_ATTRIBUTE,
+    GRAIN_ATTRIBUTE,
+];
 /** How a drawable's geometry merges with its equals, null when it does not. */
 function layoutOf(object) {
     const { geometry } = object;
     const material = object.material;
     if (!MATERIALS.has(material.type) || material.map || material.vertexColors) {
+        return null;
+    }
+    if (material.type === "MeshPhysicalMaterial" && !material.userData.surface) {
         return null;
     }
     const names = ATTRIBUTES.filter((name) => geometry.hasAttribute(name)).join();
@@ -6312,7 +7051,10 @@ function mergeAttribute(parts, name) {
     let at = 0;
     parts.forEach(({ place }, i) => {
         merged.set(arrays[i], at);
-        if (name !== COMPONENT_ID_ATTRIBUTE && !place.world.equals(IDENTITY)) {
+        // Ids stand nowhere, and the grain stays in its leaf's own frame.
+        if (name !== COMPONENT_ID_ATTRIBUTE &&
+            name !== GRAIN_ATTRIBUTE &&
+            !place.world.equals(IDENTITY)) {
             const placed = new THREE.BufferAttribute(merged.subarray(at, at + arrays[i].length), 3);
             if (name === "normal") {
                 placed.applyNormalMatrix(_normalMatrix.getNormalMatrix(place.world));
@@ -6641,6 +7383,9 @@ class LeafBatches {
         batch.material = material;
         batch.renderOrder = object.renderOrder;
         batch.layers.mask = object.layers.mask;
+        batch.castShadow = object.castShadow;
+        batch.customDepthMaterial = object.customDepthMaterial;
+        batch.receiveShadow = object.receiveShadow;
         batch.onBeforeRender = object.onBeforeRender;
         batch.matrixWorld
             .copy(carrier.place.world)
@@ -6659,6 +7404,114 @@ class LeafBatches {
         }
         return merged;
     }
+}
+
+/**
+ * HAMMEROLA'S PATCH: a part with a picture on it, a sticker. It is drawn as any
+ * other part is, by the same materials with the picture as their `map`, so
+ * light, picking, the highlight, ghosting, the section and Studio treat it as a
+ * part; what is its own is how the picture is read and how its transparent
+ * areas leave the part behind it in sight.
+ */
+/**
+ * The pictures of one model, each of them on the GPU once however many parts
+ * show it. They are this object's: disposing a material leaves its textures
+ * alone, and `NestedGroup.dispose` disposes this.
+ */
+class Pictures {
+    constructor() {
+        this._textures = new Map();
+        /**
+         * Called when a picture is ready to be drawn, which is after the first frame:
+         * the browser decodes it on its own time, and until then it is transparent.
+         */
+        this.onLoad = () => { };
+    }
+    of({ format, data }) {
+        const known = this._textures.get(data);
+        if (known !== undefined)
+            return known;
+        const image = new Image();
+        const texture = new THREE.Texture(image);
+        gpuTracker.trackTexture(texture, "Picture");
+        // Under a transparent pixel a PNG holds any colour, usually black, which
+        // the filter would mix into the edge of the picture. Multiplied by its
+        // alpha it holds none. That is done to the file's own numbers, so they are
+        // read as they are and decoded from sRGB in the shader.
+        texture.premultiplyAlpha = true;
+        texture.colorSpace = THREE.NoColorSpace;
+        // Three takes as much of it as the GPU has.
+        texture.anisotropy = 16;
+        image.onload = () => {
+            texture.needsUpdate = true;
+            this.onLoad();
+        };
+        image.onerror = () => logger.warn("a picture of the model cannot be read");
+        image.src = `data:image/${format};base64,${data}`;
+        this._textures.set(data, texture);
+        return texture;
+    }
+    dispose() {
+        for (const texture of this._textures.values()) {
+            texture.image.onload = null;
+            gpuTracker.untrack("texture", texture);
+            texture.dispose();
+        }
+        this._textures.clear();
+    }
+}
+/**
+ * How far off its face a picture is drawn, in millimetres. An opaque one is told
+ * from the face by the offset the page gives it (`ui/src/viewport/coplanar.js`);
+ * this is for what draws the faces without offsets: the pass that finds the part
+ * under the pointer, the peeling of two ghosted parts, and the page's own copies
+ * of the model for AR and the Render button.
+ */
+const LIFT = 0.05;
+/** The vertices of a picture, given in its plane, where they are drawn. */
+function liftPicture(positions, normals) {
+    return positions.map((value, i) => value + LIFT * normals[i]);
+}
+/**
+ * The `renderOrder` of an opaque picture, from 998 to 999: after every opaque
+ * part and the caps of a section, before the lines of edges. Its edge and its
+ * half-transparent areas are blended over what is drawn already, so of two
+ * pictures the larger goes first, the panel before the sticker on it.
+ */
+function pictureRenderOrder(width, height) {
+    return 998 + 1 / (1 + Math.hypot(width, height));
+}
+const MAP_ANCHOR = "#include <map_fragment>";
+/**
+ * The pass for the depth of the opaque parts decides where the ghosted parts
+ * behind them are not drawn. A half-transparent pixel has to have them drawn:
+ * left out along the edge of a picture, they let the background through it.
+ */
+const MAP_PICTURE = /* glsl */ `
+  vec4 picture = texture2D( map, vMapUv );
+  if ( picture.a == 0.0 || ( uPeelDepthOnly && picture.a < 0.9 ) ) discard;
+  diffuseColor *= sRGBTransferEOTF( vec4( picture.rgb / picture.a, picture.a ) );`;
+/**
+ * Draw `material` with `texture`, one of {@link Pictures}: its colour times the
+ * material's, its alpha times the material's opacity. Chained like the other
+ * patches (`patchPeelMaterial`).
+ */
+function patchPictureMaterial(material, texture, { uPeelDepthOnly }) {
+    const prevCompile = material.onBeforeCompile;
+    const prevKey = material.customProgramCacheKey;
+    material.map = texture;
+    material.onBeforeCompile = (shader, renderer) => {
+        prevCompile.call(material, shader, renderer);
+        if (!shader.fragmentShader.includes(MAP_ANCHOR)) {
+            throw new Error(`patchPictureMaterial: shader anchor not found: ${MAP_ANCHOR}`);
+        }
+        shader.uniforms.uPeelDepthOnly = uPeelDepthOnly;
+        shader.fragmentShader =
+            "uniform bool uPeelDepthOnly;\n" +
+                shader.fragmentShader.replace(MAP_ANCHOR, MAP_PICTURE);
+    };
+    material.customProgramCacheKey = () => `${prevKey.call(material)}|picture`;
+    material.needsUpdate = true;
 }
 
 /**
@@ -8734,6 +9587,7 @@ class NestedGroup {
         this.highlight = null;
         this.peelUniforms = createPeelUniforms();
         this.batches = new LeafBatches();
+        this.pictures = new Pictures();
         this.meshGeometry = new MeshGeometrySource();
         this.clipPlanes = null;
         this.materialsTable = null;
@@ -8764,6 +9618,7 @@ class NestedGroup {
             deepDispose(this.rootGroup);
             this.rootGroup = null;
         }
+        this.pictures.dispose();
         this._disposeStudioResources();
         this.resolvedMaterials.clear();
         this.resolvedMaterialX.clear();
@@ -8861,6 +9716,20 @@ class NestedGroup {
         // 3. No match
         logger.warn(`Unknown material tag '${tag}' on object '${objectPath}'`);
         return null;
+    }
+    /**
+     * HAMMEROLA'S PATCH: the surface of a leaf tagged `tag`, when the document's
+     * `materials` table spells it out as plain values; null for no tag and for
+     * the library's own references to presets and MaterialX materials, which only
+     * its Studio tab draws.
+     */
+    _surfaceOf(tag) {
+        const entry = tag ? this.materialsTable?.[tag] : undefined;
+        return typeof entry === "object" &&
+            !isMaterialXMaterial(entry) &&
+            !("builtin" in entry)
+            ? entry
+            : null;
     }
     /**
      * Check if array is nested (number[][]).
@@ -9007,10 +9876,13 @@ class NestedGroup {
     /**
      * Render a tessellated 3D shape with front/back faces and optional edges.
      */
-    renderShape(shape, color, alpha, renderback, path, name, states, geomtype = null, subtype = null, texture_data = null, texture_width = null, texture_height = null) {
-        const positions = this._toFloat32Array(shape.vertices);
+    renderShape(shape, color, alpha, renderback, path, name, states, geomtype = null, subtype = null, picture = null, surface = null) {
         const normals = this._toFloat32Array(shape.normals);
         const triangles = this._toUint32Array(shape.triangles);
+        // HAMMEROLA'S PATCH: a sticker (picture.ts).
+        const texture = picture !== null && shape.uvs ? this.pictures.of(picture.image) : null;
+        const vertices = this._toFloat32Array(shape.vertices);
+        const positions = texture !== null ? liftPicture(vertices, normals) : vertices;
         const group = new ObjectGroup(this.defaultOpacity, alpha ?? 1.0, this.edgeColor, geomtype, subtype, renderback);
         this.groups[path] = group;
         group.name = path.replaceAll("/", this.delim);
@@ -9020,55 +9892,50 @@ class NestedGroup {
         else if (alpha < 1.0) {
             this.transparent = true;
         }
-        let shapeGeometry;
-        let texture = null;
-        let frontMaterial;
-        if (texture_data != null) {
-            const url = `data:image/${texture_data.format};base64,${texture_data.data}`;
-            const img = new Image();
-            shapeGeometry = gpuTracker.trackGeometry(new THREE.PlaneGeometry(texture_width, texture_height), `PlaneGeometry (textured) for ${path}`);
-            texture = gpuTracker.trackTexture(new THREE.Texture(img), `Texture for ${path}`);
-            texture.colorSpace = THREE.SRGBColorSpace;
-            // Set src after texture is created, and mark needsUpdate in onload handler
-            // to avoid "Texture marked for update but image is incomplete" warning
-            img.onload = () => {
-                texture.needsUpdate = true;
-            };
-            img.src = url;
-            frontMaterial = this.materialFactory.createTextureMaterial({ texture }, `MeshBasicMaterial (textured) for ${path}`);
-            renderback = false;
+        const shapeGeometry = gpuTracker.trackGeometry(new THREE.BufferGeometry(), `BufferGeometry (shape) for ${path}`);
+        shapeGeometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+        shapeGeometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+        shapeGeometry.setIndex(new THREE.BufferAttribute(triangles, 1));
+        if (shape.uvs && shape.uvs.length > 0) {
+            const uvArray = shape.uvs instanceof Float32Array
+                ? shape.uvs
+                : new Float32Array(shape.uvs);
+            shapeGeometry.setAttribute("uv", new THREE.BufferAttribute(uvArray, 2));
         }
-        else {
-            shapeGeometry = gpuTracker.trackGeometry(new THREE.BufferGeometry(), `BufferGeometry (shape) for ${path}`);
-            shapeGeometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-            shapeGeometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
-            shapeGeometry.setIndex(new THREE.BufferAttribute(triangles, 1));
-            if (shape.uvs && shape.uvs.length > 0) {
-                const uvArray = shape.uvs instanceof Float32Array
-                    ? shape.uvs
-                    : new Float32Array(shape.uvs);
-                shapeGeometry.setAttribute("uv", new THREE.BufferAttribute(uvArray, 2));
+        // id-based picking: tag each vertex with its face component id
+        // on the existing indexed geometry. Compact group only (assignIds).
+        if (this.assignIds) {
+            const { componentId, collisions } = buildFaceComponentIds(positions.length / 3, shape.triangles, shape.triangles_per_face, path, subtype, this.registry);
+            applyComponentIds(shapeGeometry, componentId);
+            if (collisions > 0) {
+                logger.warn(`componentId: ${collisions} cross-face shared vertices in ${path} ` +
+                    "(face picking ok; de-index needed only if this solid must split)");
             }
-            // id-based picking: tag each vertex with its face component id
-            // on the existing indexed geometry. Compact group only (assignIds); textured
-            // faces use PlaneGeometry above and are skipped by construction.
-            if (this.assignIds) {
-                const { componentId, collisions } = buildFaceComponentIds(positions.length / 3, shape.triangles, shape.triangles_per_face, path, subtype, this.registry);
-                applyComponentIds(shapeGeometry, componentId);
-                if (collisions > 0) {
-                    logger.warn(`componentId: ${collisions} cross-face shared vertices in ${path} ` +
-                        "(face picking ok; de-index needed only if this solid must split)");
-                }
+        }
+        group.shapeGeometry = shapeGeometry;
+        const frontMaterial = this.materialFactory.createFrontFaceMaterial({
+            color: color,
+            alpha: alpha,
+            visible: states[0] == 1,
+        }, `MeshStandardMaterial (front) for ${path}`, surface !== null);
+        frontMaterial.name = "frontMaterial";
+        // tint by componentId in-shader (compact group only).
+        this.highlight?.patchFaceMaterial(frontMaterial);
+        // HAMMEROLA'S PATCH: a part with a surface of its own. The material is
+        // the one it is drawn with in every mode, looking as any other part's
+        // until Studio writes the surface onto it (ObjectGroup.setSurface).
+        if (surface !== null) {
+            group.surface = surface;
+            // What tells leaf-batches.ts that this physical material is a leaf's
+            // own look, which its STATE list covers.
+            frontMaterial.userData.surface = true;
+            if (surface.grain) {
+                shapeGeometry.computeBoundingBox();
+                shapeGeometry.setAttribute(GRAIN_ATTRIBUTE, grainAttribute(shapeGeometry.getAttribute("position"), shapeGeometry.boundingBox, surface.grain.type));
+                patchGrainMaterial(frontMaterial, surface.grain);
             }
-            group.shapeGeometry = shapeGeometry;
-            frontMaterial = this.materialFactory.createFrontFaceMaterial({
-                color: color,
-                alpha: alpha,
-                visible: states[0] == 1,
-            }, `MeshStandardMaterial (front) for ${path}`);
-            frontMaterial.name = "frontMaterial";
-            // tint by componentId in-shader (compact group only).
-            this.highlight?.patchFaceMaterial(frontMaterial);
+            if (surface.metalness)
+                patchMetalMaterial(frontMaterial);
         }
         const backColor = group.subtype === "solid"
             ? color
@@ -9081,6 +9948,12 @@ class NestedGroup {
             visible: states[0] == 1 && (renderback || this.backVisible),
         }, `MeshBasicMaterial (back) for ${path}`);
         backMaterial.name = "backMaterial";
+        // The back is drawn only while a section is on, and has to have the
+        // picture's outline then.
+        if (texture !== null) {
+            patchPictureMaterial(frontMaterial, texture, this.peelUniforms);
+            patchPictureMaterial(backMaterial, texture, this.peelUniforms);
+        }
         // Both faces take part in depth peeling when the shape is translucent.
         // After the highlight patch, which this one chains onto.
         patchPeelMaterial(frontMaterial, this.peelUniforms);
@@ -9089,6 +9962,10 @@ class NestedGroup {
         back.name = name;
         const front = new THREE.Mesh(shapeGeometry, frontMaterial);
         front.name = name;
+        front.receiveShadow = true;
+        patchShadowMaterial(frontMaterial);
+        // A part cut by the section throws the shadow of what is left of it.
+        frontMaterial.clipShadows = true;
         // Id-based picking: put only the FRONT (FrontSide) mesh on the face pick layer so
         // the pick pass can render faces-only. Additive — visual layer 0 stays enabled and
         // the main render pass is unaffected.
@@ -9099,6 +9976,9 @@ class NestedGroup {
         if (alpha < 1.0) {
             back.renderOrder = 999;
             front.renderOrder = 999;
+        }
+        else if (texture !== null) {
+            back.renderOrder = front.renderOrder = pictureRenderOrder(picture.width, picture.height);
         }
         if (front.geometry.boundingBox == null) {
             front.geometry.computeBoundingBox();
@@ -9312,7 +10192,7 @@ class NestedGroup {
      * contains ShapeEntry/ShapeTree data.
      */
     renderLoop(shapes) {
-        const _render = (shape, texture, width, height) => {
+        const _render = (shape, surface) => {
             let mesh;
             switch (shape.type) {
                 case "edges":
@@ -9329,7 +10209,7 @@ class NestedGroup {
                     const shapeColor = Array.isArray(shape.color)
                         ? shape.color[0]
                         : shape.color;
-                    mesh = this.renderShape(shape.shape, shapeColor ?? this.edgeColor, shape.alpha ?? null, shape.renderback == null ? false : shape.renderback, shape.id, shape.name, shape.state, { topo: "face", geomtype: shape.geomtype || null }, shape.subtype || null, texture, width, height);
+                    mesh = this.renderShape(shape.shape, shapeColor ?? this.edgeColor, shape.alpha ?? null, shape.renderback == null ? false : shape.renderback, shape.id, shape.name, shape.state, { topo: "face", geomtype: shape.geomtype || null }, shape.subtype || null, shape.texture ?? null, surface);
                 }
             }
             // support object locations
@@ -9362,11 +10242,7 @@ class NestedGroup {
                 if (materialTag != null) {
                     entry.material = materialTag;
                 }
-                const has_texture = entry.texture != null;
-                const texture = has_texture ? entry.texture.image : null;
-                const width = has_texture ? entry.texture.width : null;
-                const height = has_texture ? entry.texture.height : null;
-                const objectGroup = _render(entry, texture, width, height);
+                const objectGroup = _render(entry, this._surfaceOf(entry.material));
                 this.groups[entry.id] = objectGroup;
                 // Store material tag on ObjectGroup for Studio mode lookup
                 if (entry.material !== undefined && entry.material !== null) {
@@ -12687,11 +13563,7 @@ class Clipping extends THREE.Group {
          */
         this.setObjectColorCaps = (flag) => {
             this.objectColorCaps = flag;
-            for (const unit of this._capUnits) {
-                for (const cap of unit.capMeshes) {
-                    cap.material.color.set(this._capColor(unit, cap.index));
-                }
-            }
+            this.refreshCapColors();
         };
         /**
          * Set visibility of stencil plane meshes.
@@ -12769,7 +13641,6 @@ class Clipping extends THREE.Group {
                 group.front) {
                 this._capUnits.push({
                     solid: group,
-                    color: group.front.material.color.getHex(),
                     rank: this._capUnits.length,
                     stencilGroups: [],
                     capMeshes: [],
@@ -12810,7 +13681,19 @@ class Clipping extends THREE.Group {
     }
     /** The colour of a solid's caps on plane `index`, by {@link objectColorCaps}. */
     _capColor(unit, index) {
-        return this.objectColorCaps ? unit.color : PLANE_COLORS[this.theme][index];
+        // HAMMEROLA'S PATCH: read off the solid each time, since Studio changes the
+        // colour of a part with a surface (ObjectGroup.setSurface).
+        return this.objectColorCaps
+            ? unit.solid.originalColor.getHex()
+            : PLANE_COLORS[this.theme][index];
+    }
+    /** Paint the caps built so far in the colours {@link _capColor} gives now. */
+    refreshCapColors() {
+        for (const unit of this._capUnits) {
+            for (const cap of unit.capMeshes) {
+                cap.material.color.set(this._capColor(unit, cap.index));
+            }
+        }
     }
     /**
      * Drop every stencil and cap after scene changes (part add/remove).
@@ -13862,14 +14745,15 @@ class OrbitControls extends Controls$1 {
 		this.domElement.addEventListener( 'contextmenu', this._onContextMenu );
 		this.domElement.addEventListener( 'wheel', this._onMouseWheel, { passive: false } );
 
-		const document = this.domElement.getRootNode(); // offscreen canvas compatibility
-		document.addEventListener( 'keydown', this._interceptControlDown, { passive: true, capture: true } );
+		this.domElement.ownerDocument.addEventListener( 'keydown', this._interceptControlDown, { passive: true, capture: true } );
 
 		this.domElement.style.touchAction = 'none'; // Disable touch scroll
 
 	}
 
 	disconnect() {
+
+		this.state = _STATE$1.NONE;
 
 		this.domElement.removeEventListener( 'pointerdown', this._onPointerDown );
 		this.domElement.ownerDocument.removeEventListener( 'pointermove', this._onPointerMove );
@@ -13881,10 +14765,16 @@ class OrbitControls extends Controls$1 {
 
 		this.stopListenToKeyEvents();
 
-		const document = this.domElement.getRootNode(); // offscreen canvas compatibility
-		document.removeEventListener( 'keydown', this._interceptControlDown, { capture: true } );
+		this.domElement.ownerDocument.removeEventListener( 'keydown', this._interceptControlDown, { capture: true } );
+		this.domElement.ownerDocument.removeEventListener( 'keyup', this._interceptControlUp, { capture: true } );
+
+		this._controlActive = false;
+
+		this._pointers.length = 0;
+		this._pointerPositions = {};
 
 		this.domElement.style.touchAction = ''; // Restore touch scroll
+		this.domElement.style.cursor = 'auto';
 
 	}
 
@@ -14447,7 +15337,7 @@ class OrbitControls extends Controls$1 {
 
 	_handleMouseDownDolly( event ) {
 
-		this._updateZoomParameters( event.clientX, event.clientX );
+		this._updateZoomParameters( event.clientX, event.clientY );
 		this._dollyStart.set( event.clientX, event.clientY );
 
 	}
@@ -14493,6 +15383,15 @@ class OrbitControls extends Controls$1 {
 		}
 
 		this._dollyStart.copy( this._dollyEnd );
+
+		if ( this.zoomToCursor ) {
+
+			// update() resets the cursor zoom, so keep zooming towards the position where the drag started
+
+			this._performCursorZoom = true;
+			this._dollyDirection.set( this._mouse.x, this._mouse.y, 1 ).unproject( this.object ).sub( this.object.position ).normalize();
+
+		}
 
 		this.update();
 
@@ -15158,7 +16057,12 @@ function onTouchStart$1( event ) {
 
 				case TOUCH.ROTATE:
 
-					if ( this.enableRotate === false ) return;
+					if ( this.enableRotate === false ) {
+
+						this.state = _STATE$1.NONE;
+						break;
+
+					}
 
 					this._handleTouchStartRotate( event );
 
@@ -15168,7 +16072,12 @@ function onTouchStart$1( event ) {
 
 				case TOUCH.PAN:
 
-					if ( this.enablePan === false ) return;
+					if ( this.enablePan === false ) {
+
+						this.state = _STATE$1.NONE;
+						break;
+
+					}
 
 					this._handleTouchStartPan( event );
 
@@ -15298,9 +16207,7 @@ function interceptControlDown( event ) {
 
 		this._controlActive = true;
 
-		const document = this.domElement.getRootNode(); // offscreen canvas compatibility
-
-		document.addEventListener( 'keyup', this._interceptControlUp, { passive: true, capture: true } );
+		this.domElement.ownerDocument.addEventListener( 'keyup', this._interceptControlUp, { passive: true, capture: true } );
 
 	}
 
@@ -15312,9 +16219,7 @@ function interceptControlUp( event ) {
 
 		this._controlActive = false;
 
-		const document = this.domElement.getRootNode(); // offscreen canvas compatibility
-
-		document.removeEventListener( 'keyup', this._interceptControlUp, { passive: true, capture: true } );
+		this.domElement.ownerDocument.removeEventListener( 'keyup', this._interceptControlUp, { passive: true, capture: true } );
 
 	}
 
@@ -15552,7 +16457,7 @@ const _v2 = new Vector2();
 const _mouseChange = new Vector2();
 const _objectUp = new Vector3();
 const _pan = new Vector3();
-const _axis$1 = new Vector3();
+const _axis$2 = new Vector3();
 const _quaternion$1 = new Quaternion();
 const _eyeDirection = new Vector3();
 const _objectUpDirection = new Vector3();
@@ -15612,6 +16517,14 @@ class TrackballControls extends Controls$1 {
 		this.panSpeed = 0.3;
 
 		/**
+		 * The roll speed used for multi-touch roll.
+		 *
+		 * @type {number}
+		 * @default 1
+		 */
+		this.rollSpeed = 1.0;
+
+		/**
 		 * Whether rotation is disabled or not.
 		 *
 		 * @type {boolean}
@@ -15634,6 +16547,15 @@ class TrackballControls extends Controls$1 {
 		 * @default false
 		 */
 		this.noPan = false;
+
+		/**
+		 * Whether two finger twist gesture rolls
+		 * the camera around its view axis or not.
+		 *
+		 * @type {boolean}
+		 * @default false
+		 */
+		this.multiTouchRoll = false;
 
 		/**
 		 * Whether damping is disabled or not.
@@ -15723,10 +16645,14 @@ class TrackballControls extends Controls$1 {
 		this.keyState = _STATE.NONE;
 
 		this._lastPosition = new Vector3();
+		this._lastUp = new Vector3();
 		this._lastZoom = 1;
 		this._touchZoomDistanceStart = 0;
 		this._touchZoomDistanceEnd = 0;
+		this._touchRollAngle = 0;
+		this._touchRollPointerIds = '';
 		this._lastAngle = 0;
+		this._lastRollAngle = 0;
 
 		this._eye = new Vector3();
 
@@ -15845,6 +16771,12 @@ class TrackballControls extends Controls$1 {
 
 			this._rotateCamera();
 
+			if ( this.multiTouchRoll === true ) {
+
+				this._rollCamera();
+
+			}
+
 		}
 
 		if ( ! this.noZoom ) {
@@ -15867,11 +16799,15 @@ class TrackballControls extends Controls$1 {
 
 			this.object.lookAt( this.target );
 
-			if ( this._lastPosition.distanceToSquared( this.object.position ) > _EPS ) {
+			const positionChanged = this._lastPosition.distanceToSquared( this.object.position ) > _EPS;
+			const rollChanged = this._lastUp.distanceToSquared( this.object.up ) > _EPS;
+
+			if ( positionChanged || rollChanged ) {
 
 				this.dispatchEvent( _changeEvent );
 
 				this._lastPosition.copy( this.object.position );
+				this._lastUp.copy( this.object.up );
 
 			}
 
@@ -15879,11 +16815,16 @@ class TrackballControls extends Controls$1 {
 
 			this.object.lookAt( this.target );
 
-			if ( this._lastPosition.distanceToSquared( this.object.position ) > _EPS || this._lastZoom !== this.object.zoom ) {
+			const positionChanged = this._lastPosition.distanceToSquared( this.object.position ) > _EPS;
+			const rollChanged = this._lastUp.distanceToSquared( this.object.up ) > _EPS;
+			const zoomChanged = this._lastZoom !== this.object.zoom;
+
+			if ( positionChanged || rollChanged || zoomChanged ) {
 
 				this.dispatchEvent( _changeEvent );
 
 				this._lastPosition.copy( this.object.position );
+				this._lastUp.copy( this.object.up );
 				this._lastZoom = this.object.zoom;
 
 			}
@@ -15918,6 +16859,7 @@ class TrackballControls extends Controls$1 {
 		this.dispatchEvent( _changeEvent );
 
 		this._lastPosition.copy( this.object.position );
+		this._lastUp.copy( this.object.up );
 		this._lastZoom = this.object.zoom;
 
 	}
@@ -15978,15 +16920,15 @@ class TrackballControls extends Controls$1 {
 
 			_moveDirection.copy( _objectUpDirection.add( _objectSidewaysDirection ) );
 
-			_axis$1.crossVectors( _moveDirection, this._eye ).normalize();
+			_axis$2.crossVectors( _moveDirection, this._eye ).normalize();
 
 			angle *= this.rotateSpeed;
-			_quaternion$1.setFromAxisAngle( _axis$1, angle );
+			_quaternion$1.setFromAxisAngle( _axis$2, angle );
 
 			this._eye.applyQuaternion( _quaternion$1 );
 			this.object.up.applyQuaternion( _quaternion$1 );
 
-			this._lastAxis.copy( _axis$1 );
+			this._lastAxis.copy( _axis$2 );
 			this._lastAngle = angle;
 
 		} else if ( ! this.staticMoving && this._lastAngle ) {
@@ -16000,6 +16942,76 @@ class TrackballControls extends Controls$1 {
 		}
 
 		this._movePrev.copy( this._moveCurr );
+
+	}
+
+	_rollCamera() {
+
+		const angle = this._getTouchRollAngle();
+
+		if ( angle ) {
+
+			this._lastRollAngle = angle * this.rollSpeed;
+
+		} else if ( ! this.staticMoving && this._lastRollAngle ) {
+
+			this._lastRollAngle *= Math.sqrt( 1.0 - this.dynamicDampingFactor );
+
+		} else {
+
+			return;
+
+		}
+
+		_eyeDirection.copy( this._eye ).normalize();
+		_quaternion$1.setFromAxisAngle( _eyeDirection, this._lastRollAngle );
+
+		this.object.up.applyQuaternion( _quaternion$1 );
+
+	}
+
+	_getTouchRollAngle() {
+
+		const first = this._pointers[ 0 ];
+		const second = this._pointers[ 1 ];
+
+		if ( second === undefined || first.pointerType !== 'touch' || second.pointerType !== 'touch' ) {
+
+			this._touchRollPointerIds = '';
+			return 0;
+
+		}
+
+		const pointerIds = `${ first.pointerId },${ second.pointerId }`;
+
+		const positionFirst = this._pointerPositions[ first.pointerId ];
+		const positionSecond = this._pointerPositions[ second.pointerId ];
+
+		const rollAngle = Math.atan2( positionSecond.y - positionFirst.y, positionSecond.x - positionFirst.x );
+
+		// fingers changed or new gesture started
+		if ( pointerIds !== this._touchRollPointerIds ) {
+
+			this._touchRollPointerIds = pointerIds;
+			this._touchRollAngle = rollAngle;
+			return 0;
+
+		}
+
+		let angle = rollAngle - this._touchRollAngle;
+		this._touchRollAngle = rollAngle;
+
+		if ( angle > Math.PI ) {
+
+			angle -= 2 * Math.PI;
+
+		} else if ( angle < - Math.PI ) {
+
+			angle += 2 * Math.PI;
+
+		}
+
+		return angle;
 
 	}
 
@@ -16353,7 +17365,6 @@ function onMouseMove( event ) {
 
 	if ( state === _STATE.ROTATE && ! this.noRotate ) {
 
-		this._movePrev.copy( this._moveCurr );
 		this._moveCurr.copy( this._getMouseOnCircle( event.pageX, event.pageY ) );
 
 	} else if ( state === _STATE.ZOOM && ! this.noZoom ) {
@@ -16453,7 +17464,6 @@ function onTouchMove( event ) {
 	switch ( this._pointers.length ) {
 
 		case 1:
-			this._movePrev.copy( this._moveCurr );
 			this._moveCurr.copy( this._getMouseOnCircle( event.pageX, event.pageY ) );
 			break;
 
@@ -16548,7 +17558,7 @@ const _lastQuaternion = new Quaternion();
 let _lastZoom = 1;
 // Reusable objects for rotation calculations
 const _quaternion = new Quaternion();
-const _axis = new Vector3();
+const _axis$1 = new Vector3();
 const _rotateStart3 = new Vector3();
 const _rotateEnd3 = new Vector3();
 // Reusable objects for pan calculations
@@ -16874,17 +17884,17 @@ class CADTrackballControls extends TrackballControls {
         this._getMouseOnSphere(this._holroydStart.x, this._holroydStart.y, _rotateStart3);
         this._getMouseOnSphere(this._holroydEnd.x, this._holroydEnd.y, _rotateEnd3);
         // Calculate rotation axis as cross product of the two sphere points
-        _axis.crossVectors(_rotateStart3, _rotateEnd3);
-        const angle = Math.atan(_axis.length() / _rotateStart3.dot(_rotateEnd3));
+        _axis$1.crossVectors(_rotateStart3, _rotateEnd3);
+        const angle = Math.atan(_axis$1.length() / _rotateStart3.dot(_rotateEnd3));
         if (angle) {
-            _axis.normalize();
+            _axis$1.normalize();
             // Transform axis from screen space to world space via camera orientation
-            _axis.applyQuaternion(this.object.quaternion);
+            _axis$1.applyQuaternion(this.object.quaternion);
             // Apply rotation - use full rotation (no damping) to preserve non-tumbling property
             // The original CameraControls had enableDamping=false by default
             // Damping would break the geodesic rotation property that prevents tumbling
             const finalAngle = -2 * angle * this.rotateSpeed;
-            _quaternion.setFromAxisAngle(_axis, finalAngle);
+            _quaternion.setFromAxisAngle(_axis$1, finalAngle);
             // Apply rotation via premultiplication (world-space rotation)
             this.object.quaternion.premultiply(_quaternion);
             // Renormalize: holroyd mode skips the lookAt() that renormalizes stock
@@ -18935,17 +19945,19 @@ const version = "5.0.7";
 
 /**
  * HAMMEROLA'S PATCH: what Studio (`Viewer.setStudio`) puts into a scene — a
- * studio room as the environment every face reflects, a light from the sky and
- * the ground, a key and a fill that turn with the camera, and a soft shadow on
- * the ground under the model.
+ * studio room for the parts to reflect and another for the metals, a light from
+ * the sky and the ground, a key and a fill that turn with the camera, and the
+ * shadows the key casts on the parts and on the ground under them.
  *
  * Not the library's own Studio mode (studio-manager.ts): that one swaps in
- * materials shared between parts, which loses a part's own transparency. This
- * one leaves the materials alone.
+ * materials shared between parts, which loses a part's own transparency. Here
+ * every part keeps its own materials; one with a surface of its own has it
+ * written onto them (ObjectGroup.setSurface).
  *
- * The values are those of https://seguar.github.io/rfsoc-pulse-array/#mech,
- * written for a three before r155: the light intensities are multiplied by π
- * into today's units — exactly, not through `scaleLight`, which rounds the
+ * The values are those of https://seguar.github.io/rfsoc-pulse-array/#mech, all
+ * but the metals' room with its blur and {@link KEY_RISE}, which are ours. They
+ * were written for a three before r155: the light intensities are multiplied by
+ * π into today's units — exactly, not through `scaleLight`, which rounds the
  * product to a whole number (the fill would come out 9 % dimmer, the sky 16 %
  * brighter).
  */
@@ -18960,60 +19972,81 @@ const STUDIO_EXPOSURE = 0.95;
  */
 const KEY_DIRECTION = new THREE.Vector3(-0.35, 1, 0.75).normalize();
 const FILL_DIRECTION = new THREE.Vector3(-0.8, 0.4, -0.6).normalize();
-/** The blur the room is prefiltered with (`PMREMGenerator.fromScene`). */
-const ROOM_BLUR = 0.035;
-/** How much wider than the model's footprint its ground shadow is. */
-const GROUND_SPREAD = 1.3;
-/** The ground shadow's opacity from its centre (0) to its rim (1). */
-const GROUND_STOPS = [
-    [0, 0.42],
-    [0.45, 0.26],
-    [0.75, 0.09],
-    [1, 0],
-];
-/** The side of the canvas the ground shadow is painted on, in pixels. */
-const GROUND_TEXTURE_SIZE = 256;
-/** A colour as bright as `k`, above 1 for the panels that light the room. */
-const glow = (k) => new THREE.Color().setScalar(k);
 /**
- * The room, Y-up: grey walls, a darker floor, and four lit panels — the
- * ceiling, a soft box on the left, a dim one on the right and one in front.
+ * The sine of the lowest the key stands above the ground: 50 degrees, where it
+ * is for a camera level with the ground, so the shadow stays near the model.
  */
-function buildRoom() {
+const KEY_RISE = 0.766;
+/** The blur the rooms are prefiltered with (`PMREMGenerator.fromScene`). */
+const ROOM_BLUR = 0.035;
+const METAL_ROOM_BLUR = 0.01;
+const _axis = new THREE.Vector3();
+const _right = new THREE.Vector3();
+const _back = new THREE.Vector3();
+const _turn = new THREE.Matrix4();
+/** A grey as bright as `k`, above 1 for the panels that light a room. */
+const glow = (k) => new THREE.Color().setScalar(k);
+const QUARTER = Math.PI / 2;
+/**
+ * The room the parts reflect, Y-up: grey walls, a darker floor, and four lit
+ * panels — the ceiling, a soft box on the left, a dim one on the right and one
+ * in front.
+ */
+const WALLS = new THREE.Color(0x8a9096);
+const PANELS = [
+    [6, 4, [0, 4.9, 0], QUARTER, 0, glow(2.2), glow(2.2)],
+    [3, 3, [-4.9, 2.2, 1], 0, QUARTER, glow(1.4), glow(1.4)],
+    [3, 3, [4.9, 2.6, -1], 0, -QUARTER, glow(0.55), glow(0.55)],
+    [4, 2.5, [0, 2.2, 4.9], 0, Math.PI, glow(1.6), glow(1.6)],
+    [10, 10, [0, -0.95, 0], -QUARTER, 0, new THREE.Color(0x5b6168), new THREE.Color(0x5b6168)],
+];
+/**
+ * The room the metals reflect, the reader standing in front of it at +Z. A metal
+ * shows nothing but its room, and in the one above, evenly lit and bluish, it
+ * looks like plastic. Here bright strips stand on the dark, all of them grey.
+ *
+ * The strips are wide apart, as a brushed surface blurs them by some twenty
+ * degrees. What a flat face shows whole stays under 1: brighter, the tone
+ * mapping washes the colour out of gold and copper. Seen from above, as a model
+ * mostly is, its sides reflect the floor and its top the wall at the back.
+ */
+const METAL_WALLS = glow(0.08);
+const METAL_PANELS = [
+    // The floor, with a strip for the sides turned left, right and to the reader.
+    [10, 10, [0, -0.95, 0], -QUARTER, 0, glow(0.12), glow(0.12)],
+    [3.6, 1.5, [-2.4, -0.94, 0.45], -QUARTER, 0, glow(0.6), glow(0.4)],
+    [3, 0.35, [2.2, -0.94, -0.5], -QUARTER, 0, glow(0.9), glow(0.9)],
+    [0.3, 3, [0.75, -0.94, 2.2], -QUARTER, 0, glow(0.8), glow(0.8)],
+    // The back, fading to the right, and the ceiling.
+    [8, 2.8, [0, 3, -4.9], 0, 0, glow(0.9), glow(0.4), glow(0.2)],
+    [6, 6, [0, 4.9, -1], QUARTER, 0, glow(1.8), glow(1)],
+    // Two strips on the left, one on the right, and the wall behind the reader,
+    // which a face turned straight to him reflects, with a soft box on it.
+    [2, 4.8, [-4.9, 1.5, 1.4], 0, QUARTER, glow(2), glow(2)],
+    [0.5, 4.8, [-4.9, 1.5, -2], 0, QUARTER, glow(2), glow(2)],
+    [0.8, 4.8, [4.9, 1.5, -0.5], 0, -QUARTER, glow(2.6), glow(2.6)],
+    [10, 6, [0, 2, 4.95], 0, Math.PI, glow(0.6), glow(0.3)],
+    [2, 3, [1.2, 2.2, 4.9], 0, Math.PI, glow(0.9), glow(0.9)],
+];
+function buildRoom(walls, panels) {
     const room = new THREE.Scene();
-    const walls = new THREE.Mesh(new THREE.BoxGeometry(10, 6, 10), new THREE.MeshBasicMaterial({ color: 0x8a9096, side: THREE.BackSide }));
-    walls.position.y = 2;
-    room.add(walls);
-    const panel = (width, height, position, rotationX, rotationY, color) => {
-        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
-        mesh.position.set(...position);
-        mesh.rotation.set(rotationX, rotationY, 0);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(10, 6, 10), new THREE.MeshBasicMaterial({ color: walls, side: THREE.BackSide }));
+    box.position.y = 2;
+    room.add(box);
+    for (const [width, height, place, turnX, turnY, ...colors] of panels) {
+        const plane = new THREE.PlaneGeometry(width, height, colors.length - 1, 1);
+        // The upper row of corners, then the lower one.
+        const corners = [...colors, ...colors].flatMap((color) => color.toArray());
+        plane.setAttribute("color", new THREE.Float32BufferAttribute(corners, 3));
+        const mesh = new THREE.Mesh(plane, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+        mesh.position.set(...place);
+        mesh.rotation.set(turnX, turnY, 0);
         room.add(mesh);
-    };
-    panel(6, 4, [0, 4.9, 0], Math.PI / 2, 0, glow(2.2));
-    panel(3, 3, [-4.9, 2.2, 1], 0, Math.PI / 2, glow(1.4));
-    panel(3, 3, [4.9, 2.6, -1], 0, -Math.PI / 2, glow(0.55));
-    panel(4, 2.5, [0, 2.2, 4.9], 0, Math.PI, glow(1.6));
-    panel(10, 10, [0, -0.95, 0], -Math.PI / 2, 0, new THREE.Color(0x5b6168));
+    }
     return room;
 }
-/** The ground shadow: black, its opacity falling off from the centre by `GROUND_STOPS`. */
-function groundTexture() {
-    const canvas = document.createElement("canvas");
-    canvas.width = GROUND_TEXTURE_SIZE;
-    canvas.height = GROUND_TEXTURE_SIZE;
-    const context = canvas.getContext("2d");
-    const r = GROUND_TEXTURE_SIZE / 2;
-    const gradient = context.createRadialGradient(r, r, 0, r, r, r);
-    for (const [stop, alpha] of GROUND_STOPS) {
-        gradient.addColorStop(stop, `rgba(0,0,0,${alpha})`);
-    }
-    context.fillStyle = gradient;
-    context.fillRect(0, 0, GROUND_TEXTURE_SIZE, GROUND_TEXTURE_SIZE);
-    return new THREE.CanvasTexture(canvas);
-}
 /**
- * The lights, the room and the ground shadow, built once per Viewer and moved
+ * The lights, the rooms and the ground, built once per Viewer and moved
  * from scene to scene: `attach` puts them into a scene, `detach` takes them out
  * before the scene is disposed, so they outlive it.
  */
@@ -19022,67 +20055,85 @@ class StudioLook {
         this._sky = new THREE.HemisphereLight(0xffffff, 0x9aa3ad, legacy(0.55));
         this._key = new THREE.DirectionalLight(0xffffff, legacy(1.1));
         this._fill = new THREE.DirectionalLight(0xffffff, legacy(0.35));
-        this._groundTexture = groundTexture();
-        this._ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
-            map: this._groundTexture,
-            transparent: true,
-            depthWrite: false,
-            toneMapped: false,
-        }));
-        /** The room prefiltered for the renderer, made on the first `attach`. */
+        this._shadow = new StudioShadow(this._key);
+        /** The model the shadows are of. */
+        this._parts = null;
+        this._upIsZ = true;
+        /** The rooms prefiltered for the renderer, made on the first `attach`. */
         this._environment = null;
-        // Scenery: no ray finds it, so no tool or menu takes it for a part.
-        this._ground.raycast = () => { };
+        this._metalEnvironment = null;
+        this._metalTurn = new THREE.Euler();
     }
     /**
      * Put the look into `scene`: the room as its environment, the lights, and
-     * the ground shadow under `box` (the parts), at its lowest point along the
-     * up axis and `GROUND_SPREAD` times its footprint.
+     * the ground under `parts`.
      */
-    attach(scene, renderer, box, upIsZ) {
+    attach(scene, renderer, parts, upIsZ) {
         if (this._environment === null) {
-            const room = buildRoom();
             const generator = new THREE.PMREMGenerator(renderer);
-            this._environment = generator.fromScene(room, ROOM_BLUR);
+            const prefiltered = (walls, panels, blur) => {
+                const room = buildRoom(walls, panels);
+                const target = generator.fromScene(room, blur);
+                deepDispose(room);
+                return target;
+            };
+            this._environment = prefiltered(WALLS, PANELS, ROOM_BLUR);
+            this._metalEnvironment = prefiltered(METAL_WALLS, METAL_PANELS, METAL_ROOM_BLUR);
             generator.dispose();
-            deepDispose(room);
         }
         scene.environment = this._environment.texture;
         // The room is built Y-up; for a Z-up scene its ceiling is turned to +Z.
         scene.environmentRotation.set(upIsZ ? Math.PI / 2 : 0, 0, 0);
         // The sky's colour comes from the up axis, the ground's from below.
         this._sky.position.set(0, upIsZ ? 0 : 1, upIsZ ? 1 : 0);
-        const size = box.getSize(new THREE.Vector3());
-        const centre = box.getCenter(new THREE.Vector3());
-        if (upIsZ) {
-            this._ground.rotation.set(0, 0, 0);
-            this._ground.position.set(centre.x, centre.y, box.min.z);
-            this._ground.scale.set(size.x * GROUND_SPREAD, size.y * GROUND_SPREAD, 1);
-        }
-        else {
-            // The plane faces +Z as built; laid down it faces +Y, its height along -Z.
-            this._ground.rotation.set(-Math.PI / 2, 0, 0);
-            this._ground.position.set(centre.x, box.min.y, centre.z);
-            this._ground.scale.set(size.x * GROUND_SPREAD, size.z * GROUND_SPREAD, 1);
-        }
-        scene.add(this._sky, this._key, this._fill, this._ground);
+        this._parts = parts;
+        this._upIsZ = upIsZ;
+        scene.add(this._sky, this._key, this._fill, this._shadow.ground);
+    }
+    /** The room for `ObjectGroup.setSurface`, there from the first `attach` on. */
+    get metalRoom() {
+        return { texture: this._metalEnvironment.texture, rotation: this._metalTurn };
     }
     /** Take the look out of `scene`, which is left as a fresh scene is. */
     detach(scene) {
         scene.environment = null;
         scene.environmentRotation.set(0, 0, 0);
-        scene.remove(this._sky, this._key, this._fill, this._ground);
+        scene.remove(this._sky, this._key, this._fill, this._shadow.ground);
+        this._shadow.release(this._parts);
+        this._parts = null;
     }
-    /** Turn the key and the fill with `camera`; their targets stay at the origin. */
-    aim(camera) {
-        this._key.position.copy(KEY_DIRECTION).applyQuaternion(camera.quaternion);
+    /**
+     * Turn the key and the fill with `camera`, their targets staying at the
+     * origin, and the metals' room about the up axis; fit the key's shadow to the
+     * parts as they stand.
+     * @param level - the height of the ground, null for under the lowest part.
+     */
+    aim(camera, level = null) {
+        const { position } = this._key;
+        position.copy(KEY_DIRECTION).applyQuaternion(camera.quaternion);
         this._fill.position.copy(FILL_DIRECTION).applyQuaternion(camera.quaternion);
+        // Under the ground there is no shadow on it to keep near, and the underside
+        // is lit by the key where it stands: the limit is let down as the camera
+        // turns up, over some 30 degrees so that the light does not jump.
+        const up = this._upIsZ ? 2 : 1;
+        const looksUp = -_axis.set(0, 0, 1).applyQuaternion(camera.quaternion).getComponent(up);
+        const least = KEY_RISE * THREE.MathUtils.clamp(1 - 4 * looksUp, -1, 1);
+        if (position.getComponent(up) < least) {
+            position
+                .setComponent(up, 0)
+                .setLength(Math.sqrt(1 - least * least))
+                .setComponent(up, least);
+        }
+        _right.set(1, 0, 0).applyQuaternion(camera.quaternion).setComponent(up, 0).normalize();
+        _axis.set(0, 0, 0).setComponent(up, 1);
+        _turn.makeBasis(_right, _axis, _back.crossVectors(_right, _axis));
+        this._metalTurn.setFromRotationMatrix(_turn);
+        this._shadow.fit(this._parts, this._upIsZ, level);
     }
     dispose() {
         this._environment?.dispose();
-        this._ground.geometry.dispose();
-        this._ground.material.dispose();
-        this._groundTexture.dispose();
+        this._metalEnvironment?.dispose();
+        this._shadow.dispose();
     }
 }
 
@@ -20089,7 +21140,12 @@ class HDRLoader extends DataTextureLoader {
 			header: rgbe_header_info.string,
 			gamma: rgbe_header_info.gamma,
 			exposure: rgbe_header_info.exposure,
-			type: type
+			type: type,
+			colorSpace: LinearSRGBColorSpace,
+			minFilter: LinearFilter,
+			magFilter: LinearFilter,
+			generateMipmaps: false,
+			flipY: true
 		};
 
 	}
@@ -20104,33 +21160,6 @@ class HDRLoader extends DataTextureLoader {
 
 		this.type = value;
 		return this;
-
-	}
-
-	load( url, onLoad, onProgress, onError ) {
-
-		function onLoadCallback( texture, texData ) {
-
-			switch ( texture.type ) {
-
-				case FloatType:
-				case HalfFloatType:
-
-					texture.colorSpace = LinearSRGBColorSpace;
-					texture.minFilter = LinearFilter;
-					texture.magFilter = LinearFilter;
-					texture.generateMipmaps = false;
-					texture.flipY = true;
-
-					break;
-
-			}
-
-			if ( onLoad ) onLoad( texture, texData );
-
-		}
-
-		return super.load( url, onLoadCallback, onProgress, onError );
 
 	}
 
@@ -21199,7 +22228,7 @@ class StudioFloor {
 }
 
 /**
- * postprocessing v6.39.0 build Fri Mar 20 2026
+ * postprocessing v6.39.6 build Sun Nov 01 2026
  * https://github.com/pmndrs/postprocessing
  * Copyright 2015-2026 Raoul van Rüschen
  * @license Zlib
@@ -21967,6 +22996,31 @@ var MaskPass = class extends Pass {
   }
 };
 
+// src/utils/compatibility/webgl2.js
+function getSafeSamples(renderer, samples) {
+  const gl = renderer.getContext();
+  if (samples <= 0 || typeof gl.renderbufferStorageMultisample !== "function") {
+    return 0;
+  }
+  const maxSamples = gl.getParameter(gl.MAX_SAMPLES);
+  const safeSamples = Math.min(samples, maxSamples);
+  if (safeSamples <= 0) {
+    return 0;
+  }
+  const previousRenderbuffer = gl.getParameter(gl.RENDERBUFFER_BINDING);
+  const renderbuffer = gl.createRenderbuffer();
+  try {
+    gl.bindRenderbuffer(gl.RENDERBUFFER, renderbuffer);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, safeSamples, gl.RGBA8, 1, 1);
+    return safeSamples;
+  } catch (e) {
+    return 0;
+  } finally {
+    gl.bindRenderbuffer(gl.RENDERBUFFER, previousRenderbuffer);
+    gl.deleteRenderbuffer(renderbuffer);
+  }
+}
+
 // src/core/Timer.js
 var MILLISECONDS_TO_SECONDS = 1 / 1e3;
 var SECONDS_TO_MILLISECONDS = 1e3;
@@ -22069,24 +23123,32 @@ var EffectComposer = class {
    * @param {Boolean} [options.depthBuffer=true] - Whether the main render targets should have a depth buffer.
    * @param {Boolean} [options.stencilBuffer=false] - Whether the main render targets should have a stencil buffer.
    * @param {Number} [options.multisampling=0] - The number of samples used for multisample antialiasing. Requires WebGL 2.
-   * @param {Number} [options.frameBufferType] - The type of the internal frame buffers. It's recommended to use HalfFloatType if possible.
+   * @param {TextureDataType} [options.frameBufferType=UnsignedByteType] - The type of the internal frame buffers. It's recommended to use HalfFloatType if possible.
    */
   constructor(renderer = null, {
     depthBuffer = true,
     stencilBuffer = false,
     multisampling = 0,
-    frameBufferType
+    frameBufferType = UnsignedByteType
   } = {}) {
     this.renderer = null;
     this.inputBuffer = this.createBuffer(depthBuffer, stencilBuffer, frameBufferType, multisampling);
     this.outputBuffer = this.inputBuffer.clone();
     this.copyPass = new CopyPass();
-    this.depthTexture = null;
     this.depthRenderTarget = null;
     this.passes = [];
     this.timer = new Timer();
     this.autoRenderToScreen = true;
     this.setRenderer(renderer);
+  }
+  /**
+   * A stable depth texture to be used by depth-aware passes.
+   *
+   * @type {DepthTexture}
+   * @private
+   */
+  get stableDepthTexture() {
+    return this.depthRenderTarget === null ? null : this.depthRenderTarget.depthTexture;
   }
   /**
    * The current amount of samples used for multisample anti-aliasing.
@@ -22104,24 +23166,14 @@ var EffectComposer = class {
    * @type {Number}
    */
   set multisampling(value) {
-    const buffer = this.inputBuffer;
-    const multisampling = this.multisampling;
-    if (multisampling > 0 && value > 0) {
-      this.inputBuffer.samples = value;
-      this.outputBuffer.samples = value;
-      this.inputBuffer.dispose();
-      this.outputBuffer.dispose();
-    } else if (multisampling !== value) {
-      this.inputBuffer.dispose();
-      this.outputBuffer.dispose();
-      this.inputBuffer = this.createBuffer(
-        buffer.depthBuffer,
-        buffer.stencilBuffer,
-        buffer.texture.type,
-        value
-      );
-      this.outputBuffer = this.inputBuffer.clone();
+    const samples = this.renderer === null ? value : getSafeSamples(this.renderer, value);
+    if (this.multisampling === samples) {
+      return;
     }
+    this.inputBuffer.samples = samples;
+    this.outputBuffer.samples = samples;
+    this.inputBuffer.dispose();
+    this.outputBuffer.dispose();
   }
   /**
    * Returns the internal timer.
@@ -22156,6 +23208,8 @@ var EffectComposer = class {
         this.inputBuffer.dispose();
         this.outputBuffer.dispose();
       }
+      const samples = this.multisampling;
+      this.multisampling = samples;
       renderer.autoClear = false;
       this.setSize(size.width, size.height);
       for (const pass of this.passes) {
@@ -22191,31 +23245,39 @@ var EffectComposer = class {
    * Creates a depth texture attachment that will be provided to all passes.
    *
    * To prevent errors or incorrect behavior when the same depth buffer is attached to the input and output buffers,
-   * a separate stable depth target is created alongside the ping-pong buffers.  All passes receive the stable target's
+   * a separate stable depth target is created alongside the ping-pong buffers. All passes receive the stable target's
    * depth texture, which is never used as a render output and therefore cannot create a feedback loop.  The stable
    * texture is populated each frame via blitFramebuffer immediately before the first buffer swap.
    *
    * @private
-   * @return {DepthTexture} The stable depth texture distributed to passes.
    */
   createDepthTexture() {
-    const inputBuffer = this.inputBuffer;
-    const depthTexture = new DepthTexture();
-    this.depthTexture = depthTexture;
-    if (inputBuffer.stencilBuffer) {
-      depthTexture.format = DepthStencilFormat;
-      depthTexture.type = UnsignedInt248Type;
+    const inputDepthTexture = new DepthTexture();
+    inputDepthTexture.name = "EffectComposer.InputDepth";
+    if (this.inputBuffer.stencilBuffer) {
+      inputDepthTexture.format = DepthStencilFormat;
+      inputDepthTexture.type = UnsignedInt248Type;
     } else {
-      depthTexture.type = FloatType;
+      inputDepthTexture.type = FloatType;
     }
-    const stableDepthTexture = depthTexture.clone();
+    const outputDepthTexture = new DepthTexture();
+    outputDepthTexture.format = inputDepthTexture.format;
+    outputDepthTexture.type = inputDepthTexture.type;
+    outputDepthTexture.name = "EffectComposer.OutputDepth";
+    const stableDepthTexture = new DepthTexture();
+    stableDepthTexture.format = inputDepthTexture.format;
+    stableDepthTexture.type = inputDepthTexture.type;
     stableDepthTexture.name = "EffectComposer.StableDepth";
-    this.depthRenderTarget = new WebGLRenderTarget(inputBuffer.width, inputBuffer.height, {
+    this.inputBuffer.depthTexture = inputDepthTexture;
+    this.outputBuffer.depthTexture = outputDepthTexture;
+    this.inputBuffer.dispose();
+    this.outputBuffer.dispose();
+    const { width, height } = this.inputBuffer;
+    this.depthRenderTarget = new WebGLRenderTarget(width, height, {
       depthBuffer: true,
-      stencilBuffer: inputBuffer.stencilBuffer,
+      stencilBuffer: this.inputBuffer.stencilBuffer,
       depthTexture: stableDepthTexture
     });
-    return stableDepthTexture;
   }
   /**
    * Copies the depth buffer from the src render target into the stable depth target.
@@ -22256,16 +23318,23 @@ var EffectComposer = class {
    * @private
    */
   deleteDepthTexture() {
-    if (this.depthTexture !== null) {
-      this.depthTexture.dispose();
-      this.depthTexture = null;
-      this.depthRenderTarget.dispose();
-      this.depthRenderTarget = null;
-      this.inputBuffer.depthTexture = null;
-      this.outputBuffer.depthTexture = null;
-      for (const pass of this.passes) {
+    const stableDepthTexture = this.stableDepthTexture;
+    for (const pass of this.passes) {
+      if (pass.getDepthTexture() === stableDepthTexture) {
         pass.setDepthTexture(null);
       }
+    }
+    if (this.depthRenderTarget !== null) {
+      this.depthRenderTarget.dispose();
+      this.depthRenderTarget = null;
+    }
+    if (this.inputBuffer.depthTexture !== null) {
+      this.inputBuffer.depthTexture.dispose();
+      this.inputBuffer.depthTexture = null;
+    }
+    if (this.outputBuffer.depthTexture !== null) {
+      this.outputBuffer.depthTexture.dispose();
+      this.outputBuffer.depthTexture = null;
     }
   }
   /**
@@ -22281,17 +23350,14 @@ var EffectComposer = class {
   createBuffer(depthBuffer, stencilBuffer, type, multisampling) {
     const renderer = this.renderer;
     const size = renderer === null ? new Vector2() : renderer.getDrawingBufferSize(new Vector2());
-    const options = {
+    const renderTarget = new WebGLRenderTarget(size.width, size.height, {
       minFilter: LinearFilter,
       magFilter: LinearFilter,
+      samples: multisampling,
       stencilBuffer,
       depthBuffer,
       type
-    };
-    const renderTarget = new WebGLRenderTarget(size.width, size.height, options);
-    if (multisampling > 0) {
-      renderTarget.samples = multisampling;
-    }
+    });
     if (type === UnsignedByteType && renderer !== null && renderer.outputColorSpace === SRGBColorSpace) {
       renderTarget.texture.colorSpace = SRGBColorSpace;
     }
@@ -22350,15 +23416,14 @@ var EffectComposer = class {
     if (this.autoRenderToScreen) {
       passes[passes.length - 1].renderToScreen = true;
     }
-    if (pass.needsDepthTexture || this.depthTexture !== null) {
-      if (this.depthTexture === null) {
-        const stableDepthTexture = this.createDepthTexture();
-        for (pass of passes) {
-          pass.setDepthTexture(stableDepthTexture);
+    if (pass.needsDepthTexture || this.depthRenderTarget !== null) {
+      if (this.depthRenderTarget === null) {
+        this.createDepthTexture();
+        for (const existingPass of passes) {
+          existingPass.setDepthTexture(this.stableDepthTexture);
         }
       } else {
-        const stableDepthTexture = this.depthRenderTarget.depthTexture;
-        pass.setDepthTexture(stableDepthTexture);
+        pass.setDepthTexture(this.stableDepthTexture);
       }
     }
   }
@@ -22373,11 +23438,11 @@ var EffectComposer = class {
     const exists = index !== -1;
     const removed = exists && passes.splice(index, 1).length > 0;
     if (removed) {
-      if (this.depthTexture !== null) {
+      const stableDepthTexture = this.stableDepthTexture;
+      if (stableDepthTexture !== null) {
         const reducer = (a, b) => a || b.needsDepthTexture;
         const depthTextureRequired = passes.reduce(reducer, false);
         if (!depthTextureRequired) {
-          const stableDepthTexture = this.depthRenderTarget.depthTexture;
           if (pass.getDepthTexture() === stableDepthTexture) {
             pass.setDepthTexture(null);
           }
@@ -22427,8 +23492,6 @@ var EffectComposer = class {
       if (!pass.enabled) {
         continue;
       }
-      inputBuffer.depthTexture = this.depthTexture;
-      outputBuffer.depthTexture = null;
       pass.render(renderer, inputBuffer, outputBuffer, deltaTime, stencilTest);
       if (pass.needsDepthBlit) {
         if (this.depthRenderTarget !== null) {
@@ -22496,16 +23559,12 @@ var EffectComposer = class {
     for (const pass of this.passes) {
       pass.dispose();
     }
-    this.passes = [];
-    if (this.inputBuffer !== null) {
-      this.inputBuffer.dispose();
-    }
-    if (this.outputBuffer !== null) {
-      this.outputBuffer.dispose();
-    }
     this.deleteDepthTexture();
+    this.inputBuffer.dispose();
+    this.outputBuffer.dispose();
     this.copyPass.dispose();
     this.timer.dispose();
+    this.passes = [];
     Pass.fullscreenGeometry.dispose();
   }
 };
@@ -22762,15 +23821,16 @@ var Resolution = class extends EventDispatcher {
   /**
    * Constructs a new resolution.
    *
-   * TODO Remove resizable param.
-   * @param {Resizable} resizable - A resizable object.
+   * @param {Resizable} [resizable=null] - Deprecated. Use `addEventListener("change", listener)` instead.
    * @param {Number} [width=Resolution.AUTO_SIZE] - The preferred width.
    * @param {Number} [height=Resolution.AUTO_SIZE] - The preferred height.
    * @param {Number} [scale=1.0] - A resolution scale.
    */
-  constructor(resizable, width = AUTO_SIZE, height = AUTO_SIZE, scale = 1) {
+  constructor(resizable = null, width = AUTO_SIZE, height = AUTO_SIZE, scale = 1) {
     super();
-    this.resizable = resizable;
+    if (resizable !== null) {
+      this.addEventListener("change", () => resizable.setSize(this.baseSize.width, this.baseSize.height));
+    }
     this.baseSize = new Vector2(1, 1);
     this.preferredSize = new Vector2(width, height);
     this.target = this.preferredSize;
@@ -22865,7 +23925,6 @@ var Resolution = class extends EventDispatcher {
       this.s = value;
       this.preferredSize.setScalar(AUTO_SIZE);
       this.dispatchEvent({ type: "change" });
-      this.resizable.setSize(this.baseSize.width, this.baseSize.height);
     }
   }
   /**
@@ -22900,7 +23959,6 @@ var Resolution = class extends EventDispatcher {
     if (this.baseSize.width !== value) {
       this.baseSize.width = value;
       this.dispatchEvent({ type: "change" });
-      this.resizable.setSize(this.baseSize.width, this.baseSize.height);
     }
   }
   /**
@@ -22933,7 +23991,6 @@ var Resolution = class extends EventDispatcher {
     if (this.baseSize.height !== value) {
       this.baseSize.height = value;
       this.dispatchEvent({ type: "change" });
-      this.resizable.setSize(this.baseSize.width, this.baseSize.height);
     }
   }
   /**
@@ -22964,7 +24021,6 @@ var Resolution = class extends EventDispatcher {
     if (this.baseSize.width !== width || this.baseSize.height !== height) {
       this.baseSize.set(width, height);
       this.dispatchEvent({ type: "change" });
-      this.resizable.setSize(this.baseSize.width, this.baseSize.height);
     }
   }
   /**
@@ -22979,7 +24035,6 @@ var Resolution = class extends EventDispatcher {
     if (this.preferredSize.width !== value) {
       this.preferredSize.width = value;
       this.dispatchEvent({ type: "change" });
-      this.resizable.setSize(this.baseSize.width, this.baseSize.height);
     }
   }
   /**
@@ -23014,7 +24069,6 @@ var Resolution = class extends EventDispatcher {
     if (this.preferredSize.height !== value) {
       this.preferredSize.height = value;
       this.dispatchEvent({ type: "change" });
-      this.resizable.setSize(this.baseSize.width, this.baseSize.height);
     }
   }
   /**
@@ -23047,7 +24101,6 @@ var Resolution = class extends EventDispatcher {
     if (this.preferredSize.width !== width || this.preferredSize.height !== height) {
       this.preferredSize.set(width, height);
       this.dispatchEvent({ type: "change" });
-      this.resizable.setSize(this.baseSize.width, this.baseSize.height);
     }
   }
   /**
@@ -23060,7 +24113,6 @@ var Resolution = class extends EventDispatcher {
     this.baseSize.set(resolution.baseWidth, resolution.baseHeight);
     this.preferredSize.set(resolution.preferredWidth, resolution.preferredHeight);
     this.dispatchEvent({ type: "change" });
-    this.resizable.setSize(this.baseSize.width, this.baseSize.height);
   }
   /**
    * An auto sizing constant.
@@ -30678,10 +31730,12 @@ class Viewer {
         // registry exist; drives hover, selection, measure and double-click pick.
         this.idPicker = null;
         // HAMMEROLA'S PATCH: Studio (setStudio) — whether it is on, which outlives
-        // render(); its lights, room and ground shadow, built when first turned on;
+        // render(); its lights, room and ground, built when first turned on; the
+        // height the ground is held at (setStudioGround), which outlives render() too;
         // and the renderer's tone mapping it replaced, put back when it is turned off.
         this._studio = false;
         this._studioLook = null;
+        this._studioGround = null;
         this._studioToneMapping = THREE.NoToneMapping;
         this._studioExposure = 1;
         // HAMMEROLA'S PATCH: whether the component under the cursor is tinted
@@ -30849,9 +31903,11 @@ class Viewer {
             // and plane of a large assembly zoomed out is ~12000 draws/frame → GPU
             // watchdog → context loss on clip+rotate.
             this.rendered.clipping.cull(this.rendered.camera.getCamera(), this.state.get("cadWidth"), this.state.get("height"), this.renderer.localClippingEnabled);
-            // HAMMEROLA'S PATCH: Studio's key and fill follow the camera of this frame.
+            // HAMMEROLA'S PATCH: Studio's lights follow the camera of this frame and its
+            // shadows the parts, in one shadow map for every pass that draws the frame.
             if (this._studio) {
-                this._studioLook.aim(this.rendered.camera.getCamera());
+                this._studioLook.aim(this.rendered.camera.getCamera(), this._studioGround);
+                this.renderer.shadowMap.needsUpdate = true;
             }
             // Render: use composer pipeline when available (AO + tone mapping + SMAA),
             // otherwise fall back to direct renderer.render().
@@ -32375,6 +33431,9 @@ class Viewer {
     renderTessellatedShapes(shapes) {
         const renderer = this.getShapeRenderer();
         const result = renderer.render(shapes);
+        // HAMMEROLA'S PATCH: a sticker's picture is there a moment after the frame
+        // a render ends with, and nothing else would draw another one.
+        result.group.pictures.onLoad = () => this.update(true, false);
         // Update bbox if the renderer computed one
         if (renderer.bbox) {
             this.bbox = renderer.bbox;
@@ -32606,7 +33665,7 @@ class Viewer {
                     this.display.setTool(currentTool, false);
                 }
             }
-            // HAMMEROLA'S PATCH: Studio's lights and ground shadow outlive the scene
+            // HAMMEROLA'S PATCH: Studio's lights and ground outlive the scene
             // (setStudio), so they leave it before it is disposed.
             if (this._studio)
                 this._studioLook.detach(this._rendered.scene);
@@ -33350,9 +34409,18 @@ class Viewer {
         this.switchCamera(flag, notify);
     }
     /**
+     * HAMMEROLA'S PATCH: the height along the up axis at which Studio's ground
+     * lies from the next frame on, or null to have it under the lowest part on
+     * screen in every frame. For a model that is animated: a ground that follows
+     * the lowest part would rise and fall with it.
+     */
+    setStudioGround(level) {
+        this._studioGround = level;
+    }
+    /**
      * HAMMEROLA'S PATCH: Studio, a look for showing a model rather than for
      * drawing it — no edges on the parts, ACES tone mapping, and the lights,
-     * room and ground shadow of {@link StudioLook}. The camera stays as it is:
+     * room and shadows of {@link StudioLook}. The camera stays as it is:
      * Studio draws with whichever camera, ortho or perspective, the page's
      * Settings chose. Laid over
      * whatever is rendered and kept for the next model while on; turned off,
@@ -33374,6 +34442,7 @@ class Viewer {
             this.renderer.toneMapping = this._studioToneMapping;
             this.renderer.toneMappingExposure = this._studioExposure;
         }
+        switchShadowMap(this.renderer, on);
         if (this._rendered === null)
             return;
         if (on) {
@@ -33407,7 +34476,7 @@ class Viewer {
     _enterStudio() {
         const { scene, nestedGroup } = this.rendered;
         const look = (this._studioLook ?? (this._studioLook = new StudioLook()));
-        look.attach(scene, this.renderer, nestedGroup.boundingBox(), this.state.get("up") !== "Y");
+        look.attach(scene, this.renderer, nestedGroup, this.state.get("up") !== "Y");
         this._showDefaultLook(false);
     }
     /** Studio off over the scene on screen: everything `_enterStudio` changed, put back. */
@@ -33416,11 +34485,12 @@ class Viewer {
         this._showDefaultLook(true);
     }
     /**
-     * Show or hide what Studio replaces: the ambient light, the headlight, and
-     * the edges and vertices of every part with faces. Object visibility, apart
-     * from a part's own edge state (its edge material's, which the tree sets),
-     * so that state is the reader's whichever way Studio goes. A group of edges
-     * alone keeps its lines: they are the part.
+     * Show or hide what Studio replaces: the ambient light, the headlight, the
+     * plain surface of every part with a material, and the edges and vertices of
+     * every part with faces. Object visibility, apart from a part's own edge
+     * state (its edge material's, which the tree sets), so that state is the
+     * reader's whichever way Studio goes. A group of edges alone keeps its
+     * lines: they are the part.
      */
     _showDefaultLook(visible) {
         this.rendered.ambientLight.visible = visible;
@@ -33432,7 +34502,10 @@ class Viewer {
                 group.edges.visible = visible;
             if (group.vertices !== null)
                 group.vertices.visible = visible;
+            group.setSurface(visible ? null : this._studioLook.metalRoom);
         }
+        // A part's cut faces take its colour.
+        this.rendered.clipping.refreshCapColors();
     }
     /**
      * Set zscaling value.

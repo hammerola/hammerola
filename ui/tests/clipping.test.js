@@ -29,6 +29,7 @@ class Solid extends THREE.Group {
     super()
     Object.assign(this, leaf(faces), { subtype: 'solid' })
     this.front = new THREE.Mesh(this.shapeGeometry, new THREE.MeshStandardMaterial({ color }))
+    this.originalColor = new THREE.Color(color)
     this.add(this.front)
     this.position.set(...at)
     this.updateMatrixWorld(true)
@@ -210,6 +211,18 @@ describe('the caps of a cut', () => {
     s.clipping.setConstant(2, 0.5)
     s.frame()
     expect(s.shown(cube)).toEqual([2])
+  })
+
+  it('take the part\'s colour again when it has changed', () => {
+    const cube = new Solid(FACES, { color: 0x123456 })
+    const s = cutting([cube])
+    s.clipping.setConstant(2, 0.5)
+    s.clipping.setObjectColorCaps(true)
+    s.frame()
+    const [cap] = s.caps(cube)
+    cube.originalColor.setHex(0x404040)
+    s.clipping.refreshCapColors()
+    expect(cap.material.color.getHex()).toBe(0x404040)
   })
 
   it('take the colour of their solid while asked to, of their plane otherwise', () => {

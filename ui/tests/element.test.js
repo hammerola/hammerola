@@ -503,6 +503,18 @@ describe('reconcile', () => {
       expect(canvas()).toBe('')
     })
 
+    it('turns before the ghosts and the tint of the cut faces, which read what it made of each part', () => {
+      const vp = studio({ ghost: ['/Group/b'], selected: ['/Group/b'] })
+      paintCutFaces.mockClear()
+      for (const [at, on] of [true, false].entries()) {
+        turn(vp, on)
+        const turned = vp.viewer.setStudio.mock.invocationCallOrder[at]
+        expect(turned).toBeLessThan(applyGhost.mock.invocationCallOrder[at])
+        expect(turned).toBeLessThan(paintCutFaces.mock.invocationCallOrder[at])
+        expect(paintCutFaces.mock.calls[at][1]).toEqual(['/Group/b'])
+      }
+    })
+
     it('re-applies the ghosts at Studio`s opacity and back, with the list unchanged', () => {
       const vp = studio({ ghost: ['/Group/b'] })
       turn(vp, true)
@@ -2242,6 +2254,18 @@ describe('the widgets connectedCallback puts on the page', () => {
     const kids = [...el.children]
     expect(kids.indexOf(cube))
       .toBeGreaterThan(kids.findIndex((c) => c.className === 'hmr_overlay'))
+  })
+
+  it('mounts none where the scene is posed, and the page\'s state is not for that one', () => {
+    const el = document.createElement(TAG)
+    el.setAttribute('posed', '')
+    document.body.appendChild(el)
+    expect(cubeIn(el)).toBeUndefined()
+    expect(el.box.inert).toBe(true)
+    window.dispatchEvent(new CustomEvent('hmr:state', { detail: { studio: true } }))
+    expect(el.state.studio).toBe(false)
+    el.destroy()
+    expect(el.children).toHaveLength(0)
   })
 
   it('takes it down again when the element leaves the document', () => {

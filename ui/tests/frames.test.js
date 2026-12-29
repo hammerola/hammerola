@@ -53,14 +53,17 @@ describe('coalesceRenders', () => {
     const render = vi.fn()
     const viewer = { update: render }
     const frames = coalesceRenders(viewer, gl)
+    expect(frames.busy()).toBe(false)
     viewer.update(true, true)
     runFrames()
     expect(render).toHaveBeenCalledTimes(1)
+    expect(frames.busy()).toBe(true)
     viewer.update(true, true)
     runFrames()
     runFrames()
     expect(render).toHaveBeenCalledTimes(1)
     finished = 1
+    expect(frames.busy()).toBe(false)
     runFrames()
     expect(render).toHaveBeenCalledTimes(2)
     // the older of two fences is let go

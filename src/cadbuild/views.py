@@ -29,13 +29,13 @@ Three forms of reference, and no fourth:
     is no "in place" to be a different shape in, and the plate is a file
     (see _refuse_deformed_on_the_plate).
 
-A reference to a `mesh` entry (parts.py) takes `at` and `alpha` but not the
-`shape`/`deformed` hatch. `at` is applied to a COPY of the catalogue's
-trimesh (`_placed_mesh`), so the leaf stands where the view puts it and the
-catalogue's mesh, which `<key>.stl` is written from, is never touched. The
-hatch is REFUSED because a mesh entry has no shape of its own to be a
-different shape from, and that refusal is what holds the leaf names apart (see
-`_mesh_leaf`).
+A reference to a `mesh` or an `image` entry (parts.py, which hands both over as
+a mesh) takes `at` and `alpha` but not the `shape`/`deformed` hatch. `at` is
+applied to a COPY of the catalogue's trimesh (`_placed_mesh`), so the leaf
+stands where the view puts it and the catalogue's mesh, which `<key>.stl` is
+written from, is never touched. The hatch is REFUSED because a mesh entry has
+no shape of its own to be a different shape from, and that refusal is what
+holds the leaf names apart (see `_mesh_leaf`).
 
 A group -- `{"group": "housing", "parts": [...]}`, nested to `MAX_VIEW_DEPTH`
 and REFUSED past it -- is the author's own structure, not a classification by
@@ -68,6 +68,7 @@ from .errors import BuildError
 from .geometry import as_shapes, location_matrix
 from .hubspec import (MAX_VIEW_DEPTH, MAX_VIEW_NAME_CHARS, MEMBER_RE,
                       RESERVED_NAMES, hub_text_problem)
+from .materials import MATERIALS
 from .palette import DEFAULT_ALPHA, INVISIBLE_ALPHA, NEARLY_OPAQUE_MIN
 from .parts import KIND_MOCK, catalogue_colors
 
@@ -81,6 +82,15 @@ REFERENCE_KEYS = frozenset({"part", "at", "alpha", "shape", "deformed",
                             "plate", "joint"})
 # ...and a GROUP is these, `group` and `parts` required.
 GROUP_KEYS = frozenset({"group", "parts", "whole", "joint"})
+
+# OCP's code of a flat face, as `face_types` spells it.
+GEOM_ABS_PLANE = 0
+
+# A picture's `uvs`, a pair for each corner of its rectangle in the order
+# `parts._read_picture` lays them: (0, 0) is the bottom left of the picture and
+# (1, 1) the top right, the way WebGL counts. glTF counts v from the top
+# (`publish.document_glb` turns it over).
+PICTURE_UVS = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0]
 
 # The three axes a bounding box is measured on. The viewer reads the six numbers
 # as `xmin`/`xmax` and so on, which is the spelling `_widen_bb` writes.
@@ -105,9 +115,9 @@ def prepare_views(views, catalogue):
          "joints":          [checklib.Joint, ...] in the order first met,
          "poses":           {name: {joint id: value}},
          "tree":            groups and leaf indices, for the export,
-         "nodes":           [{"key", "shape", "mesh", "color", "alpha", "at",
-                              "deformed", "plate", "joint", "travel",
-                              "label"}, ...]}
+         "nodes":           [{"key", "shape", "mesh", "picture", "color",
+                              "alpha", "material", "at", "deformed", "plate",
+                              "joint", "travel", "label"}, ...]}
 
     `nodes` IS THE FLAT LIST OF LEAVES and it is what every gate reads; `tree`
     holds the author's grouping and is read only when the view file is written.
@@ -473,6 +483,13 @@ def _read_reference(entry, vid, catalogue, colors, nodes, joints, enclosing,
         # would also let the tessellator's solid leaf and `_mesh_leaf` number
         # the same key independently and collide on one id, which the viewer
         # silently drops.
+        if record["picture"] is not None:
+            raise BuildError(
+                f'{spot} carries a "shape", and the catalogue holds {key!r} as '
+                "a picture, which lies on a flat face and has no shape of its "
+                'own to differ from. A picture placed elsewhere is "at", and a '
+                "different one is a catalogue key of its own."
+            )
         if record["mesh"] is not None:
             raise BuildError(
                 f'{spot} carries a "shape", and the catalogue holds {key!r} as '
@@ -546,8 +563,11 @@ def _read_reference(entry, vid, catalogue, colors, nodes, joints, enclosing,
         "shape": None if mesh is not None else _placed(
             shape if shape is not None else record["shape"], at, spot),
         "mesh": mesh,
+        # What is drawn on `mesh`, None on every leaf that is not a picture.
+        "picture": record["picture"],
         "color": colors[key],
         "alpha": alpha,
+        "material": _surface(record),
         "at": at,
         "deformed": reason,
         "plate": plate,
@@ -555,6 +575,21 @@ def _read_reference(entry, vid, catalogue, colors, nodes, joints, enclosing,
         "travel": travel,
     })
     return len(nodes) - 1
+
+
+def _surface(record):
+    """A catalogue record's material -> `(id, values)`, None without one.
+
+    The id is the material's name, or `name#rrggbb` where the author also gave
+    a `color`, which then replaces the material's own: two parts of one material
+    in two colours are two entries of the document's table.
+    """
+    name, color = record["material"], record["color"]
+    if name is None:
+        return None
+    if color is None:
+        return name, MATERIALS[name]
+    return f"{name}{color}", {**MATERIALS[name], "color": color}
 
 
 def _read_joint(joint, joints, enclosing, spot):
@@ -1043,8 +1078,8 @@ def export_views(prepared, out_dir, *, glb=True):
     So the grouping is applied afterwards, on the document, where all three
     survive.
 
-    Four things are written into the document that the tessellator does not
-    put there:
+    These are written into the document, and the tessellator puts none of
+    them there:
 
       * `key` on every leaf, the catalogue key the part came from, so identity
         is stated rather than inferred from the leaf's name;
@@ -1058,6 +1093,8 @@ def export_views(prepared, out_dir, *, glb=True):
       * `deformed: true` on a leaf of a reference that brought a shape of its
         own, so a measurement does not place the catalogue's `<key>.step`
         there (`cadbuild.measure`);
+      * `material` on a leaf of a part that names one, and on the root
+        `materials`, what each of those ids looks like;
       * the groups, as `{"name", "id", "loc", "parts"}` nodes, which the viewer
         (`isShapeTree`) and the hub (`render.check_view_file`) both accept,
         plus `"whole": true` on a group the author marked so.
@@ -1162,6 +1199,10 @@ def shaped_document(doc, view):
     each `{"name", "values": {id: value}}`. A view without joints has neither,
     so its file is what it was before joints existed.
 
+    A leaf of a part with a material names it, `"material": id`, and the root
+    carries `"materials": {id: values}` for the ids the view uses, and no such
+    key when it uses none. The leaf's `color` stays the one its kind gives.
+
     Separated from the export so the whole rewrite can be tested without a CAD
     kernel: what goes in is a JSON document and what comes out is one.
 
@@ -1186,6 +1227,7 @@ def shaped_document(doc, view):
         )
 
     leaves = []
+    materials = {}
     supplied = iter(flat)
     repeats = {}
     for node in nodes:
@@ -1196,6 +1238,9 @@ def shaped_document(doc, view):
             repeats[node["key"]] = repeats.get(node["key"], 0) + 1
             leaf = _mesh_leaf(node, repeats[node["key"]])
         leaf["at"] = _motion_loc(node["at"])
+        if node["material"] is not None:
+            ident, materials[ident] = node["material"]
+            leaf["material"] = ident
         # A reference that brought a shape of its own: what stands here is
         # not the catalogue's body, so its STEP is not either, and
         # `cadbuild.measure` measures it on this leaf's mesh.
@@ -1267,6 +1312,8 @@ def shaped_document(doc, view):
             "the whole tree hangs off a name that is not there."
         )
     doc["parts"] = rebuild(view["tree"], root_id)
+    if materials:
+        doc["materials"] = materials
     if view["joints"]:
         doc["joints"] = [_joint_document(joint) for joint in view["joints"]]
         doc["poses"] = [{"name": name, "values": dict(values)}
@@ -1321,6 +1368,11 @@ def _mesh_leaf(node, occurrence):
     guards on `edgeList && edgeList.length > 0`), and a made-up edge would be a
     line nobody modelled.
 
+    A picture (`node["picture"]`) is one flat face, and says so in
+    `face_types`: that code is what the page tells flush faces by
+    (`ui/src/viewport/coplanar.js`). It carries the picture as its `texture`
+    and `uvs` to draw it by.
+
     The name is numbered the way the tessellator numbers one (`scan`,
     `scan(2)`), since node ids are built from names. Counting only mesh
     occurrences suffices: an entry is a mesh or a solid, and `_read_reference`
@@ -1334,9 +1386,9 @@ def _mesh_leaf(node, occurrence):
     """
     import numpy as np
 
-    mesh = node["mesh"]
+    mesh, picture = node["mesh"], node["picture"]
     triangles = np.asarray(mesh.faces).reshape(-1)
-    return {
+    leaf = {
         "type": "shapes",
         "subtype": "solid",
         "name": node["key"] if occurrence == 1
@@ -1349,7 +1401,7 @@ def _mesh_leaf(node, occurrence):
             "triangles": triangles.tolist(),
             "edges": [],
             "obj_vertices": [],
-            "face_types": [],
+            "face_types": [] if picture is None else [GEOM_ABS_PLANE],
             "edge_types": [],
             "segments_per_edge": [],
             # ONE ENTRY, the whole mesh: the viewer walks this buffer to split
@@ -1362,13 +1414,16 @@ def _mesh_leaf(node, occurrence):
         "alpha": node["alpha"],
         "material": None,
         "normalize_uvs": True,
-        "texture": None,
+        "texture": picture,
         "loc": [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
         "renderback": False,
         "accuracy": None,
         "bb": None,
         "key": node["key"],
     }
+    if picture is not None:
+        leaf["shape"]["uvs"] = list(PICTURE_UVS)
+    return leaf
 
 
 def _widen_bb(doc, nodes):

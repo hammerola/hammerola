@@ -242,11 +242,14 @@ function deepDispose(
   if (Array.isArray(tree.children)) {
     tree.children.forEach(deepDispose);
   }
-  if (tree.dispose) {
-    tree.dispose();
-  } else if (tree.isMesh || tree.isLine || tree.isPoints) {
+  // HAMMEROLA'S PATCH: three gives every object a `dispose` that leaves its
+  // geometry and material to whoever made them, which for a mesh of a scene
+  // being thrown away is here.
+  const bare = !tree.dispose || tree.dispose === THREE.Object3D.prototype.dispose;
+  if (bare && (tree.isMesh || tree.isLine || tree.isPoints)) {
     disposeMesh(tree);
   }
+  tree.dispose?.();
 }
 
 function format(v: number, b: number = 2, a: number = 2): string {

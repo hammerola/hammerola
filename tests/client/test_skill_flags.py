@@ -103,6 +103,8 @@ OTHER_PROGRAMS = {
     "--dry-run", "--plane", "--object", "--fused", "--ref", "--global", "--keep",
     "--pick", "--rounds", "--merge", "--voxel", "--sor", "--out", "--planes", "--axis",
     "--release", "--manifest-path", "--target-dir", "--install",
+    # `references/clip.md`: the skill's `clip.py --revision --frame --scale --samples`.
+    "--revision", "--frame", "--scale", "--samples",
 }
 
 

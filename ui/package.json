@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build",
+    "build": "vite build && vite build --config vite.render.config.mjs",
     "test": "vitest run"
   },
   "dependencies": {
@@ -19,7 +19,15 @@
     "manifold-3d": "3.5.5",
     "markdown-it": "15.0.3",
     "react": "18.3.1",
-    "react-dom": "18.3.1"
+    "react-dom": "18.3.1",
+    "three": "0.187.0",
+    "three-gpu-pathtracer": "0.0.31",
+    "three-mesh-bvh": "0.10.1"
+  },
+  "overrides": {
+    "three-gpu-pathtracer": {
+      "react": "$react"
+    }
   },
   "devDependencies": {
     "@vitejs/plugin-react": "6.1.0",

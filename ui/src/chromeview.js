@@ -45,7 +45,7 @@ export function chromeView(s, props, deps) {
     // -- the page's own doors, and BuildPage's: the header's menus and the
     // rename window
     set, setState, toast, toolsOff, shutHeader, onRename,
-    fitView, saveFrame, showView, cameraParam, pushChoice, openAr, openXr,
+    fitView, saveFrame, showView, cameraParam, pushChoice, openAr, openXr, openPicture,
   } = deps;
   // An account that may not write (`accessOf` in access.js): the controls that
   // do stay where they are, grey, and say why.
@@ -86,6 +86,8 @@ export function chromeView(s, props, deps) {
   // A document over the model that takes a comment (`COMMENTABLE`): a place
   // taken on it is the comment's place, which arming the tool says how to take.
   const docCommentable = !!docOpen && COMMENTABLE.has(docOpen.type);
+  // Whether that document's view can be brought back to the frame it opened in.
+  const docFit = !!(docOpen && s.docTools && s.docTools.fit);
   // The insets of a KiCad schematic or board over the model, as its view told
   // the page (`insets` of `docTools`, KicadView.jsx), or null: over the model
   // and over any other document the tool is out of service.
@@ -130,10 +132,19 @@ export function chromeView(s, props, deps) {
   // the model where a model view is on screen. A document over the model, a
   // schematic or a board's 3D among them, has none.
   const arShown = !!arCapable || !!s.xrCapable;
-  const arReady = arShown && views.length > 0 && !docOpen;
+  const arReady = arShown && views.length > 0 && !docOpen && !s.picture;
   // Settings' Studio mode works where AR does: on a model view, not under a
   // document, which covers the canvas it changes.
   const studioReady = views.length > 0 && !docOpen;
+  // The model's canvas is covered, by a document or by the Render button's
+  // picture of it: what acts on it is out of service.
+  const covered = !!docOpen || s.picture;
+  // Why a model view on screen cannot be rendered, for the button's title. The
+  // tracer draws with WebGPU and cuts nothing, so a section would be gone from
+  // the picture.
+  const renderWhy = !studioReady || s.picture ? ''
+    : !navigator.gpu ? 'needs a browser with WebGPU'
+    : s.secOn || s.held ? 'turn the section off to render' : '';
 
   // The Share window's address and the key it may add, read once: the link
   // text and Copy must say the same thing. `s.share.id` is `latest` or a full
@@ -361,6 +372,7 @@ export function chromeView(s, props, deps) {
     // Comment except over a document that takes a comment
     // (`docCommentable`), Fit and Frame unless its view can do them. The
     // document's Download and Copy link (`docHref`) stay on a narrow window.
+    // Under the picture of Render they are out of service too, all six.
     showTools: !narrow,
     // Both are out of service while the scene is a comparison's, and under a
     // document, which covers the model — Measure not over a KiCad board, which
@@ -376,13 +388,13 @@ export function chromeView(s, props, deps) {
     // Over a KiCad board, the board's own measure mode (`docMeasure`).
     tMeasure: docMeasure ? measureDoc : setTool('measure'),
     measureBtnStyle: docOpen ? btn(!!docMeasure && docMeasure.on, false, !docMeasure)
-      : btn(s.tool === 'measure', false, toolsOff()),
+      : btn(s.tool === 'measure', false, toolsOff() || s.picture),
     // Not one of `s.tool` either: the design's own inset mode, which its `I`
     // flips as well, lit while it is on (`docInsets`).
     tInsets: docInsets ? docInsets.toggle : undefined,
     insetsBtnStyle: btn(!!docInsets && docInsets.on, false, !docInsets),
     tComment: readOnly ? undefined : setTool('comment'),
-    commentBtnStyle: btn(s.tool === 'comment', viewer, !readOnly && (toolsOff() || (!!docOpen && !docCommentable)), readOnly),
+    commentBtnStyle: btn(s.tool === 'comment', viewer, !readOnly && (toolsOff() || s.picture || (!!docOpen && !docCommentable)), readOnly),
     commentTitle: readOnly ? READ_ONLY : 'Comment',
     // Not one of `s.tool`: the two buttons above arm a canvas gesture, this
     // one drops a menu of primitives and arms nothing. The bodies it adds can be
@@ -404,8 +416,8 @@ export function chromeView(s, props, deps) {
     // Not disabled by a comparison, unlike the other three: `toolsOff` guards
     // tasks filed in the build's terms against a `/cmp/…` scene, and a body
     // added here names no part — it is the reader's claim about a motor or a
-    // wall, true over either scene. Out of service under a document, which
-    // covers the model it would be added beside.
+    // wall, true over either scene. Out of service where the model it would be
+    // added beside is covered.
     //
     // The branch's rows do write `sel`, though: under a comparison the path a
     // body is staged under is the comparison's, so those rows select by the
@@ -415,7 +427,7 @@ export function chromeView(s, props, deps) {
       setState({ opsOpen: !s.opsOpen, viewsOpen: false, settingsOpen: false, menu: null });
       shutHeader();
     }),
-    proposalBtnStyle: btn(s.opsOpen, viewer || !primitivesOn(), !readOnly && !!docOpen, readOnly),
+    proposalBtnStyle: btn(s.opsOpen, viewer || !primitivesOn(), !readOnly && covered, readOnly),
     proposalTitle: readOnly ? READ_ONLY : 'Add primitive',
     // The card, drawn like the view switcher's: upwards from the button, no
     // `z-index` (the toolbar is its own stacking context), and no sheet on a
@@ -435,22 +447,22 @@ export function chromeView(s, props, deps) {
     // SETTINGS, BUILT EXACTLY AS `Add primitive` IS — a flag of the page's, a
     // `stop()`ed toggle that shuts the other menus, a card measured upwards,
     // `rootClick`/Escape to dismiss — and SHOWN WITHOUT A TOKEN: what it holds
-    // is about this browser rather than about the model. Out of service under
-    // a document, as on the documents page (`docBar` in DocShell.jsx): every
-    // row is about the model's canvas, which the document covers, so the card
-    // is not drawn there either.
-    tSettings: docOpen ? undefined : stop(() => {
+    // is about this browser rather than about the model. Out of service where
+    // the model is covered, as on the documents page (`docBar` in
+    // DocShell.jsx): every row is about the model's canvas, so the card is not
+    // drawn there either.
+    tSettings: covered ? undefined : stop(() => {
       setState({ settingsOpen: !s.settingsOpen, viewsOpen: false, opsOpen: false, menu: null });
       shutHeader();
     }),
-    settingsBtnStyle: btn(s.settingsOpen && !docOpen, false, !!docOpen),
+    settingsBtnStyle: btn(s.settingsOpen && !covered, false, covered),
     // SPLIT is BuildPage's: whether the second view is open and the door that
     // opens or shuts it, the same on every page.
     tSplit: props.onSplit ? () => props.onSplit() : undefined,
     splitBtnStyle: btn(!!props.split, false, !props.onSplit),
     splitTitle: props.split ? 'two views side by side — click for one' : 'open a second view beside this one',
     ...settingsView({
-      open: s.settingsOpen && !docOpen,
+      open: s.settingsOpen && !covered,
       // The renderer's pixel ratio (viewport/element.js). Remembered per
       // browser, like the screen it is about; the viewport hears it through
       // `sync`, which `set` runs.
@@ -485,13 +497,19 @@ export function chromeView(s, props, deps) {
     // FIT AND FRAME ACT ON WHAT IS ON SCREEN: the model, or the document over
     // it through what its view told the page it can do (`docTools`, `onTools`
     // in DocumentView.jsx). Over a document whose view cannot — a page of text,
-    // a picture, a PDF — both are out of service, and there is no handler to
-    // call: the button carries none, as the documents page's does not
-    // (`docBar` in DocShell.jsx).
-    fitView: docOpen ? (s.docTools ? () => s.docTools.fit() : undefined) : () => fitView(),
-    fitBtnStyle: quietBtn(!!docOpen && !s.docTools),
+    // a picture, a PDF, and for Fit a clip — the button is out of service, and
+    // there is no handler to call: it carries none, as the documents page's does
+    // not (`docBar` in DocShell.jsx). Under the picture of Render there is
+    // nothing of either to act on.
+    fitView: docFit ? () => s.docTools.fit() : docOpen ? undefined : () => fitView(),
+    fitBtnStyle: quietBtn(s.picture || (!!docOpen && !docFit)),
     grabFrame: docOpen ? (s.docTools ? () => saveFrame(s.docTools.frame()) : undefined) : () => saveFrame(),
-    frameBtnStyle: quietBtn(!!docOpen && !s.docTools),
+    frameBtnStyle: quietBtn(s.picture || (!!docOpen && !s.docTools)),
+    // RENDER, a picture of the model laid over it (RenderPicture.jsx): lit
+    // while the picture is there, when a press takes it away again.
+    tRender: s.picture ? () => setState({ picture: false }) : renderWhy ? undefined : () => openPicture(),
+    renderBtnStyle: btn(s.picture, false, !studioReady, !!renderWhy),
+    renderTitle: renderWhy,
     // OFF `armed` AND NOT OFF `s.tool`, so the strip stops instructing the
     // reader to click a model that will not answer: a tool armed before a
     // comparison opened stays armed and stops firing, and this line is the

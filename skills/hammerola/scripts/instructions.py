@@ -217,7 +217,7 @@ def load_assembled(project_dir):
     Each body is `{"key", "index", "reference", "at", "shape", "class", "composite"}`: `index`
     counts the bodies of one key over all its references in view order, `shape` stands where
     the view puts it, and `composite` says its reference is one piece made of different bodies.
-    A mesh has no bodies here.
+    A mesh or a picture has no bodies here.
     """
     os.chdir(project_dir)
     try:
@@ -293,9 +293,9 @@ def resolve_steps(doc, catalogue, bodies):
     """Each step as `{"title", "text", "angle", "upside_down", "added": [body],
     "offset": {body: Vector}}`, where a body is its position in `bodies`.
 
-    Refuses a key the catalogue or the view lacks, a mesh, more bodies than are left, a body
-    index out of range or already added, part of a composite piece, and a printable or
-    hardware body no step adds.
+    Refuses a key the catalogue or the view lacks, a mesh or a picture, more bodies than are
+    left, a body index out of range or already added, part of a composite piece, and a
+    printable or hardware body no step adds.
     """
     added = set()
     resolved = []
@@ -308,7 +308,8 @@ def resolve_steps(doc, catalogue, bodies):
                 refuse(f"{where}: {key!r} is not in the catalogue "
                        f"({', '.join(map(repr, catalogue))})")
             if catalogue[key]["mesh"] is not None:
-                refuse(f"{where}: {key!r} is a mesh, which has no edges to draw")
+                what = "mesh" if catalogue[key]["picture"] is None else "picture"
+                refuse(f"{where}: {key!r} is a {what}, which has no edges to draw")
             mine = [b for b, one in enumerate(bodies) if one["key"] == key]
             if not mine:
                 refuse(f"{where}: {key!r} is not in the {ASSEMBLED_VIEW_ID!r} view")

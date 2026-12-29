@@ -24,6 +24,7 @@ vi.mock('../src/hub.js', async (importOriginal) => ({
   loadBuilds: vi.fn(),
 }))
 
+import ClipView from '../src/ClipView.jsx'
 import CopyLink from '../src/copylink.jsx'
 import DocumentView, { DocumentLayers } from '../src/DocumentView.jsx'
 import HammerolaViewer from '../src/HammerolaViewer.jsx'
@@ -250,10 +251,23 @@ describe('the documents in the list of views', () => {
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function click() { saved.push(this.download) })
     await c.computed().grabFrame()
     expect(saved).toEqual(['terrarium-abc1234.png'])
+    // a view with a camera of its own, a clip's, can only save its frame
+    shownDocs(c)[0].props.onTools({ frame: tools.frame })
+    expect([...live(), c.computed().fitView]).toEqual([false, true, undefined])
     // a view that goes takes them with it
     shownDocs(c)[0].props.onTools(null)
     expect(live()).toEqual([false, false])
     vi.restoreAllMocks()
+  })
+
+  it('play a clip on the views of the build, told of a window open over the page', () => {
+    const clip = { id: 'demo.clip', name: 'demo.clip', type: 'clip', file: 'demo.clip', bytes: 9 }
+    const c = component({ meta: meta([...DOCS, clip]), doc: clip.id })
+    c.props = { ...c.props, windowOpen: true }
+    const [player] = collect(new DocumentView(shownDocs(c)[0].props).render(),
+      (el) => (el.type === ClipView ? el : undefined))
+    expect(player.props).toMatchObject({ doc: clip, url: `${PAGE.base}demo.clip`, base: PAGE.base, views: VIEWS,
+      windowOpen: true })
   })
 
   it('give the model back when a view is chosen, the one on screen included', () => {

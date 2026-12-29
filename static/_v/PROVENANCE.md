@@ -7,14 +7,14 @@ that source moves only when somebody deliberately rebases or patches it.
 
 `three.module.js` and `three.core.js` are npm's own artefacts, copied out of
 `viewer/node_modules/three/build/` by the same target — not rebuilt. They are
-**three r184** (`0.184.0`), which is the version the library's own `dependencies`
+**three r187** (`0.187.0`), which is the version the library's own `dependencies`
 pin, so which three ships here is not a choice made in this repository. The first
 imports the second by a relative path, which is why both are here under their own
 names. They are the READABLE builds and not npm's `.min` twins: the Makefile says
 what that choice is for.
 
 `GLTFLoader.js`, `BufferGeometryUtils.js` and `SkeletonUtils.js` are three
-r184's own add-ons (`examples/jsm/loaders/` and `utils/` of the same npm
+r187's own add-ons (`examples/jsm/loaders/` and `utils/` of the same npm
 package), for the 3D view of a board (`ui/src/BoardView3D.jsx`): it loads the
 `.glb` with the loader, which imports the other two. Its camera is turned by
 the library's own `CADTrackballControls`, out of the bundle above, so three's
@@ -28,7 +28,7 @@ add-ons (`examples/jsm/exporters/` and `libs/`), for View in AR on the model's
 page (`ui/src/ar.js`): the exporter writes the view on screen as a USDZ file
 and zips it with fflate. The exporter's `from 'three'` is rewritten the same
 way and its `../libs/fflate.module.js` import is `./fflate.module.js`; fflate
-(0.8.2, MIT, its licence in its own header) imports nothing and is npm's file
+(0.8.3, MIT, its licence in its own header) imports nothing and is npm's file
 byte for byte.
 
 `meshopt_decoder.module.js` is the same package's copy of meshoptimizer's
@@ -42,11 +42,11 @@ sha256 of npm's file, then of ours:
 
 | File | npm | here |
 | --- | --- | --- |
-| `GLTFLoader.js` | `97642d720f16cc9a0c9844934198e4d0c023bea8e89576d0f7545d03b2d103d2` | `d7f4b3a86e622f5ae040ab32349a96714e8d6b360bc706c697f17e5a6d9464d7` |
-| `BufferGeometryUtils.js` | `d700b4c4584b9ff53a04692624d2363019f6d1df2978a207389168c6ae647a65` | `b3f9636affbbd893311f20c8d0d03c7bf3b345eff7fb723180d333a625e85a01` |
+| `GLTFLoader.js` | `532ac726e120039acbcd6cf54328c57acbf7b438176afaa6951257126d11bff1` | `7bbda9f3af9b5acbd89a33cfc0aeb020f34d2d31a72829c79c0b354f9502c8e5` |
+| `BufferGeometryUtils.js` | `7bda2a8ba836b2bcf67cb938d4b9e1bb5d1b1bc616817103ed858c0b58296ce7` | `319782169ed48af21fcaa251d839ecb8e58f14174aacbf68b74a437f3d6a3a98` |
 | `SkeletonUtils.js` | `b1632a703206c3d830de9fcbe515696770d04b71a15ee6b50afa6d2c3298c86f` | `eedd768765d6553f8082953ab3882e2c86dacc2eb7d180a312d1d52e86bb35c5` |
-| `USDZExporter.js` | `ba4b5cdd504c9f299181203fc135db5fc95639a1bd92e687186db50cd37cf180` | `c4a740cbfeb3d03f98eeb77977a0834425616bc7092751d1181d764cb1ffdfaa` |
-| `fflate.module.js` | `209a4412eb48ce609edb4391992a792ffcc3983d30ee7e2b0b89a8c470f3cd8a` | `209a4412eb48ce609edb4391992a792ffcc3983d30ee7e2b0b89a8c470f3cd8a` |
+| `USDZExporter.js` | `06e27fd44bab2172929717aa076a7c264dd24a9071357aea415028aaad2df794` | `942d04d959eb687c0a37545f0e3889534c35ec26296e69aa374982beda2b281e` |
+| `fflate.module.js` | `4ab9828cf361a8009b71094ea251e076168de20f72eaa1e745da8aba88c725ac` | `4ab9828cf361a8009b71094ea251e076168de20f72eaa1e745da8aba88c725ac` |
 | `meshopt_decoder.module.js` | `d428e73a000057c6c94bfcedc3412d0c2dc14ca8800e88553aab05113ad2bf19` | `d428e73a000057c6c94bfcedc3412d0c2dc14ca8800e88553aab05113ad2bf19` |
 
 To move them: copy them from the same three version as the two above and
@@ -61,7 +61,7 @@ its tsconfig. Its `docs/`, `examples/` and `tests/` are not vendored.
 
 ## What we changed, and why
 
-Fourteen files, all of them but `package.json` carrying the reason in a comment of
+Twenty-one files, all of them but `package.json` carrying the reason in a comment of
 their own:
 
 * `viewer/src/index.ts` re-exports three's namespace, so the page can name the
@@ -104,12 +104,53 @@ their own:
   `viewer/src/scene/objectgroup.ts` leaves its stencils to that file.
   `ui/tests/clipping.test.js` runs it out of the bundle;
 * the studio look behind the page's Studio button: `viewer/src/rendering/studio-look.ts`
-  is ours (the room the faces reflect, the lights that follow the camera, the
-  shadow under the model), `viewer/src/core/viewer.ts` switches it with
+  is ours (the room the faces reflect, another for the metals, the lights that
+  follow the camera), `viewer/src/core/viewer.ts` switches it with
   `setStudio` (tone mapping, the default lights and the edges), and
   `viewer/src/core/picking-controller.ts` drops the hover tint while it is on.
   The peel shader in `depth-peeling.ts` tone-maps its layers itself when the
   renderer does, because three tone-maps only what it draws to the screen;
+* the shadows of that look, on the parts and on the ground under them:
+  `viewer/src/rendering/studio-shadow.ts` is ours (the shadow map fitted to the
+  parts as they stand, the material that draws them into it: their nearest faces
+  and the nearest ones turned from the light by turns, a see-through part in
+  proportion to its opacity, and the filter the map is read through, on the
+  ground as finely as the pixel ratio needs).
+  `viewer/src/scene/nestedgroup.ts` patches the face materials for it,
+  `viewer/src/core/viewer.ts` asks for one map a frame, whatever the number of
+  passes, and holds the ground at a height with `setStudioGround` (a clip being
+  played), `depth-peeling.ts` leaves the ground out of the pass it needs only the
+  depth of, and `leaf-batches.ts` carries over what casts and receives.
+  `ui/tests/studioshadow.test.js` runs it out of the bundle, and
+  `leafbatches.test.js` holds what a batch carries over;
+* `deepDispose` in `viewer/src/utils/utils.ts` frees a mesh whose only
+  `dispose` is the one three r187 gives every object, which leaves the geometry
+  and the material alone; `ui/tests/dispose.test.js` runs it out of the bundle;
+* a part with a material (`"material"` on a leaf, the root's `materials`),
+  drawn so under `setStudio` and as any other part outside it:
+  `viewer/src/scene/nestedgroup.ts` gives such a leaf a MeshPhysicalMaterial
+  (`viewer/src/rendering/material-factory.ts`) that looks the same until
+  `ObjectGroup.setSurface` (`viewer/src/scene/objectgroup.ts`) writes the
+  surface onto it, glass through the opacity a ghosted part uses;
+  `viewer/src/rendering/grain.ts` is ours, the bump of the shading normal in the
+  part's own millimetres, its type in `viewer/src/core/types.ts`, and so is
+  `viewer/src/rendering/studio-metal.ts`, how a metal takes in the room it
+  reflects;
+  `leaf-batches.ts` tells these materials apart and carries the grain attribute,
+  and the caps in `clipping.ts` follow the part's colour.
+  `ui/tests/surface.test.js` runs it out of the bundle;
+* a part with a picture on it (`texture` and the shape's `uvs`), a sticker,
+  which the library draws as an unlit plane that cannot be picked or
+  highlighted:
+  `viewer/src/scene/nestedgroup.ts` sends it the way of every shape, with the
+  picture as the `map` of its face materials, and
+  `viewer/src/rendering/picture.ts` is ours: how the picture is read, its
+  transparent areas, and the textures, which are freed with the model.
+  `material-factory.ts` loses the material of the unlit plane,
+  `studio-shadow.ts` lets the light through where the picture is transparent,
+  `depth-peeling.ts` tells the picture which pass is drawn for its depth alone,
+  and `viewer.ts` draws a frame once a picture is decoded.
+  `ui/tests/picture.test.js` runs it out of the bundle;
 * the page's "Hover highlight" setting: `viewer/src/core/viewer.ts` gains
   `setHoverHighlight` (the hub turns hover preselection off unless the reader
   ticks it in Settings), and `viewer/src/core/picking-controller.ts` reads it

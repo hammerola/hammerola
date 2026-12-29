@@ -35,6 +35,7 @@ else sits beside it and is read at the moment it applies — the files are in
 | Whether the part holds a load, where it bends, how it rings, heats up or lets a fluid through; how hot a board and its enclosure run, what a trace carries, whether a snap-fit snaps or a board fits its enclosure — computed on your machine | `references/analysis.md` |
 | A file published beside the model: document, drawing, PDF, picture, report, or any file to hand over (DXF, STEP, CSV) | `references/documents.md` |
 | Assembly instructions for the product: an IKEA/LEGO-style PDF of numbered steps, drawn from the model | `references/instructions.md` |
+| A video of the product: parts flying in, an exploded view coming together, labels, rendered in Blender from a published build; «ролик», «видео сборки» | `references/clip.md` |
 | Any KiCad work: a schematic, symbols and footprints, placement, routing, silkscreen, DRC/ERC, «плата готова?», «проверь схему», a panel, fab outputs; a part's rating or datasheet to cite, an SMD marking; alternatives from JLCPCB's stock | the skill `hammerola-kicad` |
 | Publishing a schematic, a board, its 3D model, Gerbers, a part's datasheet; a board of the project placed in the model (an enclosure, a stack of boards) | `references/boards.md` |
 | After a build that changed a printable, and before handing a revision over | `references/handover.md` |

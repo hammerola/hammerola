@@ -546,7 +546,7 @@ describe('the page of a build with no model', () => {
   })
 
   it('draws the model\'s bar, the tools about a model and Settings out of service, Fit and Frame live where the view can', async () => {
-    const TOOLS = ['Measure', 'Insets', 'Comment', 'Add primitive', 'Fit', 'Frame', 'Settings']
+    const TOOLS = ['Measure', 'Insets', 'Comment', 'Add primitive', 'Fit', 'Frame', 'Render', 'Settings']
     const drawn = (extra) => texts(page('list.md', extra)).filter((word) => TOOLS.includes(word))
     expect(drawn({})).toEqual(TOOLS)
     // a narrow window keeps the list, Fit and Settings, as the model's page does
@@ -559,8 +559,8 @@ describe('the page of a build with no model', () => {
     const bar = (extra) => docBar({ meta: META, doc: META.documents[2], onPick: () => {}, ...extra })
     const off = (values, key) => css(values[key]).pointerEvents === 'none'
     const KEYS = ['measureBtnStyle', 'insetsBtnStyle', 'commentBtnStyle', 'proposalBtnStyle', 'fitBtnStyle',
-      'frameBtnStyle', 'settingsBtnStyle']
-    expect(KEYS.map((key) => off(bar({}), key))).toEqual([true, true, true, true, true, true, true])
+      'frameBtnStyle', 'renderBtnStyle', 'settingsBtnStyle']
+    expect(KEYS.map((key) => off(bar({}), key))).toEqual([true, true, true, true, true, true, true, true])
     // Split is BuildPage's: lit while the second view is open, out of service with no door
     const onSplit = vi.fn()
     bar({ split: true, onSplit }).tSplit()
@@ -572,7 +572,10 @@ describe('the page of a build with no model', () => {
     const blob = new Blob(['png'], { type: 'image/png' })
     const tools = { fit: vi.fn(), frame: vi.fn(async () => blob) }
     const live = bar({ tools })
-    expect(KEYS.map((key) => off(live, key))).toEqual([true, true, true, true, false, false, true])
+    expect(KEYS.map((key) => off(live, key))).toEqual([true, true, true, true, false, false, true, true])
+    // a view with a camera of its own, a clip's, can only save its frame
+    const posed = bar({ tools: { frame: tools.frame } })
+    expect([off(posed, 'fitBtnStyle'), posed.fitView, off(posed, 'frameBtnStyle')]).toEqual([true, undefined, false])
     // Insets where the view hands them (a KiCad design's, KicadView.jsx), lit while the mode is on
     const insets = { on: true, toggle: vi.fn() }
     const kicad = bar({ tools: { ...tools, insets } })

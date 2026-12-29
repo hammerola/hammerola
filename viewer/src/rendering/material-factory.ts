@@ -112,14 +112,6 @@ interface VertexMaterialOptions {
 }
 
 /**
- * Options for texture materials
- */
-interface TextureMaterialOptions {
-  texture: THREE.Texture;
-  visible?: boolean;
-}
-
-/**
  * Interface for the TextureCache dependency.
  * The actual TextureCache class is defined in texture-cache.ts.
  * We depend only on its get() method for loose coupling.
@@ -193,12 +185,19 @@ class MaterialFactory {
 
   /**
    * Create a standard material for front faces with PBR properties.
+   *
+   * HAMMEROLA'S PATCH: `physical` makes it a MeshPhysicalMaterial, which with
+   * nothing more set draws the same pixels and can take a clearcoat.
    */
   createFrontFaceMaterial(
     { color, alpha, visible = true }: FaceMaterialOptions,
     label?: string,
+    physical: boolean = false,
   ): THREE.MeshStandardMaterial {
-    const material = new THREE.MeshStandardMaterial({
+    const Material = physical
+      ? THREE.MeshPhysicalMaterial
+      : THREE.MeshStandardMaterial;
+    const material = new Material({
       ...this._createBaseProps(alpha),
       color: color,
       metalness: this.metalness,
@@ -379,27 +378,6 @@ class MaterialFactory {
       "material",
       material,
       label ?? "PointsMaterial (vertices)",
-    );
-    return material;
-  }
-
-  /**
-   * Create a basic material for texture-mapped surfaces.
-   */
-  createTextureMaterial(
-    { texture, visible = true }: TextureMaterialOptions,
-    label?: string,
-  ): THREE.MeshBasicMaterial {
-    const material = new THREE.MeshBasicMaterial({
-      color: "#ffffff",
-      map: texture,
-      side: THREE.DoubleSide,
-      visible: visible,
-    });
-    gpuTracker.track(
-      "material",
-      material,
-      label ?? "MeshBasicMaterial (textured)",
     );
     return material;
   }

@@ -14,6 +14,7 @@ what the browser is handed.
 
 from pathlib import Path
 from types import SimpleNamespace
+import base64
 import json
 import math
 
@@ -35,7 +36,7 @@ import trimesh  # noqa: E402  (guarded by the importorskip above)
 # The catalogue half, for the one test that runs a colour the whole way through:
 # what `parts` hands on is what this renderer is given. Neither needs the
 # drawing stack, and they sit here only because the guard above comes first.
-from fakes import part  # noqa: E402
+from fakes import QUARTERS, part, picture_png  # noqa: E402
 from src.cadbuild.parts import catalogue_colors, read_catalogue  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -272,6 +273,37 @@ def test_a_see_through_part_shows_what_is_behind_it_rather_than_hiding_it():
     # never drawn at all.
     assert not _shows(pixel, SPACER)
     assert not _shows(pixel, PLATE)
+
+
+def test_a_picture_is_drawn_the_right_way_round_over_the_face_it_lies_on(
+        tmp_path):
+    """Each quarter of the picture where the author sees it, and the face behind
+    where the picture is transparent -- in the same plane, seen from above."""
+    def square(half, color, **more):
+        return {"loc": [[0, 0, 0], [0, 0, 0, 1]], "color": color, "alpha": 1.0,
+                "shape": {"vertices": [-half, -half, 0, half, -half, 0,
+                                       half, half, 0, -half, half, 0],
+                          "triangles": [0, 1, 2, 0, 2, 3],
+                          "uvs": [0, 0, 1, 0, 1, 1, 0, 1]}, **more}
+
+    data = base64.b64encode(picture_png()).decode()
+    scene = tmp_path / "scene.json"
+    scene.write_text(json.dumps({"parts": [
+        square(20, "#ffffff", texture={"image": {"data": data, "format": "png"},
+                                       "width": 40, "height": 40}),
+        square(30, PLATE)]}), encoding="utf-8")
+    drawn = preview_png.render_view(
+        preview_png.load_scene(scene), *preview_png.camera_angles("top")[0][:2],
+        *_landscape(300))
+
+    middle, reach = np.array(drawn.size) // 2, drawn.size[1] // 6
+    for name, color in QUARTERS.items():
+        down, across = name.split()
+        pixel = drawn.getpixel((
+            int(middle[0] + (reach if across == "right" else -reach)),
+            int(middle[1] + (reach if down == "bottom" else -reach))))
+        want = PLATE if color is None else "#%02x%02x%02x" % color
+        assert _shows(pixel, want), (name, pixel)
 
 
 def _cube(half, color):

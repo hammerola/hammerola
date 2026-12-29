@@ -6,17 +6,22 @@ faked here; check (k) in ci/smoke.py runs it in the hub's image, under a
 build's ceilings.
 """
 
+import base64
 import json
 from pathlib import Path
 import struct
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from src.cadbuild import publish
+from src.cadbuild.materials import MATERIALS
 from src.cadbuild.parts import read_catalogue
 from src.cadbuild.publish import Hub
-from src.cadbuild.views import export_views, prepare_views
+from src.cadbuild.views import PICTURE_UVS, export_views, prepare_views
+
+from fakes import picture_png
 
 
 def test_compress_hands_optimize_the_simplification_error_it_is_given(monkeypatch):
@@ -53,6 +58,92 @@ def test_compress_keeps_the_groups_as_nodes_only_when_told(monkeypatch):
     Hub().compress(b"glb", flatten=False)
     assert "--flatten" not in commands[0]
     assert commands[1][commands[1].index("--flatten") + 1] == "false"
+
+
+def test_a_part_with_a_material_is_written_with_its_surface():
+    """Over a hand-made document, so no kernel is needed."""
+    def leaf(name, **more):
+        return {"name": name, "color": "#ff0000", "alpha": 1.0,
+                "loc": [[0, 0, 0], [0, 0, 0, 1]],
+                "shape": {"vertices": [0, 0, 0, 1, 0, 0, 0, 1, 0],
+                          "normals": [0, 0, 1] * 3, "triangles": [0, 1, 2]},
+                **more}
+
+    materials = {name: MATERIALS[name]
+                 for name in ("car-paint", "glass-clear", "rubber-black")}
+    gltf = _gltf(publish.document_glb({
+        "name": "Group", "loc": [[0, 0, 0], [0, 0, 0, 1]],
+        "parts": [leaf("plain"), *(leaf(name, material=name)
+                                   for name in materials),
+                  # Painted another colour by its kind, and the same material.
+                  {**leaf("car-paint", material="car-paint"),
+                   "name": "door", "color": "#00ff00"}],
+        "materials": materials}))
+
+    assert gltf["meshes"][-1]["primitives"][0]["material"] == 1
+
+    plain, paint, glass, rubber = gltf["materials"]
+    assert plain["pbrMetallicRoughness"]["roughnessFactor"] == 0.6
+    assert "extensions" not in plain and "extras" not in plain
+    factors = paint["pbrMetallicRoughness"]
+    assert (factors["metallicFactor"], factors["roughnessFactor"]) == (0.5, 0.2)
+    assert factors["baseColorFactor"][0] == pytest.approx(0.807, abs=0.001)
+    assert paint["extensions"] == {"KHR_materials_clearcoat": {
+        "clearcoatFactor": 1.0, "clearcoatRoughnessFactor": 0.03}}
+    assert glass["extensions"] == {
+        "KHR_materials_transmission": {"transmissionFactor": 1.0},
+        "KHR_materials_ior": {"ior": 1.52}}
+    assert rubber["extras"] == {"grain": MATERIALS["rubber-black"]["grain"]}
+    assert gltf["extensionsUsed"] == ["KHR_materials_clearcoat",
+                                      "KHR_materials_ior",
+                                      "KHR_materials_transmission"]
+
+
+def test_a_picture_is_the_texture_of_its_part():
+    """The PNG as the author gave it, once for however many parts show it, its
+    top left pixel at the top left corner, and only the see-through one cut out."""
+    def label(name, png, alpha=1.0):
+        return {"name": name, "key": name, "color": "#ffffff", "alpha": alpha,
+                "loc": [[0, 0, 0], [0, 0, 0, 1]],
+                "texture": {"image": {"data": base64.b64encode(png).decode(),
+                                      "format": "png"},
+                            "width": 90, "height": 50},
+                "shape": {"vertices": [-45, -25, 0, 45, -25, 0,
+                                       45, 25, 0, -45, 25, 0],
+                          "normals": [0, 0, 1] * 4,
+                          "triangles": [0, 1, 2, 0, 2, 3],
+                          "uvs": PICTURE_UVS}}
+
+    holed, whole = picture_png(), picture_png(blank=(9, 9, 9, 255))
+    glb = publish.document_glb({
+        "name": "Group", "loc": [[0, 0, 0], [0, 0, 0, 1]],
+        "parts": [label("front", holed), label("again", holed),
+                  label("side", whole), label("ghost", whole, alpha=0.5)]})
+    gltf = _gltf(glb)
+    blob = glb[len(glb) - gltf["buffers"][0]["byteLength"]:]
+
+    def read(view):
+        view = gltf["bufferViews"][view]
+        return blob[view["byteOffset"]:view["byteOffset"] + view["byteLength"]]
+
+    assert [read(image["bufferView"]) for image in gltf["images"]] == [holed, whole]
+    materials = [gltf["materials"][mesh["primitives"][0]["material"]]
+                 for mesh in gltf["meshes"]]
+    assert [material.get("alphaMode") for material in materials] == [
+        "MASK", "MASK", None, "BLEND"]
+    assert [gltf["textures"][material["pbrMetallicRoughness"]
+                             ["baseColorTexture"]["index"]]["source"]
+            for material in materials] == [0, 0, 1, 1]
+
+    attributes = gltf["meshes"][0]["primitives"][0]["attributes"]
+    places, uvs = (
+        np.frombuffer(read(gltf["accessors"][attributes[name]]["bufferView"]),
+                      "<f4").reshape(4, -1).tolist()
+        for name in ("POSITION", "TEXCOORD_0"))
+    # glTF puts (0, 0) at the top left pixel.
+    at = {tuple(uv): place[:2] for uv, place in zip(uvs, places)}
+    assert at[0, 0] == pytest.approx([-0.045, 0.025])
+    assert at[1, 1] == pytest.approx([0.045, -0.025])
 
 
 def _gltf(glb):

@@ -91,8 +91,8 @@ def flat(values):
 
 @NEEDS_NODE
 def test_a_view_comes_back_out_of_its_glb_within_one_step_of_the_grid(tmp_path):
-    """The fixture the JS suite reads, plus a wire and a leaf with no mesh at
-    all: the document as it was, the triangles in their order and winding,
+    """The fixture the JS suite reads, plus a wire, a leaf with no mesh at all
+    and a picture: the document as it was, the triangles in their order and winding,
     every position within one step of the one 16-bit grid laid over the whole
     view."""
     document = json.loads(FIXTURE.read_text(encoding="utf-8"))
@@ -102,6 +102,14 @@ def test_a_view_comes_back_out_of_its_glb_within_one_step_of_the_grid(tmp_path):
          "shape": {"edges": [[0, 0, 0], [3, -4, 5]], "segments_per_edge": [1]}},
         {"id": "/Group/dot", "name": "dot", "loc": here,
          "shape": {"obj_vertices": [1.0, 2.0, 3.0]}},
+        {"id": "/Group/label", "name": "label", "loc": here,
+         "texture": {"image": {"data": "QUJD", "format": "png"},
+                     "width": 4.0, "height": 2.0},
+         "shape": {"vertices": [-2.0, -1.0, 0.0, 2.0, -1.0, 0.0,
+                                2.0, 1.0, 0.0, -2.0, 1.0, 0.0],
+                   "normals": [0.0, 0.0, 1.0] * 4,
+                   "triangles": [0, 1, 2, 0, 2, 3],
+                   "uvs": [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0]}},
     ]
     target = tmp_path / "assembled.glb"
     viewglb.write_view_glb(document, target)

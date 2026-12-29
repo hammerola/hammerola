@@ -25,6 +25,7 @@ Nothing here runs JavaScript: the checks read the sources as text, as
 tests/test_ui_bundle.py does.
 """
 
+import json
 import re
 from pathlib import Path
 
@@ -117,29 +118,50 @@ def test_the_library_is_never_a_static_import(modules):
     )
 
 
-def test_the_package_json_has_not_grown_a_copy_of_three():
-    """`three` as a dependency is the same 3.5 MB by another route.
+def test_only_the_render_chunk_takes_three_from_npm():
+    """npm's `three` in the entry is the same 3.5 MB by another route.
 
-    Worse than a duplicate: three-cad-viewer bundles its own three.js, and two
-    copies do not interoperate (`instanceof Vector3` fails across them), so the
-    symptoms are wrong answers.
+    Worse than a duplicate: the viewer library draws with the three the hub serves
+    at `/_v/three.module.js`, and two copies do not interoperate (`instanceof
+    Vector3` fails across them), so the symptoms are wrong answers.
+
+    `ui/package.json` declares `three` for the Render button's path tracer, which
+    needs its WebGPU build. That copy stays in the chunk made of `ui/src/render/`,
+    which is handed plain data and no object of the page's three
+    (`ui/src/viewport/drawn.js`). So nothing outside the folder imports `three` or a
+    package that brings it, statically or not, and nothing outside imports the
+    folder statically, which would move all of it into the entry. The viewer library
+    is no npm package here at all: it is vendored in static/_v/.
     """
-    package = (ROOT / "ui" / "package.json").read_text(encoding="utf-8")
-    for name in ("\"three\"", "\"three-cad-viewer\""):
-        assert name not in package, (
-            f"ui/package.json declares {name}. The viewer library is VENDORED in "
-            "static/_v/ and loaded at runtime from the URL the hub serves it at; "
-            "an npm copy beside it is a second three.js in the same page."
-        )
+    package = json.loads((ROOT / "ui" / "package.json").read_text(encoding="utf-8"))
+    assert "three-cad-viewer" not in package["dependencies"] | package["devDependencies"], (
+        "ui/package.json declares three-cad-viewer. The library is VENDORED in static/_v/ "
+        "and loaded at runtime from the URL the hub serves it at")
+
+    chunk = ROOT / "ui" / "src" / "render"
+    strays = []
+    for path in sorted((ROOT / "ui" / "src").rglob("*.js*")):
+        if path.is_relative_to(chunk):
+            continue
+        for call, name in re.findall(r"""\b(?:from|import)\s*(\(?)\s*["']([^"']+)["']""",
+                                     code(path.read_text(encoding="utf-8"))):
+            inside = name.startswith(".") and (path.parent / name).resolve().is_relative_to(chunk)
+            if re.match(r"three(?:[-/]|$)", name) or (inside and not call):
+                strays.append(f"{path.relative_to(ROOT)}: {name}")
+    assert not strays, (
+        f"these put a second three.js into the page's own bundle: {strays}. Only modules of "
+        "ui/src/render/ import it, and the page reaches them through one import()")
 
 
 def test_the_dynamic_import_is_the_only_one_in_the_tree(modules):
-    """A second `import()` means a second output file, and nothing copies it.
+    """A second `import()` in the adapter means another output file, and nothing
+    copies it.
 
-    `ui/vite.config.mjs` promises one file, `hammerola.js`. An analysable dynamic
-    import becomes a chunk that the Makefile's `UI_FILES`, a `COPY --from=ui`
-    line and `REQUIRED_PATHS` would all have to name. The library's import
-    escapes that because its specifier is a constant marked `@vite-ignore`.
+    `ui/vite.config.mjs` names the files the build emits, and the adapter has none
+    of its own: it is part of the entry. An analysable dynamic import becomes a
+    chunk that the Makefile's `UI_FILES`, a `COPY --from=ui` line and
+    `REQUIRED_PATHS` would all have to name. The library's import escapes that
+    because its specifier is a constant marked `@vite-ignore`.
     """
     dynamic = [(name, line.strip()) for name, text in modules.items()
                for line in code_lines(text) if re.search(r"\bimport\s*\(", line)]

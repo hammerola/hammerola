@@ -217,7 +217,7 @@ class Doors:
             ("read_catalogue",
              lambda _: {"base": {"shape": None, "mesh": None,
                                  "kind": "printable",
-                                 "color": None, "note": None}}),
+                                 "color": None, "material": None, "note": None}}),
         ):
             self.monkeypatch.setattr(build_module, name, value)
         if not real_numbers:
@@ -461,7 +461,7 @@ def test_the_shape_itself_is_outside_every_door(isolated_project):
                                node("cap", Refusing())])]
     parts_read = {key: {"shape": Refusing(), "mesh": None,
                         "kind": "printable",
-                        "color": None, "note": None}
+                        "color": None, "material": None, "note": None}
                   for key in ("lid", "cap")}
 
     with pytest.raises(ValueError):
@@ -494,7 +494,7 @@ def test_the_shape_that_the_gate_chokes_on_is_still_the_authors_fault(
     monkeypatch.setattr(build_module, "provenance", NO_NUMBERS)
     monkeypatch.setattr(build_module, "read_catalogue", lambda _: {
         key: {"shape": refusing(), "mesh": None, "kind": "printable",
-              "color": None, "note": None}
+              "color": None, "material": None, "note": None}
         for key in ("lid", "cap")})
     monkeypatch.setattr(build_module, "prepare_views", lambda views, cat: [
         view("print", [node("lid", refusing()), node("cap", refusing())])])
@@ -533,7 +533,7 @@ def test_a_bug_of_the_hubs_is_not_handed_to_the_author(doors, monkeypatch):
     monkeypatch.setattr(build_module, "provenance", NO_NUMBERS)
     monkeypatch.setattr(build_module, "read_catalogue", lambda _: {
         "lid": {"shape": None, "mesh": None, "kind": "printable",
-                "color": None, "note": None}})
+                "color": None, "material": None, "note": None}})
     monkeypatch.setattr(build_module, "prepare_views", lambda views, cat: [])
     monkeypatch.setattr(build_module, "check_print_layout", broken)
 

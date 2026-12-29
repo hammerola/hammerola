@@ -1,21 +1,25 @@
 /**
  * HAMMEROLA'S PATCH: what Studio (`Viewer.setStudio`) puts into a scene — a
- * studio room as the environment every face reflects, a light from the sky and
- * the ground, a key and a fill that turn with the camera, and a soft shadow on
- * the ground under the model.
+ * studio room for the parts to reflect and another for the metals, a light from
+ * the sky and the ground, a key and a fill that turn with the camera, and the
+ * shadows the key casts on the parts and on the ground under them.
  *
  * Not the library's own Studio mode (studio-manager.ts): that one swaps in
- * materials shared between parts, which loses a part's own transparency. This
- * one leaves the materials alone.
+ * materials shared between parts, which loses a part's own transparency. Here
+ * every part keeps its own materials; one with a surface of its own has it
+ * written onto them (ObjectGroup.setSurface).
  *
- * The values are those of https://seguar.github.io/rfsoc-pulse-array/#mech,
- * written for a three before r155: the light intensities are multiplied by π
- * into today's units — exactly, not through `scaleLight`, which rounds the
+ * The values are those of https://seguar.github.io/rfsoc-pulse-array/#mech, all
+ * but the metals' room with its blur and {@link KEY_RISE}, which are ours. They
+ * were written for a three before r155: the light intensities are multiplied by
+ * π into today's units — exactly, not through `scaleLight`, which rounds the
  * product to a whole number (the fill would come out 9 % dimmer, the sky 16 %
  * brighter).
  */
 import * as THREE from "three";
 import { deepDispose } from "../utils/utils.js";
+import type { NestedGroup } from "../scene/nestedgroup.js";
+import { StudioShadow } from "./studio-shadow.js";
 
 /** A light intensity of a three before r155, in today's units. */
 const legacy = (k: number): number => Math.PI * k;
@@ -31,81 +35,115 @@ export const STUDIO_EXPOSURE = 0.95;
 const KEY_DIRECTION = new THREE.Vector3(-0.35, 1, 0.75).normalize();
 const FILL_DIRECTION = new THREE.Vector3(-0.8, 0.4, -0.6).normalize();
 
-/** The blur the room is prefiltered with (`PMREMGenerator.fromScene`). */
+/**
+ * The sine of the lowest the key stands above the ground: 50 degrees, where it
+ * is for a camera level with the ground, so the shadow stays near the model.
+ */
+const KEY_RISE = 0.766;
+
+/** The blur the rooms are prefiltered with (`PMREMGenerator.fromScene`). */
 const ROOM_BLUR = 0.035;
+const METAL_ROOM_BLUR = 0.01;
 
-/** How much wider than the model's footprint its ground shadow is. */
-const GROUND_SPREAD = 1.3;
+const _axis = new THREE.Vector3();
+const _right = new THREE.Vector3();
+const _back = new THREE.Vector3();
+const _turn = new THREE.Matrix4();
 
-/** The ground shadow's opacity from its centre (0) to its rim (1). */
-const GROUND_STOPS: readonly [number, number][] = [
-  [0, 0.42],
-  [0.45, 0.26],
-  [0.75, 0.09],
-  [1, 0],
-];
-
-/** The side of the canvas the ground shadow is painted on, in pixels. */
-const GROUND_TEXTURE_SIZE = 256;
-
-/** A colour as bright as `k`, above 1 for the panels that light the room. */
+/** A grey as bright as `k`, above 1 for the panels that light a room. */
 const glow = (k: number): THREE.Color => new THREE.Color().setScalar(k);
 
 /**
- * The room, Y-up: grey walls, a darker floor, and four lit panels — the
- * ceiling, a soft box on the left, a dim one on the right and one in front.
+ * A lit rectangle in a room: its size, its place, its turns about X and Y, and
+ * its colours from the left edge to the right, spread evenly between.
  */
-function buildRoom(): THREE.Scene {
-  const room = new THREE.Scene();
-  const walls = new THREE.Mesh(
-    new THREE.BoxGeometry(10, 6, 10),
-    new THREE.MeshBasicMaterial({ color: 0x8a9096, side: THREE.BackSide }),
-  );
-  walls.position.y = 2;
-  room.add(walls);
+type Panel = [
+  width: number,
+  height: number,
+  place: [number, number, number],
+  turnX: number,
+  turnY: number,
+  ...colors: THREE.Color[],
+];
 
-  const panel = (
-    width: number,
-    height: number,
-    position: [number, number, number],
-    rotationX: number,
-    rotationY: number,
-    color: THREE.Color,
-  ): void => {
+const QUARTER = Math.PI / 2;
+
+/**
+ * The room the parts reflect, Y-up: grey walls, a darker floor, and four lit
+ * panels — the ceiling, a soft box on the left, a dim one on the right and one
+ * in front.
+ */
+const WALLS = new THREE.Color(0x8a9096);
+const PANELS: readonly Panel[] = [
+  [6, 4, [0, 4.9, 0], QUARTER, 0, glow(2.2), glow(2.2)],
+  [3, 3, [-4.9, 2.2, 1], 0, QUARTER, glow(1.4), glow(1.4)],
+  [3, 3, [4.9, 2.6, -1], 0, -QUARTER, glow(0.55), glow(0.55)],
+  [4, 2.5, [0, 2.2, 4.9], 0, Math.PI, glow(1.6), glow(1.6)],
+  [10, 10, [0, -0.95, 0], -QUARTER, 0, new THREE.Color(0x5b6168), new THREE.Color(0x5b6168)],
+];
+
+/**
+ * The room the metals reflect, the reader standing in front of it at +Z. A metal
+ * shows nothing but its room, and in the one above, evenly lit and bluish, it
+ * looks like plastic. Here bright strips stand on the dark, all of them grey.
+ *
+ * The strips are wide apart, as a brushed surface blurs them by some twenty
+ * degrees. What a flat face shows whole stays under 1: brighter, the tone
+ * mapping washes the colour out of gold and copper. Seen from above, as a model
+ * mostly is, its sides reflect the floor and its top the wall at the back.
+ */
+const METAL_WALLS = glow(0.08);
+const METAL_PANELS: readonly Panel[] = [
+  // The floor, with a strip for the sides turned left, right and to the reader.
+  [10, 10, [0, -0.95, 0], -QUARTER, 0, glow(0.12), glow(0.12)],
+  [3.6, 1.5, [-2.4, -0.94, 0.45], -QUARTER, 0, glow(0.6), glow(0.4)],
+  [3, 0.35, [2.2, -0.94, -0.5], -QUARTER, 0, glow(0.9), glow(0.9)],
+  [0.3, 3, [0.75, -0.94, 2.2], -QUARTER, 0, glow(0.8), glow(0.8)],
+  // The back, fading to the right, and the ceiling.
+  [8, 2.8, [0, 3, -4.9], 0, 0, glow(0.9), glow(0.4), glow(0.2)],
+  [6, 6, [0, 4.9, -1], QUARTER, 0, glow(1.8), glow(1)],
+  // Two strips on the left, one on the right, and the wall behind the reader,
+  // which a face turned straight to him reflects, with a soft box on it.
+  [2, 4.8, [-4.9, 1.5, 1.4], 0, QUARTER, glow(2), glow(2)],
+  [0.5, 4.8, [-4.9, 1.5, -2], 0, QUARTER, glow(2), glow(2)],
+  [0.8, 4.8, [4.9, 1.5, -0.5], 0, -QUARTER, glow(2.6), glow(2.6)],
+  [10, 6, [0, 2, 4.95], 0, Math.PI, glow(0.6), glow(0.3)],
+  [2, 3, [1.2, 2.2, 4.9], 0, Math.PI, glow(0.9), glow(0.9)],
+];
+
+function buildRoom(walls: THREE.Color, panels: readonly Panel[]): THREE.Scene {
+  const room = new THREE.Scene();
+  const box = new THREE.Mesh(
+    new THREE.BoxGeometry(10, 6, 10),
+    new THREE.MeshBasicMaterial({ color: walls, side: THREE.BackSide }),
+  );
+  box.position.y = 2;
+  room.add(box);
+  for (const [width, height, place, turnX, turnY, ...colors] of panels) {
+    const plane = new THREE.PlaneGeometry(width, height, colors.length - 1, 1);
+    // The upper row of corners, then the lower one.
+    const corners = [...colors, ...colors].flatMap((color) => color.toArray());
+    plane.setAttribute("color", new THREE.Float32BufferAttribute(corners, 3));
     const mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(width, height),
-      new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }),
+      plane,
+      new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }),
     );
-    mesh.position.set(...position);
-    mesh.rotation.set(rotationX, rotationY, 0);
+    mesh.position.set(...place);
+    mesh.rotation.set(turnX, turnY, 0);
     room.add(mesh);
-  };
-  panel(6, 4, [0, 4.9, 0], Math.PI / 2, 0, glow(2.2));
-  panel(3, 3, [-4.9, 2.2, 1], 0, Math.PI / 2, glow(1.4));
-  panel(3, 3, [4.9, 2.6, -1], 0, -Math.PI / 2, glow(0.55));
-  panel(4, 2.5, [0, 2.2, 4.9], 0, Math.PI, glow(1.6));
-  panel(10, 10, [0, -0.95, 0], -Math.PI / 2, 0, new THREE.Color(0x5b6168));
+  }
   return room;
 }
 
-/** The ground shadow: black, its opacity falling off from the centre by `GROUND_STOPS`. */
-function groundTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = GROUND_TEXTURE_SIZE;
-  canvas.height = GROUND_TEXTURE_SIZE;
-  const context = canvas.getContext("2d")!;
-  const r = GROUND_TEXTURE_SIZE / 2;
-  const gradient = context.createRadialGradient(r, r, 0, r, r, r);
-  for (const [stop, alpha] of GROUND_STOPS) {
-    gradient.addColorStop(stop, `rgba(0,0,0,${alpha})`);
-  }
-  context.fillStyle = gradient;
-  context.fillRect(0, 0, GROUND_TEXTURE_SIZE, GROUND_TEXTURE_SIZE);
-  return new THREE.CanvasTexture(canvas);
+/** What the metals reflect: the room, prefiltered, and how it is turned. */
+export interface MetalRoom {
+  texture: THREE.Texture;
+  /** Turned with the camera (`StudioLook.aim`), so one object for all of them. */
+  rotation: THREE.Euler;
 }
 
 /**
- * The lights, the room and the ground shadow, built once per Viewer and moved
+ * The lights, the rooms and the ground, built once per Viewer and moved
  * from scene to scene: `attach` puts them into a scene, `detach` takes them out
  * before the scene is disposed, so they outlive it.
  */
@@ -117,41 +155,40 @@ class StudioLook {
   );
   private readonly _key = new THREE.DirectionalLight(0xffffff, legacy(1.1));
   private readonly _fill = new THREE.DirectionalLight(0xffffff, legacy(0.35));
-  private readonly _groundTexture = groundTexture();
-  private readonly _ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(1, 1),
-    new THREE.MeshBasicMaterial({
-      map: this._groundTexture,
-      transparent: true,
-      depthWrite: false,
-      toneMapped: false,
-    }),
-  );
-  /** The room prefiltered for the renderer, made on the first `attach`. */
+  private readonly _shadow = new StudioShadow(this._key);
+  /** The model the shadows are of. */
+  private _parts: NestedGroup | null = null;
+  private _upIsZ = true;
+  /** The rooms prefiltered for the renderer, made on the first `attach`. */
   private _environment: THREE.WebGLRenderTarget | null = null;
-
-  constructor() {
-    // Scenery: no ray finds it, so no tool or menu takes it for a part.
-    this._ground.raycast = () => {};
-  }
+  private _metalEnvironment: THREE.WebGLRenderTarget | null = null;
+  private readonly _metalTurn = new THREE.Euler();
 
   /**
    * Put the look into `scene`: the room as its environment, the lights, and
-   * the ground shadow under `box` (the parts), at its lowest point along the
-   * up axis and `GROUND_SPREAD` times its footprint.
+   * the ground under `parts`.
    */
   attach(
     scene: THREE.Scene,
     renderer: THREE.WebGLRenderer,
-    box: THREE.Box3,
+    parts: NestedGroup,
     upIsZ: boolean,
   ): void {
     if (this._environment === null) {
-      const room = buildRoom();
       const generator = new THREE.PMREMGenerator(renderer);
-      this._environment = generator.fromScene(room, ROOM_BLUR);
+      const prefiltered = (
+        walls: THREE.Color,
+        panels: readonly Panel[],
+        blur: number,
+      ): THREE.WebGLRenderTarget => {
+        const room = buildRoom(walls, panels);
+        const target = generator.fromScene(room, blur);
+        deepDispose(room);
+        return target;
+      };
+      this._environment = prefiltered(WALLS, PANELS, ROOM_BLUR);
+      this._metalEnvironment = prefiltered(METAL_WALLS, METAL_PANELS, METAL_ROOM_BLUR);
       generator.dispose();
-      deepDispose(room);
     }
     scene.environment = this._environment.texture;
     // The room is built Y-up; for a Z-up scene its ceiling is turned to +Z.
@@ -159,40 +196,61 @@ class StudioLook {
     // The sky's colour comes from the up axis, the ground's from below.
     this._sky.position.set(0, upIsZ ? 0 : 1, upIsZ ? 1 : 0);
 
-    const size = box.getSize(new THREE.Vector3());
-    const centre = box.getCenter(new THREE.Vector3());
-    if (upIsZ) {
-      this._ground.rotation.set(0, 0, 0);
-      this._ground.position.set(centre.x, centre.y, box.min.z);
-      this._ground.scale.set(size.x * GROUND_SPREAD, size.y * GROUND_SPREAD, 1);
-    } else {
-      // The plane faces +Z as built; laid down it faces +Y, its height along -Z.
-      this._ground.rotation.set(-Math.PI / 2, 0, 0);
-      this._ground.position.set(centre.x, box.min.y, centre.z);
-      this._ground.scale.set(size.x * GROUND_SPREAD, size.z * GROUND_SPREAD, 1);
-    }
+    this._parts = parts;
+    this._upIsZ = upIsZ;
+    scene.add(this._sky, this._key, this._fill, this._shadow.ground);
+  }
 
-    scene.add(this._sky, this._key, this._fill, this._ground);
+  /** The room for `ObjectGroup.setSurface`, there from the first `attach` on. */
+  get metalRoom(): MetalRoom {
+    return { texture: this._metalEnvironment!.texture, rotation: this._metalTurn };
   }
 
   /** Take the look out of `scene`, which is left as a fresh scene is. */
   detach(scene: THREE.Scene): void {
     scene.environment = null;
     scene.environmentRotation.set(0, 0, 0);
-    scene.remove(this._sky, this._key, this._fill, this._ground);
+    scene.remove(this._sky, this._key, this._fill, this._shadow.ground);
+    this._shadow.release(this._parts!);
+    this._parts = null;
   }
 
-  /** Turn the key and the fill with `camera`; their targets stay at the origin. */
-  aim(camera: THREE.Camera): void {
-    this._key.position.copy(KEY_DIRECTION).applyQuaternion(camera.quaternion);
+  /**
+   * Turn the key and the fill with `camera`, their targets staying at the
+   * origin, and the metals' room about the up axis; fit the key's shadow to the
+   * parts as they stand.
+   * @param level - the height of the ground, null for under the lowest part.
+   */
+  aim(camera: THREE.Camera, level: number | null = null): void {
+    const { position } = this._key;
+    position.copy(KEY_DIRECTION).applyQuaternion(camera.quaternion);
     this._fill.position.copy(FILL_DIRECTION).applyQuaternion(camera.quaternion);
+
+    // Under the ground there is no shadow on it to keep near, and the underside
+    // is lit by the key where it stands: the limit is let down as the camera
+    // turns up, over some 30 degrees so that the light does not jump.
+    const up = this._upIsZ ? 2 : 1;
+    const looksUp = -_axis.set(0, 0, 1).applyQuaternion(camera.quaternion).getComponent(up);
+    const least = KEY_RISE * THREE.MathUtils.clamp(1 - 4 * looksUp, -1, 1);
+    if (position.getComponent(up) < least) {
+      position
+        .setComponent(up, 0)
+        .setLength(Math.sqrt(1 - least * least))
+        .setComponent(up, least);
+    }
+
+    _right.set(1, 0, 0).applyQuaternion(camera.quaternion).setComponent(up, 0).normalize();
+    _axis.set(0, 0, 0).setComponent(up, 1);
+    _turn.makeBasis(_right, _axis, _back.crossVectors(_right, _axis));
+    this._metalTurn.setFromRotationMatrix(_turn);
+
+    this._shadow.fit(this._parts!, this._upIsZ, level);
   }
 
   dispose(): void {
     this._environment?.dispose();
-    this._ground.geometry.dispose();
-    this._ground.material.dispose();
-    this._groundTexture.dispose();
+    this._metalEnvironment?.dispose();
+    this._shadow.dispose();
   }
 }
 

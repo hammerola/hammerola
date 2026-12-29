@@ -24,7 +24,7 @@ PYTEST := $(PY) -m pytest
 # A new output needs a name here, a COPY line in the Dockerfile and a row in
 # REQUIRED_PATHS.
 UI_OUT   := static/_v
-UI_FILES := hammerola.js hammerola-editor.js hammerola-overlaps-worker.js hammerola-overlaps.wasm
+UI_FILES := hammerola.js hammerola-editor.js hammerola-render.js hammerola-overlaps-worker.js hammerola-overlaps.wasm
 
 # The viewer library's outputs, published into the same directory by the same rules.
 # three is outside the viewer bundle (`external: three`), so the page shares one
@@ -232,13 +232,9 @@ ui/node_modules/.package-lock.json: ui/package.json $(wildcard ui/package-lock.j
 	cd ui && if [ -f package-lock.json ]; then npm ci; else npm install; fi
 
 # The same sentinel arrangement for the vendored library.
-# `--legacy-peer-deps` is required: `postprocessing@6.39.0` declares a peer range of
-# `>= 0.168.0 < 0.184.0` while the library pins `three@0.184.0`, and npm refuses that
-# outright. The lockfile still pins every version.
 viewer/node_modules/.package-lock.json: viewer/package.json $(wildcard viewer/package-lock.json)
 	@$(REQUIRE_NPM)
-	cd viewer && if [ -f package-lock.json ]; then npm ci --legacy-peer-deps; \
-		else npm install --legacy-peer-deps; fi
+	cd viewer && if [ -f package-lock.json ]; then npm ci; else npm install; fi
 
 # And for the KiCad viewer, whose one package.json and lockfile stand at the root of
 # ecad-viewer/.
@@ -383,6 +379,13 @@ ui-fixture: install ## Regenerate the JS test fixture with the real exporter
 .PHONY: ui-fixture-data
 ui-fixture-data: install ## ...and publish it into data/ as a build `make run` can serve
 	$(PY) ui/tests/fixtures/make_fixture.py --data data
+
+# What a `.clip` file means, as clip.py of the skill computes it, for the two readers of
+# the format to be held to: run after a change of the meaning, then make ui/src/clip.js
+# follow. Standard library alone, so it needs no dependency installed.
+.PHONY: clip-cases
+clip-cases: venv ## Regenerate the cases ui/src/clip.js and clip.py are both held to
+	$(PY) ui/tests/fixtures/make_clip_cases.py
 
 # --- Housekeeping ------------------------------------------------------------
 .PHONY: clean

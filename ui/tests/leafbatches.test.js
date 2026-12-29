@@ -27,6 +27,7 @@ function library() {
   return new Function('THREE', 'disposeGeometry', 'gpuTracker', `
 ${cut('function isObjectGroup(')}
 ${cut('const COMPONENT_ID_ATTRIBUTE = ', 'function applyComponentIds(')}
+${SOURCE.match(/^const GRAIN_ATTRIBUTE = .*$/m)[0]}
 ${cut('var Role;', 'class LeafBatches {')}
 return { LeafBatches, applyComponentIds };`)(THREE, disposeGeometry, { trackGeometry: (geometry) => geometry })
 }
@@ -175,6 +176,44 @@ describe('leaves that look alike', () => {
     })
   }
 
+  it('are one object with a material of their own too, unless their grain or coat differs', () => {
+    // As nestedgroup.ts makes a leaf with a material and grain.
+    const grained = (at) => {
+      const l = leaf('red', at)
+      const material = new THREE.MeshPhysicalMaterial({ color: 'red', transparent: true })
+      material.userData = { surface: true,
+        grain: { depth: { value: 0 }, period: { value: new THREE.Vector3(1, 1, 1) } } }
+      l.front.material = material
+      l.front.geometry.setAttribute('grainPosition', l.front.geometry.getAttribute('position'))
+      return l
+    }
+    const pair = [grained([5, 0, 0]), grained([0, 7, 0])]
+    const s = stage(...pair)
+    const front = s.frame().objects.find((o) => o.material.isMeshPhysicalMaterial)
+    expect(corners(front)).toEqual([...triangleAt([5, 0, 0]), ...triangleAt([0, 7, 0])])
+    // The grain stays in each leaf's own frame.
+    expect([...front.geometry.getAttribute('grainPosition').array])
+      .toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0])
+
+    const fronts = () => s.frame().objects.filter((o) => o.material.isMeshPhysicalMaterial)
+    for (const [change, undo] of [
+      [(m) => { m.userData.grain.depth.value = 0.1 }, (m) => { m.userData.grain.depth.value = 0 }],
+      [(m) => { m.userData.grain.period.value.x = 40 }, (m) => { m.userData.grain.period.value.x = 1 }],
+      [(m) => { m.clearcoat = 1 }, (m) => { m.clearcoat = 0 }],
+    ]) {
+      change(pair[1].front.material)
+      expect(fronts()).toHaveLength(2)
+      undo(pair[1].front.material)
+      expect(fronts()).toHaveLength(1)
+    }
+  })
+
+  it('leave a physical material that is no leaf\'s own look to be drawn alone', () => {
+    const pair = [leaf('red'), leaf('red')]
+    for (const l of pair) l.front.material = new THREE.MeshPhysicalMaterial({ color: 'red', transparent: true })
+    expect(stage(...pair).frame().objects).toEqual(expect.arrayContaining([pair[0].front, pair[1].front]))
+  })
+
   it('part by how translucent they are', () => {
     const pair = [leaf('red'), leaf('red')]
     for (const l of pair) l.front.material.opacity = 0.5
@@ -207,6 +246,17 @@ describe('leaves that look alike', () => {
     expect(corners(linesOf(s.frame())[0], 'instanceStart')).toEqual([[0, 0, 5], [0, 0, 5]])
     pair[1].edges.onBeforeRender = () => {}
     expect(linesOf(s.frame())).toHaveLength(2)
+  })
+
+  it('cast and take shadows as the leaves do, a see-through one by its opacity', () => {
+    const pair = [leaf('red'), leaf('red')]
+    const caster = new THREE.MeshDepthMaterial({ opacity: 0.5 })
+    for (const { front } of pair) {
+      front.material.opacity = 0.5
+      Object.assign(front, { castShadow: true, receiveShadow: true, customDepthMaterial: caster })
+    }
+    const { castShadow, receiveShadow, customDepthMaterial } = frontOf(stage(...pair).frame())
+    expect([castShadow, receiveShadow, customDepthMaterial]).toEqual([true, true, caster])
   })
 
   it('part by the width of a line and the size of a point', () => {

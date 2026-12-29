@@ -418,17 +418,20 @@ def checks():
 Beside `project.json`, which `hammerola create` writes, that file is the whole
 project. Four things about it are worth knowing before writing the second one:
 
-* **A catalogue entry needs `shape` and `kind`; `color`, `note` and `export`
-  are optional.** `kind` is `printable`, `hardware` or `mock` — what you print,
+* **A catalogue entry needs `shape` and `kind`; `color`, `material`, `note` and
+  `export` are optional.** `kind` is `printable`, `hardware` or `mock` — what you print,
   what you buy, what is only there so the picture makes sense — and it has no
   default, deliberately: defaulting to `printable` would export a mock of a
   bought bearing and put download buttons under it. A bought part whose model
   is wanted elsewhere (a module's 3D model in KiCad) takes `"export": True` and
-  is published as `<key>.step` with a download button. An entry that names no
-  colour is painted by its kind, so the picture says by itself what goes on the
-  bed and what was bought. A VIEW HOLDS NO GEOMETRY, AND HAS ONE DOOR:
-  `"plate"` is the part as the catalogue has it, `{"part": "plate", "at": <a
-  cq.Location>}` is the same part placed, and `alpha` goes there too — while
+  is published as `<key>.step` with a download button. A sticker or a printed
+  panel is a `mock` with a PNG and its size in millimetres in place of `shape`:
+  `{"image": "labels/front.png", "size": (90, 50), "kind": "mock"}`, placed on a
+  face like any part. An entry that names no colour is painted by its kind, so
+  the picture says by itself what goes on the bed and what was bought.
+  A VIEW HOLDS NO GEOMETRY, AND HAS ONE DOOR: `"plate"` is the part as the
+  catalogue has it, `{"part": "plate", "at": <a cq.Location>}` is the same part
+  placed, and `alpha` goes there too — while
   `{"part": "strap", "shape": bent, "deformed": "clamped round the pipe"}` is
   the one way a shape reaches a view at all, for a part that really is a
   different shape in place. The reason is required and is printed into the
@@ -498,8 +501,9 @@ a picture, HTML and SVG are shown as they are; a CSV is drawn as a table, its
 first row the header, split on whichever of comma, semicolon or tab that row
 holds most and read as windows-1251 when it is not UTF-8, and any other text file — `.txt`, `.tsv`, `.json`, `.xml`,
 `.yaml`, `.yml`, `.toml`, `.ini`, `.log` — as its text, in monospace;
-`.kicad_sch`, `.kicad_pcb`, `.glb` and `.zip` are the board, below. A file of
-any other extension — a supplier's STEP, a firmware image — is a plain file:
+`.kicad_sch`, `.kicad_pcb`, `.glb` and `.zip` are the board, below; a `.clip`
+is an assembly video described in a text file, which the page plays on the
+model. A file of any other extension — a supplier's STEP, a firmware image — is a plain file:
 choosing it shows its name, extension and size instead of drawing it. A
 `.dxf` is a plain file with a picture: the hub draws an SVG of it when the push
 is checked, publishes it at `<path>.svg`, and the page shows that picture above

@@ -12,10 +12,12 @@ is the project's code.
     `optimize` with Draco, the Node.js tool the Dockerfile's `gltf` stage
     installs; `flatten=False` keeps the view's groups as named nodes.
 
-No module-level import of the CAD kernel or numpy, as in the rest of the
+No module-level import of the CAD kernel, numpy or Pillow, as in the rest of the
 package (src/cadbuild/__init__.py).
 """
 
+import base64
+import io
 import json
 from pathlib import Path
 import struct
@@ -25,6 +27,7 @@ from types import SimpleNamespace
 
 from .artifacts import ASSEMBLED_VIEW_ID
 from .errors import BuildError
+from .palette import PICTURE_LIFT_MM
 from .parts import read_catalogue
 from .views import export_views, prepare_views
 
@@ -47,7 +50,8 @@ GLTF_TRANSFORM = "/opt/gltf/node_modules/@gltf-transform/cli/bin/cli.js"
 NODE_FLAGS = ("--disable-wasm-trap-handler", "--wasm-max-mem-pages=6144")
 
 # What `optimize` is told after its two paths: Draco and no texture pass (a
-# view has none); then the simplification's error, `compress`'s argument.
+# picture stays the author's PNG); then the simplification's error, `compress`'s
+# argument.
 OPTIMIZE_OPTIONS = ("--compress", "draco", "--texture-compress", "false")
 
 # The simplification's error by default, as a share of the mesh's extent.
@@ -79,6 +83,10 @@ UNSIGNED_INT = 5125
 # The largest value of each index type is reserved (glTF 2.0, 3.7.2.1), so a
 # mesh with this many vertices or more needs 32-bit indices.
 UNSIGNED_SHORT_RESERVED = 0xFFFF
+# How a picture is sampled: mipmaps with both filters linear, and its edge
+# pixels held at its edge rather than wrapped from the opposite one.
+PICTURE_SAMPLER = {"magFilter": 9729, "minFilter": 9987,
+                   "wrapS": 33071, "wrapT": 33071}
 
 
 class Hub:
@@ -108,7 +116,10 @@ class Hub:
         `optimize` flattens the node tree and joins its meshes, one a material
         for the whole model. `flatten=False` keeps the view's groups as nodes of
         their own, with their names, and joins only the meshes of one group:
-        a page that hides or shows a group finds it by its name."""
+        a page that hides or shows a group finds it by its name. Of five or
+        more materials its `palette` step merges the ones that differ in colour,
+        metalness and roughness alone; all of them lose their names then, and
+        the merged ones their separate grain."""
         with tempfile.TemporaryDirectory() as scratch:
             source = Path(scratch) / "in.glb"
             target = Path(scratch) / "out.glb"
@@ -132,9 +143,17 @@ def document_glb(document):
 
     The document's tree is the node tree, with the names the viewer's tree
     shows: a group is a node with its `loc` and children, a leaf a node with
-    its `loc` and one mesh, and three.js composes them as the viewer does. One
-    material per colour and alpha, double-sided as the viewer draws every part,
-    and blended under alpha 1, as the viewer blends it.
+    its `loc` and one mesh, and three.js composes them as the viewer does. A
+    leaf with a material takes the colour and factors of its entry in the
+    document's `materials`, and its grain, which glTF has no word for, goes in
+    the material's `extras`; any other leaf takes its own colour. One material
+    per such entry or colour, and alpha, double-sided as the viewer draws every
+    part, and blended under alpha 1, as the viewer blends it.
+
+    A picture (a leaf's `texture`) is a material of its own, with the PNG as its
+    base colour and its transparent areas cut out. It faces one way, like the
+    sheet the viewer draws, and stands PICTURE_LIFT_MM off its face, which
+    nothing else here would keep it from flickering with.
 
     Millimetres become metres in the vertices and translations themselves, so
     the root above the document only turns Z-up into Y-up. A leaf without
@@ -143,10 +162,14 @@ def document_glb(document):
     `at`, `edges`, `joint`, `bb` and the rest) is not read.
     """
     import numpy as np
+    from PIL import Image
 
     blob = bytearray()
     buffer_views, accessors, meshes, nodes, materials = [], [], [], [], []
     material_of = {}
+    images, textures, texture_of = [], [], {}
+    surfaces = document.get("materials") or {}
+    extensions = set()
 
     def accessor(array, target, component, kind, **bounds):
         # Every view starts on a four-byte boundary, as floats and uint32 need.
@@ -159,18 +182,71 @@ def document_glb(document):
                           "type": kind, **bounds})
         return len(accessors) - 1
 
-    def material(color, alpha):
-        if (color, alpha) not in material_of:
-            entry = {"name": color, "doubleSided": True,
+    def pictured(picture):
+        """`(texture index, whether any of it is transparent)` of a picture."""
+        data = picture["image"]["data"]
+        if data not in texture_of:
+            png = base64.b64decode(data)
+            blob.extend(bytes(-len(blob) % 4))
+            buffer_views.append({"buffer": 0, "byteOffset": len(blob),
+                                 "byteLength": len(png)})
+            blob.extend(png)
+            images.append({"bufferView": len(buffer_views) - 1,
+                           "mimeType": "image/png"})
+            textures.append({"sampler": 0, "source": len(images) - 1})
+            with Image.open(io.BytesIO(png)) as opened:
+                lowest, _ = opened.convert("RGBA").getchannel("A").getextrema()
+            texture_of[data] = len(textures) - 1, lowest < 255
+        return texture_of[data]
+
+    def picture_material(part):
+        texture, holed = pictured(part["texture"])
+        known = (texture, part["alpha"])
+        if known not in material_of:
+            entry = {"name": part["key"], "doubleSided": False,
                      "pbrMetallicRoughness": {
-                         "baseColorFactor": [_linear(int(color[i:i + 2], 16))
-                                             for i in (1, 3, 5)] + [alpha],
+                         "baseColorTexture": {"index": texture},
+                         "baseColorFactor": [1.0, 1.0, 1.0, part["alpha"]],
                          "metallicFactor": 0.0, "roughnessFactor": 0.6}}
+            if part["alpha"] < 1.0:
+                entry["alphaMode"] = "BLEND"
+            elif holed:
+                entry["alphaMode"] = "MASK"
+            materials.append(entry)
+            material_of[known] = len(materials) - 1
+        return material_of[known]
+
+    def material(color, alpha, ident):
+        name = ident or color
+        if (name, alpha) not in material_of:
+            surface = surfaces[ident] if ident else {"color": color}
+            entry = {"name": name, "doubleSided": True,
+                     "pbrMetallicRoughness": {
+                         "baseColorFactor": [
+                             _linear(int(surface["color"][i:i + 2], 16))
+                             for i in (1, 3, 5)] + [alpha],
+                         "metallicFactor": surface.get("metalness", 0.0),
+                         "roughnessFactor": surface.get("roughness", 0.6)}}
             if alpha < 1.0:
                 entry["alphaMode"] = "BLEND"
+            used = {}
+            if "clearcoat" in surface:
+                used["KHR_materials_clearcoat"] = {
+                    "clearcoatFactor": surface["clearcoat"],
+                    "clearcoatRoughnessFactor": surface["clearcoatRoughness"]}
+            if "transmission" in surface:
+                used["KHR_materials_transmission"] = {
+                    "transmissionFactor": surface["transmission"]}
+            if "ior" in surface:
+                used["KHR_materials_ior"] = {"ior": surface["ior"]}
+            if used:
+                entry["extensions"] = used
+                extensions.update(used)
+            if "grain" in surface:
+                entry["extras"] = {"grain": surface["grain"]}
             materials.append(entry)
-            material_of[(color, alpha)] = len(materials) - 1
-        return material_of[(color, alpha)]
+            material_of[(name, alpha)] = len(materials) - 1
+        return material_of[(name, alpha)]
 
     def placed(node, loc):
         shift, turn = loc
@@ -185,10 +261,14 @@ def document_glb(document):
         shape = part["shape"]
         if not shape.get("triangles"):
             return None
+        picture = part.get("texture")
+        places = np.asarray(shape["vertices"], dtype=np.float64).reshape(-1, 3)
+        if picture is not None:
+            places = places + PICTURE_LIFT_MM * np.reshape(shape["normals"],
+                                                           (-1, 3))
         # float32 before min and max are taken, so the bounds glTF requires are
         # the values in the buffer rather than their float64 originals.
-        positions = (np.asarray(shape["vertices"], dtype=np.float64)
-                     .reshape(-1, 3) * METRES_PER_MM).astype("<f4")
+        positions = (places * METRES_PER_MM).astype("<f4")
         attributes = {"POSITION": accessor(
             positions, ARRAY_BUFFER, FLOAT, "VEC3",
             min=positions.min(axis=0).tolist(),
@@ -197,6 +277,12 @@ def document_glb(document):
         if normals.size == positions.size:
             attributes["NORMAL"] = accessor(normals.reshape(-1, 3), ARRAY_BUFFER,
                                             FLOAT, "VEC3")
+        if picture is not None:
+            # glTF counts v from the top of the picture, the document from the
+            # bottom.
+            uvs = np.reshape(shape["uvs"], (-1, 2)) * [1, -1] + [0, 1]
+            attributes["TEXCOORD_0"] = accessor(uvs.astype("<f4"), ARRAY_BUFFER,
+                                                FLOAT, "VEC2")
         indices = np.asarray(shape["triangles"], dtype="<u4")
         if indices.max() < UNSIGNED_SHORT_RESERVED:
             index = accessor(indices.astype("<u2"), ELEMENT_ARRAY_BUFFER,
@@ -206,7 +292,9 @@ def document_glb(document):
                              "SCALAR")
         meshes.append({"name": part["name"], "primitives": [{
             "attributes": attributes, "indices": index,
-            "material": material(part["color"], part["alpha"])}]})
+            "material": material(part["color"], part["alpha"],
+                                 part.get("material")) if picture is None
+                        else picture_material(part)}]})
         return placed({"name": part["name"], "mesh": len(meshes) - 1},
                       part["loc"])
 
@@ -223,8 +311,12 @@ def document_glb(document):
 
     top = group(document)
     nodes.append({"name": "root", "rotation": Z_UP_TO_Y_UP, "children": [top]})
+    declared = {"extensionsUsed": sorted(extensions)} if extensions else {}
+    if textures:
+        declared.update(samplers=[PICTURE_SAMPLER], images=images,
+                        textures=textures)
     return pack_glb({
-        "asset": {"version": "2.0", "generator": "hammerola"},
+        "asset": {"version": "2.0", "generator": "hammerola"}, **declared,
         "scene": 0, "scenes": [{"nodes": [len(nodes) - 1]}],
         "nodes": nodes, "meshes": meshes, "materials": materials,
         "accessors": accessors, "bufferViews": buffer_views,

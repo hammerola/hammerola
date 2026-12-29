@@ -9,7 +9,9 @@ the hub's KiCad sidecar for a board's exports.
 What a model.py must define:
 
     parts()       -> {key: {"shape": Workplane, "kind": "printable"|"hardware"
-                            |"mock", "color"?, "note"?, "export"?}}
+                            |"mock", "color"?, "material"?, "note"?,
+                            "export"?}}; instead of "shape", "mesh": a
+                     trimesh, or "image": the path of a PNG, with its "size"
     views()       -> [{"id", "name"?, "parts": [<references into parts()>], ...}]
     checks()      optional, and run after the geometry gate
 

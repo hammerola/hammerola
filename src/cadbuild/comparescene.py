@@ -120,7 +120,9 @@ def build_scene(document_a, document_b, diffs, *, view_id):
     What is compared is the view, as in `report`. A part both views show is
     compared piece by piece from `diffs`; a part only one shows is difference
     geometry in its entirety and is drawn from its own leaf (`_whole`); a STEP
-    measurement of such a part is not drawn.
+    measurement of such a part is not drawn. A picture that changed has no
+    pieces to draw either: the old one is drawn whole as removed and the new one
+    as added.
 
     The result is one root group with exactly four children, in this order:
     revision A, revision B, the material removed, the material added.
@@ -131,7 +133,10 @@ def build_scene(document_a, document_b, diffs, *, view_id):
 
     # What both views show, by `report`'s rule. Every place is either compared
     # or drawn whole, so no leaf gets two nodes on one path.
-    common = _shown(document_a, view_id) & _shown(document_b, view_id)
+    pictures_a, pictures_b = _pictures(document_a), _pictures(document_b)
+    common = {key for key in (_shown(document_a, view_id)
+                              & _shown(document_b, view_id))
+              if pictures_a.get(key) == pictures_b.get(key)}
 
     # Each side is placed by its own revision's document: removed material
     # stands where A shows the part, added where B does.
@@ -207,7 +212,10 @@ def report(diffs, document_a, document_b, *, view_id, refused, covered):
     (`sorted(set(old) | set(new))`); the browser's stable sort keeps it within
     each half of its list.
 
-    A key both views show is `unchanged` only if the walk covered it and
+    A picture is compared here, by what the two documents carry: its PNG and its
+    size. `changed` has no volume on such a row.
+
+    Any other key both views show is `unchanged` only if the walk covered it and
     neither map holds it (equal bytes, or a fuse that found nothing or only
     slivers). An uncovered key is `not compared` with its reason
     (`_uncovered_line`): `unchanged` comes from membership, never absence. A
@@ -221,12 +229,16 @@ def report(diffs, document_a, document_b, *, view_id, refused, covered):
     revision's metrics.json, for the text half (`buildproc.comparechild`).
     """
     in_a, in_b = _shown(document_a, view_id), _shown(document_b, view_id)
+    pictures_a, pictures_b = _pictures(document_a), _pictures(document_b)
     parts = []
     for key in sorted(in_a | in_b):
         if key not in in_a:
             parts.append(_line(key, "new"))
         elif key not in in_b:
             parts.append(_line(key, "removed"))
+        elif key in pictures_a or key in pictures_b:
+            same = pictures_a.get(key) == pictures_b.get(key)
+            parts.append(_line(key, "unchanged" if same else "changed"))
         elif key in refused:
             parts.append(_refused_line(key, refused[key]))
         elif key not in covered:
@@ -330,6 +342,14 @@ def _gather(node, keys, view_id):
     keys.add(_demanded(node, "key", node.get("id"), view_id))
 
 
+def _pictures(node):
+    """`{catalogue key: its picture}`, for the parts of a view that are one."""
+    if "parts" in node:
+        return {key: picture for child in node["parts"]
+                for key, picture in _pictures(child).items()}
+    return {node["key"]: node["texture"]} if node.get("texture") else {}
+
+
 def _revision(document, name, root_id, view_id):
     """The revision's whole document, re-rooted under the scene and toned down.
 
@@ -370,6 +390,9 @@ def _toned(node, name, parent_id, view_id, places):
 
     copy["color"] = SHELL_COLOR
     copy["alpha"] = SHELL_ALPHA
+    # A colour is what this scene says with, so a picture is drawn as the plain
+    # rectangle it lies on.
+    copy["texture"] = None
     # The leaf goes on the place beside its `at`: for a part only this revision
     # has, it is the difference geometry itself. `_whole` copies it again
     # before recolouring, so the shell stays neutral. `at` is read, not
@@ -460,8 +483,9 @@ def _planned(places, diffs, common, side, group_name, color, view_id):
 
 
 def _whole(places, common, color):
-    """Every part this view shows and the other revision's does not, drawn entire.
+    """Every part this view shows and the other's does not, drawn entire.
 
+    A picture that is another one there is such a part too (`build_scene`).
     A part only one view shows appeared or went entirely. Without this it
     would look like an untouched neutral shell while `report` calls it `new`
     or `removed`. A STEP measurement of it is not drawn (`_planned` skips

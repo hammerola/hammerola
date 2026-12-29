@@ -670,6 +670,19 @@ export interface MaterialAppearance {
   unlit?: boolean;
   /** Render both sides of faces (THREE.DoubleSide) */
   doubleSided?: boolean;
+
+  // HAMMEROLA'S PATCH: the relief of the surface (rendering/grain.ts).
+  grain?: SurfaceGrain;
+}
+
+/**
+ * HAMMEROLA'S PATCH: the grain of a surface, its period `size` and height
+ * `depth` in millimetres of the part.
+ */
+export interface SurfaceGrain {
+  type: "noise" | "brushed";
+  size: number;
+  depth: number;
 }
 
 // =============================================================================
@@ -751,7 +764,10 @@ export interface StudioOptions {
 // Shape & Texture Types
 // =============================================================================
 
-/** Encoded texture */
+/**
+ * The picture on a part, laid by the `uvs` of its shape: base64 of the file, and
+ * the size it is printed at (HAMMEROLA'S PATCH: `viewer/src/rendering/picture.ts`).
+ */
 export interface Texture {
   height: number;
   width: number;

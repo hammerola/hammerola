@@ -13,7 +13,8 @@
 //     dist/hammerola-overlaps.wasm -- the geometry kernel (`manifold-3d`) that
 //                                   worker loads from beside itself
 //
-// and nothing else. No index.html (the hub renders templates/build.html and
+// and nothing else: dist/hammerola-render.js beside them is the build of
+// vite.render.config.mjs. No index.html (the hub renders templates/build.html and
 // loads the entry with a <script type="module">), no other chunk (nothing else
 // is imported dynamically), no CSS asset (nothing imports a stylesheet).
 //
@@ -29,8 +30,17 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
+// The Render button's file is that other build's: this one leaves the import of
+// it (src/RenderPicture.jsx) as the address the hub serves it at.
+const render = {
+  name: 'render-apart',
+  apply: 'build',
+  resolveId: (source) => (source === './render/render.js'
+    ? { id: '/_v/hammerola-render.js', external: 'absolute' } : null),
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), render],
 
   // The hub serves this bundle from /_v/, so any URL vite bakes into the output
   // -- a dynamic import, a font referenced from a stylesheet -- has to resolve

@@ -3,7 +3,7 @@
 //
 // The file is made in the browser, out of the faces the viewer draws, so the hub
 // and the build do not change and a revision built before this has it too. It
-// is written by three's own exporter (static/_v/USDZExporter.js, three r184),
+// is written by three's own exporter (static/_v/USDZExporter.js, three r187),
 // imported by URL as the board's loader is (board3d.js) and only when it is
 // first asked for. The exporter imports three and the fflate it zips with from
 // beside itself (static/_v/PROVENANCE.md), so the parts handed over here are of
@@ -93,11 +93,12 @@ export function arPlacement(size) {
  * only reads, stands where the front stands in the model's frame (its world
  * matrix: the view's placement and the reader's Move), and is painted with a
  * MeshStandardMaterial of the front's colour, opacity (a ghosted part as faint
- * as on screen), metalness and roughness. The copies hang under a group scaled
- * by `MM` and turned −90° about X, which takes the model's +Z to USDZ's +Y, and
- * that group under the root returned: the exporter writes no transform for the
- * object it is given. The group is then shifted so the model's lowest point is
- * at y = 0 and its middle over the origin: the file is anchored to a
+ * as on screen), metalness and roughness, and with the front's picture where it
+ * has one, cut out along its transparent areas. The copies hang under a group
+ * scaled by `MM` and turned −90° about X, which takes the model's +Z to USDZ's
+ * +Y, and that group under the root returned: the exporter writes no transform
+ * for the object it is given. The group is then shifted so the model's lowest
+ * point is at y = 0 and its middle over the origin: the file is anchored to a
  * horizontal plane (the exporter's `preliminary:anchoring:type = "plane"`), and
  * where a model stands relative to its own origin is a fact of how it was
  * drawn, not of where it should stand on the floor.
@@ -113,10 +114,21 @@ export function arScene(THREE, groups) {
     geometry.setAttribute('position', front.geometry.getAttribute('position'));
     geometry.setAttribute('normal', front.geometry.getAttribute('normal'));
     geometry.setIndex(front.geometry.getIndex());
-    const { color, opacity, metalness, roughness } = front.material;
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
+    const { color, opacity, metalness, roughness, map } = front.material;
+    const material = new THREE.MeshStandardMaterial({
       color, opacity, transparent: opacity < 1, metalness, roughness,
-    }));
+    });
+    if (map) {
+      geometry.setAttribute('uv', front.geometry.getAttribute('uv'));
+      // Not the front's own texture, which only its shader reads right
+      // (viewer/src/rendering/picture.ts).
+      material.map = new THREE.Texture(map.image);
+      material.map.colorSpace = THREE.SRGBColorSpace;
+      material.map.anisotropy = map.anisotropy;
+      material.map.needsUpdate = true;
+      material.alphaTest = opacity / 2;
+    }
+    const mesh = new THREE.Mesh(geometry, material);
     front.updateWorldMatrix(true, false);
     mesh.matrixAutoUpdate = false;
     mesh.matrix.copy(front.matrixWorld);
