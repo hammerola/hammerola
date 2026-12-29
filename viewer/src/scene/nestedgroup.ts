@@ -25,6 +25,8 @@ import {
   patchPeelMaterial,
   type PeelUniforms,
 } from "../rendering/depth-peeling.js";
+import { patchShadowMaterial } from "../rendering/studio-shadow.js";
+import { patchMetalMaterial } from "../rendering/studio-metal.js";
 import { LeafBatches } from "../rendering/leaf-batches.js";
 import {
   GRAIN_ATTRIBUTE,
@@ -843,7 +845,7 @@ class NestedGroup {
 
       group.shapeGeometry = shapeGeometry;
 
-      frontMaterial = this.materialFactory.createFrontFaceMaterial(
+      const faceMaterial = this.materialFactory.createFrontFaceMaterial(
         {
           color: color,
           alpha: alpha,
@@ -852,6 +854,7 @@ class NestedGroup {
         `MeshStandardMaterial (front) for ${path}`,
         surface !== null,
       );
+      frontMaterial = faceMaterial;
       frontMaterial.name = "frontMaterial";
       // tint by componentId in-shader (compact group only).
       this.highlight?.patchFaceMaterial(frontMaterial);
@@ -876,6 +879,7 @@ class NestedGroup {
           );
           patchGrainMaterial(frontMaterial, surface.grain);
         }
+        if (surface.metalness) patchMetalMaterial(faceMaterial);
       }
     }
 
@@ -906,6 +910,13 @@ class NestedGroup {
 
     const front = new THREE.Mesh(shapeGeometry, frontMaterial);
     front.name = name;
+    // A textured face is drawn unlit, so no shadow falls on it.
+    if (texture === null) {
+      front.receiveShadow = true;
+      patchShadowMaterial(frontMaterial);
+    }
+    // A part cut by the section throws the shadow of what is left of it.
+    frontMaterial.clipShadows = true;
 
     // Id-based picking: put only the FRONT (FrontSide) mesh on the face pick layer so
     // the pick pass can render faces-only. Additive — visual layer 0 stays enabled and

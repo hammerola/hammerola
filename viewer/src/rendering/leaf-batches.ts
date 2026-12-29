@@ -130,6 +130,8 @@ const MATERIALS = new Set([
 const STATE: readonly ((object: Drawable, material: any) => unknown)[] = [
   (object) => object.renderOrder,
   (object) => object.layers.mask,
+  (object) => object.castShadow,
+  (object) => object.receiveShadow,
   (object) => object.onBeforeRender,
   (_, material) => material.color.r,
   (_, material) => material.color.g,
@@ -145,6 +147,7 @@ const STATE: readonly ((object: Drawable, material: any) => unknown)[] = [
   (_, material) => material.clippingPlanes,
   (_, material) => material.clipIntersection,
   (_, material) => material.toneMapped,
+  (_, material) => material.envMap,
   (_, material) => material.metalness,
   (_, material) => material.roughness,
   (_, material) => material.clearcoat,
@@ -559,6 +562,9 @@ export class LeafBatches {
     batch.material = material!;
     batch.renderOrder = object.renderOrder;
     batch.layers.mask = object.layers.mask;
+    batch.castShadow = object.castShadow;
+    batch.customDepthMaterial = object.customDepthMaterial;
+    batch.receiveShadow = object.receiveShadow;
     batch.onBeforeRender = object.onBeforeRender;
     batch.matrixWorld
       .copy(carrier!.place.world)

@@ -248,6 +248,17 @@ describe('leaves that look alike', () => {
     expect(linesOf(s.frame())).toHaveLength(2)
   })
 
+  it('cast and take shadows as the leaves do, a see-through one by its opacity', () => {
+    const pair = [leaf('red'), leaf('red')]
+    const caster = new THREE.MeshDepthMaterial({ opacity: 0.5 })
+    for (const { front } of pair) {
+      front.material.opacity = 0.5
+      Object.assign(front, { castShadow: true, receiveShadow: true, customDepthMaterial: caster })
+    }
+    const { castShadow, receiveShadow, customDepthMaterial } = frontOf(stage(...pair).frame())
+    expect([castShadow, receiveShadow, customDepthMaterial]).toEqual([true, true, caster])
+  })
+
   it('part by the width of a line and the size of a point', () => {
     const pair = [leaf('red'), leaf('red')]
     for (const l of pair) {

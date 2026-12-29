@@ -38,7 +38,7 @@ function library() {
   }
   const end = source.indexOf('\n}\n', last) + 3
   return new Function(`${source.slice(start, end)}
-return { PEEL_LAYER, OVERLAY_LAYER, assignPassLayers, restorePassLayers };`)()
+return { PEEL_LAYER, OVERLAY_LAYER, COLOUR_LAYER, assignPassLayers, restorePassLayers };`)()
 }
 
 const lib = library()
@@ -183,6 +183,7 @@ describe('the file the hub serves still peels', () => {
     const pick = Object.values(new Function(`return ${block[1]}`)())
     expect(pick).not.toContain(lib.PEEL_LAYER)
     expect(pick).not.toContain(lib.OVERLAY_LAYER)
+    expect(pick).not.toContain(lib.COLOUR_LAYER)
     expect(pick).not.toContain(0)
   })
 })
@@ -284,7 +285,7 @@ describe('every frame is peeled', () => {
       peel.render(scene, camera, nestedGroup)
       return renderer.setRenderTarget.mock.calls.length > 0 ? 'peeled' : 'unpeeled'
     }
-    return { scene, camera, part, nestedGroup, frame }
+    return { renderer, scene, camera, part, nestedGroup, frame }
   }
 
   it('has the leaves batched once for all the passes of a frame', () => {
@@ -301,6 +302,24 @@ describe('every frame is peeled', () => {
     expect(s.frame()).toBe('peeled')
     s.camera.position.x += 1
     expect(s.frame()).toBe('peeled')
+  })
+
+  it('draws again for its depth what leaves depth or a stencil, and nothing else', () => {
+    const s = stage()
+    const draws = new Map()
+    const add = (name, options) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial(options))
+      mesh.name = name
+      s.scene.add(mesh)
+    }
+    add('board', {})
+    add('stencil of a cap', { depthWrite: false, stencilWrite: true })
+    add('ground', { depthWrite: false })
+    s.renderer.render.mockImplementation((scene, { layers }) => scene.traverse((object) => {
+      if (object.name && object.layers.test(layers)) draws.set(object.name, (draws.get(object.name) ?? 0) + 1)
+    }))
+    s.frame()
+    expect(Object.fromEntries(draws)).toEqual({ board: 2, 'stencil of a cap': 2, ground: 1 })
   })
 
   it('hands each layer its own material`s polygon offset, none when it has it off', () => {

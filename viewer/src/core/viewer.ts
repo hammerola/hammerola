@@ -48,6 +48,7 @@ import { version } from "../_version.js";
 import { IdPicker, clipSignature } from "../rendering/id-picking.js";
 import { DepthPeeling } from "../rendering/depth-peeling.js";
 import { StudioLook, STUDIO_EXPOSURE } from "../rendering/studio-look.js";
+import { switchShadowMap } from "../rendering/studio-shadow.js";
 import { type PickedComponent } from "../rendering/picked.js";
 import { PickingController } from "./picking-controller.js";
 import { StudioManager } from "./studio-manager.js";
@@ -394,10 +395,12 @@ class Viewer {
   private _depthPeeling: DepthPeeling;
 
   // HAMMEROLA'S PATCH: Studio (setStudio) — whether it is on, which outlives
-  // render(); its lights, room and ground shadow, built when first turned on;
+  // render(); its lights, room and ground, built when first turned on; the
+  // height the ground is held at (setStudioGround), which outlives render() too;
   // and the renderer's tone mapping it replaced, put back when it is turned off.
   private _studio = false;
   private _studioLook: StudioLook | null = null;
+  private _studioGround: number | null = null;
   private _studioToneMapping: THREE.ToneMapping = THREE.NoToneMapping;
   private _studioExposure = 1;
 
@@ -1061,9 +1064,11 @@ class Viewer {
       this.renderer.localClippingEnabled,
     );
 
-    // HAMMEROLA'S PATCH: Studio's key and fill follow the camera of this frame.
+    // HAMMEROLA'S PATCH: Studio's lights follow the camera of this frame and its
+    // shadows the parts, in one shadow map for every pass that draws the frame.
     if (this._studio) {
-      this._studioLook!.aim(this.rendered.camera.getCamera());
+      this._studioLook!.aim(this.rendered.camera.getCamera(), this._studioGround);
+      this.renderer.shadowMap.needsUpdate = true;
     }
 
     // Render: use composer pipeline when available (AO + tone mapping + SMAA),
@@ -1297,7 +1302,7 @@ class Viewer {
         }
       }
 
-      // HAMMEROLA'S PATCH: Studio's lights and ground shadow outlive the scene
+      // HAMMEROLA'S PATCH: Studio's lights and ground outlive the scene
       // (setStudio), so they leave it before it is disposed.
       if (this._studio) this._studioLook!.detach(this._rendered.scene);
 
@@ -3264,9 +3269,19 @@ class Viewer {
   }
 
   /**
+   * HAMMEROLA'S PATCH: the height along the up axis at which Studio's ground
+   * lies from the next frame on, or null to have it under the lowest part on
+   * screen in every frame. For a model that is animated: a ground that follows
+   * the lowest part would rise and fall with it.
+   */
+  setStudioGround(level: number | null): void {
+    this._studioGround = level;
+  }
+
+  /**
    * HAMMEROLA'S PATCH: Studio, a look for showing a model rather than for
    * drawing it — no edges on the parts, ACES tone mapping, and the lights,
-   * room and ground shadow of {@link StudioLook}. The camera stays as it is:
+   * room and shadows of {@link StudioLook}. The camera stays as it is:
    * Studio draws with whichever camera, ortho or perspective, the page's
    * Settings chose. Laid over
    * whatever is rendered and kept for the next model while on; turned off,
@@ -3286,6 +3301,7 @@ class Viewer {
       this.renderer.toneMapping = this._studioToneMapping;
       this.renderer.toneMappingExposure = this._studioExposure;
     }
+    switchShadowMap(this.renderer, on);
     if (this._rendered === null) return;
     if (on) {
       // Hover preselection stops here, so its own release no longer runs: drop
@@ -3319,7 +3335,7 @@ class Viewer {
     look.attach(
       scene,
       this.renderer,
-      nestedGroup.boundingBox(),
+      nestedGroup,
       this.state.get("up") !== "Y",
     );
     this._showDefaultLook(false);
@@ -3346,7 +3362,7 @@ class Viewer {
       if (!(group instanceof ObjectGroup) || group.front === null) continue;
       if (group.edges !== null) group.edges.visible = visible;
       if (group.vertices !== null) group.vertices.visible = visible;
-      group.setSurface(!visible);
+      group.setSurface(visible ? null : this._studioLook!.metalRoom);
     }
     // A part's cut faces take its colour.
     this.rendered.clipping.refreshCapColors();

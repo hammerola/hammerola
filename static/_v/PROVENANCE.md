@@ -61,7 +61,7 @@ its tsconfig. Its `docs/`, `examples/` and `tests/` are not vendored.
 
 ## What we changed, and why
 
-Seventeen files, all of them but `package.json` carrying the reason in a comment of
+Nineteen files, all of them but `package.json` carrying the reason in a comment of
 their own:
 
 * `viewer/src/index.ts` re-exports three's namespace, so the page can name the
@@ -104,12 +104,25 @@ their own:
   `viewer/src/scene/objectgroup.ts` leaves its stencils to that file.
   `ui/tests/clipping.test.js` runs it out of the bundle;
 * the studio look behind the page's Studio button: `viewer/src/rendering/studio-look.ts`
-  is ours (the room the faces reflect, the lights that follow the camera, the
-  shadow under the model), `viewer/src/core/viewer.ts` switches it with
+  is ours (the room the faces reflect, another for the metals, the lights that
+  follow the camera), `viewer/src/core/viewer.ts` switches it with
   `setStudio` (tone mapping, the default lights and the edges), and
   `viewer/src/core/picking-controller.ts` drops the hover tint while it is on.
   The peel shader in `depth-peeling.ts` tone-maps its layers itself when the
   renderer does, because three tone-maps only what it draws to the screen;
+* the shadows of that look, on the parts and on the ground under them:
+  `viewer/src/rendering/studio-shadow.ts` is ours (the shadow map fitted to the
+  parts as they stand, the material that draws them into it: their nearest faces
+  and the nearest ones turned from the light by turns, a see-through part in
+  proportion to its opacity, and the filter the map is read through, on the
+  ground as finely as the pixel ratio needs).
+  `viewer/src/scene/nestedgroup.ts` patches the face materials for it,
+  `viewer/src/core/viewer.ts` asks for one map a frame, whatever the number of
+  passes, and holds the ground at a height with `setStudioGround` (a clip being
+  played), `depth-peeling.ts` leaves the ground out of the pass it needs only the
+  depth of, and `leaf-batches.ts` carries over what casts and receives.
+  `ui/tests/studioshadow.test.js` runs it out of the bundle, and
+  `leafbatches.test.js` holds what a batch carries over;
 * a part with a material (`"material"` on a leaf, the root's `materials`),
   drawn so under `setStudio` and as any other part outside it:
   `viewer/src/scene/nestedgroup.ts` gives such a leaf a MeshPhysicalMaterial
@@ -117,7 +130,9 @@ their own:
   `ObjectGroup.setSurface` (`viewer/src/scene/objectgroup.ts`) writes the
   surface onto it, glass through the opacity a ghosted part uses;
   `viewer/src/rendering/grain.ts` is ours, the bump of the shading normal in the
-  part's own millimetres, its type in `viewer/src/core/types.ts`;
+  part's own millimetres, its type in `viewer/src/core/types.ts`, and so is
+  `viewer/src/rendering/studio-metal.ts`, how a metal takes in the room it
+  reflects;
   `leaf-batches.ts` tells these materials apart and carries the grain attribute,
   and the caps in `clipping.ts` follow the part's colour.
   `ui/tests/surface.test.js` runs it out of the bundle;

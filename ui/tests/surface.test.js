@@ -29,9 +29,13 @@ function declaration(signature, indent = '') {
   return SOURCE.slice(start, end + indent.length + 3)
 }
 
+/** What a metal reflects in Studio (`StudioLook.metalRoom`). */
+const ROOM = { texture: new THREE.Texture(), rotation: new THREE.Euler() }
+
 /** `Viewer`'s Studio switch and `NestedGroup`'s reading of the table. */
 const { Studio, surfaceOf } = new Function('THREE', 'ObjectGroup', 'STUDIO_EXPOSURE', `
 ${declaration('function isMaterialXMaterial(')}
+${declaration('function switchShadowMap(')}
 class Studio {${['setStudio(on) {', '_enterStudio() {', '_leaveStudio() {', '_showDefaultLook(visible) {']
     .map((signature) => declaration(signature, '    ')).join('')}}
 class Table {${declaration('_surfaceOf(tag) {', '    ')}}
@@ -59,7 +63,7 @@ const look = (group) => {
   const m = group.front.material
   return [m.color.getHexString(), group.back.material.color.getHexString(),
     group.originalColor.getHexString(), m.metalness, m.roughness, m.clearcoat,
-    m.userData.grain?.depth.value, m.opacity, m.depthWrite]
+    m.userData.grain?.depth.value, m.envMap, m.opacity, m.depthWrite]
 }
 
 describe('a part with a material', () => {
@@ -69,11 +73,12 @@ describe('a part with a material', () => {
     const materials = [group.front.material, group.back.material]
     const plain = look(group)
 
-    group.setSurface(true)
-    group.setSurface(true)
-    expect(look(group)).toEqual(['404040', '404040', '404040', 1, 0.1, 1, 0.02, 1, true])
+    group.setSurface(ROOM)
+    group.setSurface(ROOM)
+    expect(look(group))
+      .toEqual(['404040', '404040', '404040', 1, 0.1, 1, 0.02, ROOM.texture, 1, true])
 
-    group.setSurface(false)
+    group.setSurface(null)
     expect(look(group)).toEqual(plain)
     expect([group.front.material, group.back.material]).toEqual(materials)
   })
@@ -82,7 +87,7 @@ describe('a part with a material', () => {
     const group = part({ color: '#404040', metalness: 0, roughness: 0.5 })
     group.toggleSelection()
     const tint = group.front.material.color.getHexString()
-    group.setSurface(true)
+    group.setSurface(ROOM)
     expect(group.front.material.color.getHexString()).toBe(tint)
     group.toggleSelection()
     expect(group.front.material.color.getHexString()).toBe('404040')
@@ -90,7 +95,7 @@ describe('a part with a material', () => {
 
   it('of glass is see-through in Studio, ghosted no less so, and solid again after', () => {
     const glass = part({ color: '#ffffff', metalness: 0, roughness: 0, transmission: 1 })
-    glass.setSurface(true)
+    glass.setSurface(ROOM)
     expect([glass.front.material.opacity, glass.front.material.depthWrite]).toEqual([0.25, false])
 
     glass.opacity = 0.6
@@ -102,7 +107,7 @@ describe('a part with a material', () => {
     glass.setTransparent(false)
     expect(glass.front.material.opacity).toBe(0.25)
 
-    glass.setSurface(false)
+    glass.setSurface(null)
     expect([glass.front.material.opacity, glass.back.material.opacity, glass.front.material.depthWrite])
       .toEqual([1, 1, true])
   })
@@ -128,11 +133,11 @@ describe('the document\'s table of materials', () => {
     const group = part(surfaceOf(table, 'brass'))
     const viewer = Object.assign(new Studio(), {
       _studio: false,
-      _studioLook: { attach: vi.fn(), detach: vi.fn() },
-      renderer: { toneMapping: THREE.NoToneMapping, toneMappingExposure: 1 },
+      _studioLook: { attach: vi.fn(), detach: vi.fn(), metalRoom: ROOM },
+      renderer: { toneMapping: THREE.NoToneMapping, toneMappingExposure: 1, shadowMap: {} },
       rendered: {
         scene: {}, ambientLight: {}, directLight: {},
-        nestedGroup: { groups: { '/Group/a': group }, boundingBox: () => new THREE.Box3() },
+        nestedGroup: { groups: { '/Group/a': group } },
         clipping: { refreshCapColors: vi.fn() },
       },
       state: { get: () => 'Z' },

@@ -16,6 +16,8 @@ import type { Translucent } from "./leaf-batches.js";
  * A frame is split by three.js layers, assigned at the start of the frame and
  * restored at its end (see {@link assignPassLayers}):
  * - layer 0 (pass A): everything that is drawn as before;
+ * - {@link COLOUR_LAYER}: of those, what leaves nothing but colour behind, which
+ *   the pass that draws them again for their depth does without;
  * - {@link PEEL_LAYER}: the faces of translucent parts;
  * - {@link OVERLAY_LAYER}: the edges and vertices of translucent parts and
  *   everything drawn on top of the model (`renderOrder >= 1000`), drawn after
@@ -29,6 +31,9 @@ export const PEEL_LAYER = 4;
 
 /** Layer of the pass drawn over the composited translucent layers. */
 export const OVERLAY_LAYER = 5;
+
+/** Layer of what is drawn in pass A alone, see {@link writesColourAlone}. */
+export const COLOUR_LAYER = 6;
 
 /**
  * Objects at or above this `renderOrder` (their own or an ancestor's) are drawn
@@ -51,6 +56,12 @@ function isPassRenderable(object: THREE.Object3D): boolean {
     (object as THREE.Points).isPoints === true ||
     (object as THREE.Sprite).isSprite === true
   );
+}
+
+/** The stencil counts too: it decides where the caps of a section write depth. */
+function writesColourAlone(object: THREE.Object3D): boolean {
+  const { material } = object as THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
+  return material.depthWrite === false && !material.stencilWrite;
 }
 
 /**
@@ -90,7 +101,9 @@ export function assignPassLayers(
         ? PEEL_LAYER
         : onTop || overlay.has(object)
           ? OVERLAY_LAYER
-          : 0;
+          : writesColourAlone(object)
+            ? COLOUR_LAYER
+            : 0;
       if (layer !== 0) {
         snapshot.objects.push(object);
         snapshot.masks.push(object.layers.mask);
@@ -519,9 +532,11 @@ export class DepthPeeling {
       assignPassLayers(scene, camera, translucent, this._snapshot);
 
       // (a) pass A, to the current target as before.
+      camera.layers.enable(COLOUR_LAYER);
       renderer.render(scene, camera);
 
       // (b) pass A again, for the opaque depth.
+      camera.layers.disable(COLOUR_LAYER);
       renderer.setClearColor(0x000000, 0);
       renderer.setRenderTarget(targets.opaque);
       renderer.clear(true, true, true);

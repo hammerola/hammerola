@@ -10,6 +10,7 @@ import type {
   MaterialAppearance,
 } from "../core/types";
 import type { GrainUniforms } from "../rendering/grain.js";
+import type { MetalRoom } from "../rendering/studio-look.js";
 
 /** Highlight color when object is selected */
 const HIGHLIGHT_COLOR_SELECTED = 0x53a0e3;
@@ -500,22 +501,23 @@ class ObjectGroup extends THREE.Group {
   }
 
   /**
-   * HAMMEROLA'S PATCH: draw the part as its {@link surface}, or put it back.
-   * Its materials stay the ones it has, which the highlight, the peeling, the
-   * clipping and the ghosting all hold.
+   * HAMMEROLA'S PATCH: draw the part as its {@link surface}, a metal one
+   * reflecting `metalRoom`; with null, put it back. Its materials stay the ones
+   * it has, which the highlight, the peeling, the clipping and the ghosting all
+   * hold.
    */
-  setSurface(on: boolean): void {
+  setSurface(metalRoom: MetalRoom | null): void {
     const { surface } = this;
     const material = this.front?.material;
     if (
       surface === null ||
       !(material instanceof THREE.MeshPhysicalMaterial) ||
-      on === (this._plain !== null)
+      (metalRoom === null) === (this._plain === null)
     ) {
       return;
     }
     const grain = material.userData.grain as GrainUniforms | undefined;
-    if (on) {
+    if (metalRoom !== null) {
       this._plain = {
         color: this.originalColor!.clone(),
         backColor: this.originalBackColor?.clone() ?? null,
@@ -528,6 +530,10 @@ class ObjectGroup extends THREE.Group {
       this._setBaseColor(color, color);
       material.metalness = surface.metalness!;
       material.roughness = surface.roughness!;
+      if (surface.metalness) {
+        material.envMap = metalRoom.texture;
+        material.envMapRotation = metalRoom.rotation;
+      }
       material.clearcoat = surface.clearcoat ?? 0;
       material.clearcoatRoughness = surface.clearcoatRoughness ?? 0;
       if (grain) grain.depth.value = surface.grain!.depth;
@@ -537,6 +543,7 @@ class ObjectGroup extends THREE.Group {
       this._setBaseColor(plain.color, plain.backColor);
       material.metalness = plain.metalness;
       material.roughness = plain.roughness;
+      material.envMap = null;
       material.clearcoat = plain.clearcoat;
       material.clearcoatRoughness = plain.clearcoatRoughness;
       if (grain) grain.depth.value = 0;
