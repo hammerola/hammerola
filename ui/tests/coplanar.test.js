@@ -128,6 +128,39 @@ describe('settleCoplanar', () => {
     expect(settleCoplanar(apart, doc).size).toBe(0)
   })
 
+  it('draws a picture before the face it lies on, however small the part under it', () => {
+    // The first label is larger than the cap whose top face it lies in, and the
+    // second, on it, is smaller.
+    const flat = (id, h) => ({
+      id, texture: { image: {} }, loc: [[0, 0, 0], [0, 0, 0, 1]],
+      shape: { vertices: [-h, -h, 1.5, h, -h, 1.5, h, h, 1.5, -h, h, 1.5], normals: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1],
+        triangles: [0, 1, 2, 0, 2, 3], face_types: [0], triangles_per_face: [2] },
+    })
+    const doc = withLeaves(copyOf('/Group/cap', '/Group/flange', [0, 0, 0]),
+      flat('/Group/label', 11), flat('/Group/seal', 1))
+    const g = nested(doc)
+    settleCoplanar(g, doc)
+    const of = offsets(g)
+    const inFront = ['/Group/seal', '/Group/label', '/Group/flange', '/Group/plate']
+    for (const axis of [0, 1]) {
+      const order = inFront.map((id) => of[id][axis])
+      expect(order).toEqual([...order].sort((a, b) => a - b))
+      expect(new Set(order).size).toBe(4)
+    }
+    // The lines of the edges stand at -1/-1, and the picture covers them.
+    expect(of['/Group/label'][1]).toBeLessThan(-1)
+  })
+
+  it('tells two of one size apart by the document, the later in front', () => {
+    // As a comparison draws a picture that changed: the old one in the removed
+    // group and the new one, in the same place, in the added group after it.
+    const twin = copyOf('/Group/cap', '/Group/twin', find(assembled, '/Group/cap').loc[0])
+    const doc = withLeaves(twin)
+    const g = nested(doc)
+    const levels = settleCoplanar(g, doc)
+    expect(levels.get('/Group/twin')).toBeLessThan(levels.get('/Group/cap'))
+  })
+
   it('never throws, and touches nothing when the payload is not what it reads', () => {
     // `show()` would replace the model with the error panel on a throw.
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})

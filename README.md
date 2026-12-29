@@ -424,11 +424,14 @@ project. Four things about it are worth knowing before writing the second one:
   default, deliberately: defaulting to `printable` would export a mock of a
   bought bearing and put download buttons under it. A bought part whose model
   is wanted elsewhere (a module's 3D model in KiCad) takes `"export": True` and
-  is published as `<key>.step` with a download button. An entry that names no
-  colour is painted by its kind, so the picture says by itself what goes on the
-  bed and what was bought. A VIEW HOLDS NO GEOMETRY, AND HAS ONE DOOR:
-  `"plate"` is the part as the catalogue has it, `{"part": "plate", "at": <a
-  cq.Location>}` is the same part placed, and `alpha` goes there too — while
+  is published as `<key>.step` with a download button. A sticker or a printed
+  panel is a `mock` with a PNG and its size in millimetres in place of `shape`:
+  `{"image": "labels/front.png", "size": (90, 50), "kind": "mock"}`, placed on a
+  face like any part. An entry that names no colour is painted by its kind, so
+  the picture says by itself what goes on the bed and what was bought.
+  A VIEW HOLDS NO GEOMETRY, AND HAS ONE DOOR: `"plate"` is the part as the
+  catalogue has it, `{"part": "plate", "at": <a cq.Location>}` is the same part
+  placed, and `alpha` goes there too — while
   `{"part": "strap", "shape": bent, "deformed": "clamped round the pipe"}` is
   the one way a shape reaches a view at all, for a part that really is a
   different shape in place. The reason is required and is printed into the

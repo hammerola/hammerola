@@ -11,6 +11,7 @@ grouped for a reader.
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -20,11 +21,13 @@ from src.cadbuild.errors import BuildError
 from src.cadbuild.hubspec import MAX_VIEW_DEPTH, MAX_VIEW_NAME_CHARS
 from src.cadbuild.materials import MATERIALS
 from src.cadbuild.palette import HARDWARE_COLOR, MOCK_COLOR, PART_PALETTE
+from src.cadbuild.parts import read_catalogue
 from src.cadbuild.views import (MESH_DECIMALS, at_viewer_precision,
                                 interference_pairs, prepare_views,
                                 shaped_document)
 
-from fakes import Location, Mesh, Vector, catalogue, part, turned
+from fakes import (Location, Mesh, Vector, catalogue, part, picture_png,
+                   turned)
 
 
 _UNSET = object()
@@ -307,6 +310,56 @@ def test_the_deformed_hatch_is_shut_over_a_mesh_entry():
     message = str(exc.value)
     assert "the catalogue holds 'scan' as a mesh" in message
     assert "a different shape is a different mesh" in message
+
+
+# --------------------------------------------------------------------------
+# A picture in the scene
+# --------------------------------------------------------------------------
+
+def with_a_picture(root):
+    """A catalogue of a printable and a picture 90 by 50, read by the build."""
+    pytest.importorskip("trimesh", exc_type=ImportError,
+                        reason="a picture lies on a real mesh")
+    (root / "front.png").write_bytes(picture_png())
+    front = {"image": "front.png", "size": (90, 50), "kind": "mock"}
+    return {**catalogue(body="printable"),
+            **read_catalogue(SimpleNamespace(parts=lambda: {"front": front}))}
+
+
+def test_a_picture_takes_no_shape_of_the_views_own(isolated_project):
+    with pytest.raises(BuildError) as exc:
+        prepare([one_view(parts=["body", {"part": "front", "shape": part(),
+                                          "deformed": "wrapped round"}])],
+                with_a_picture(isolated_project))
+    assert "as a picture" in str(exc.value)
+
+
+def test_the_top_left_pixel_of_a_picture_lands_top_left(isolated_project):
+    """The leaf is the rectangle turned and moved by `at`, with the pair of
+    `uvs` of each corner saying which corner of the picture is there: counted
+    from the bottom left, so the top left pixel is (0, 1)."""
+    cat = with_a_picture(isolated_project)
+    at = Location(10.0, 0.0, 30.0, rows=turned(90, "z").rows)
+    prepared = prepare([one_view(parts=["body", {"part": "front", "at": at},
+                                        "front"])], cat)
+    _, placed, bare = shaped_document(flat_document("body"), prepared[0])["parts"]
+
+    def corners(leaf):
+        shape = leaf["shape"]
+        return dict(zip(zip(shape["uvs"][::2], shape["uvs"][1::2]),
+                        np.reshape(shape["vertices"], (-1, 3)).tolist()))
+
+    assert corners(bare) == {(0, 0): [-45, -25, 0], (1, 0): [45, -25, 0],
+                             (1, 1): [45, 25, 0], (0, 1): [-45, 25, 0]}
+    # A quarter turn about Z takes (x, y) to (-y, x).
+    assert corners(placed)[0, 1] == pytest.approx([-25 + 10, -45, 30])
+    assert corners(placed)[1, 1] == pytest.approx([-25 + 10, 45, 30])
+
+    for leaf in (placed, bare):
+        assert leaf["texture"] == cat["front"]["picture"]
+        assert leaf["shape"]["triangles_per_face"] == [2]
+        # A flat face, by which the page tells a picture lying on another.
+        assert leaf["shape"]["face_types"] == [0]
 
 
 # --------------------------------------------------------------------------
@@ -1421,11 +1474,10 @@ def test_a_real_export_is_a_document_the_hub_would_accept(out_dir):
     def box(x):
         return cq.Workplane("XY").box(10, 10, 10.1).translate((x, 0, 0))
 
-    cat = {key: {"shape": box(index * 20), "mesh": None, "kind": kind,
-                 "color": None, "material": None, "note": None}
-           for index, (key, kind) in enumerate(
-               (("lid", "printable"), ("pin", "printable"),
-                ("board", "mock")))}
+    cat = catalogue(**{key: (kind, box(index * 20))
+                       for index, (key, kind) in enumerate(
+                           (("lid", "printable"), ("pin", "printable"),
+                            ("board", "mock")))})
     prepared = prepare_views(
         [one_view(parts=[{"group": "housing", "parts": [
             "lid", {"group": "inner", "parts": ["pin", "pin"]}]}, "board"])],
@@ -1498,12 +1550,8 @@ def test_a_real_export_with_a_mesh_in_it_is_a_document_the_hub_would_accept(
     # unrounded mesh buffer fails the last assertion.
     scan = trimesh.creation.box(extents=(6, 6, 6))
     scan.apply_translation((100.123456, 0.0, 0.0))
-    cat = {"lid": {"shape": box(0), "mesh": None, "kind": "printable",
-                   "color": None, "material": None, "note": None},
-           "cap": {"shape": box(20), "mesh": None, "kind": "printable",
-                   "color": None, "material": None, "note": None},
-           "scan": {"shape": None, "mesh": scan, "kind": "mock",
-                    "color": None, "material": None, "note": None}}
+    cat = catalogue(lid=("printable", box(0)), cap=("printable", box(20)),
+                    scan=("mock", scan))
     # The mesh in the MIDDLE, which is the arrangement the stitching can get
     # wrong, and inside a group, which is where the ids are rebuilt.
     prepared = prepare_views(

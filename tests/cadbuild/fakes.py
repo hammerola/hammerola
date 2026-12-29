@@ -16,6 +16,7 @@ properties the gate depends on -- disjoint gives 0, and merely touching gives 0
 as well, because one of the three overlaps is exactly zero.
 """
 
+import io
 import math
 
 
@@ -286,6 +287,24 @@ class Mesh:
                 [max(values) for values in columns]]
 
 
+# The quarters of `picture_png` as it is looked at, by where they are.
+QUARTERS = {"top left": (255, 0, 0), "top right": (0, 255, 0),
+            "bottom left": (0, 0, 255), "bottom right": None}
+
+
+def picture_png(blank=(0, 0, 0, 0)):
+    """A PNG of 40 by 20 pixels in four quarters, QUARTERS; `blank` is the RGBA
+    of the last one, which is transparent."""
+    from PIL import Image
+    picture = Image.new("RGBA", (40, 20), blank)
+    for (down, across), color in zip(((0, 0), (0, 20), (10, 0)),
+                                     QUARTERS.values()):
+        picture.paste((*color, 255), (across, down, across + 20, down + 10))
+    written = io.BytesIO()
+    picture.save(written, "PNG")
+    return written.getvalue()
+
+
 def is_mesh(obj):
     """The fake `Mesh`, or a real trimesh. `vertex_normals` and not `faces`,
     which a CadQuery Workplane has too, as a method."""
@@ -307,7 +326,7 @@ def catalogue(*, exported=(), **kinds):
         kind, obj = value if isinstance(value, tuple) else (value, part())
         mesh = obj if is_mesh(obj) else None
         read[key] = {"shape": None if mesh is not None else obj, "mesh": mesh,
-                     "kind": kind, "color": None, "material": None,
+                     "picture": None, "kind": kind, "color": None, "material": None,
                      "note": None, "export": key in exported}
     return read
 
@@ -325,6 +344,7 @@ def node(key, obj=None, alpha=1.0, at=None, color="#000000", deformed=None,
         "shape": None if mesh is not None else (obj if obj is not None
                                                 else part()),
         "mesh": mesh,
+        "picture": None,
         "color": color,
         "alpha": alpha,
         "material": None,

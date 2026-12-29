@@ -32,6 +32,8 @@ way up, is anything obviously missing". For a considered look, open the viewer.
 """
 
 import argparse
+import base64
+import io
 import json
 import math
 import os
@@ -46,6 +48,8 @@ import matplotlib
 
 import trimesh
 from PIL import Image, ImageDraw, ImageFont
+
+from .palette import PICTURE_LIFT_MM
 
 # Pixels ACROSS one view -- the tile's width. `iso` renders one at 1.5x this,
 # `multi` a 3x2 grid at 1x. The height follows from VIEW_ASPECT below.
@@ -188,6 +192,8 @@ def _collect(node, placement, into, inside=()):
     onto, whether it is `deformed` (a shape the view brought, not the
     catalogue's body), and its `extent`: x + y + z of its own vertices' box,
     in its own frame, which is what the tessellator sized its mesh by.
+
+    A leaf with a `texture` carries the `picture` as well, and its `uvs`.
     """
     here = _placed(placement, node.get("loc") or IDENTITY_LOC)
     children = node.get("parts")
@@ -201,18 +207,23 @@ def _collect(node, placement, into, inside=()):
     vertices = np.asarray(shape["vertices"], dtype=np.float64).reshape(-1, 3)
     faces = np.asarray(shape["triangles"], dtype=np.int64).reshape(-1, 3)
     rotation, offset = here
-    into.append({"vertices": vertices @ rotation.T + offset,
-                 "faces": faces,
-                 "color": node["color"],
-                 "alpha": float(node["alpha"]),
-                 "key": node.get("key"),
-                 "name": node.get("name"),
-                 "groups": inside[:-1],
-                 "at": node.get("at"),
-                 "deformed": bool(node.get("deformed")),
-                 "parent": placement,
-                 "extent": (float(np.ptp(vertices, axis=0).sum())
-                            if len(vertices) else 0.0)})
+    leaf = {"vertices": vertices @ rotation.T + offset,
+            "faces": faces,
+            "color": node["color"],
+            "alpha": float(node["alpha"]),
+            "key": node.get("key"),
+            "name": node.get("name"),
+            "groups": inside[:-1],
+            "at": node.get("at"),
+            "deformed": bool(node.get("deformed")),
+            "parent": placement,
+            "extent": (float(np.ptp(vertices, axis=0).sum())
+                       if len(vertices) else 0.0)}
+    if node.get("texture"):
+        png = base64.b64decode(node["texture"]["image"]["data"])
+        leaf["picture"] = Image.open(io.BytesIO(png)).convert("RGBA")
+        leaf["uvs"] = np.asarray(shape["uvs"], dtype=np.float64).reshape(-1, 2)
+    into.append(leaf)
 
 
 def load_scene(path):
@@ -406,7 +417,8 @@ def _fragments(tris, width, height):
 
 
 def _project(part, centre, scale, width, height, right, up, forward):
-    """One part's front-facing triangles in screen space, and their colours.
+    """One part's front-facing triangles in screen space, their colours, and
+    which of its faces they are.
 
     Screen space is x right, y DOWN (which is how a raster is addressed) and z
     away from the camera, so a smaller z is nearer. Orthographic and not
@@ -417,6 +429,9 @@ def _project(part, centre, scale, width, height, right, up, forward):
     document's `normals`, which are per vertex where this shades per face -- and
     which would have to be turned by the part's own rotation to still be true
     after `load_scene` has placed it.
+
+    A picture lies in the plane of the face it is on, so it comes out nearer by
+    PICTURE_LIFT_MM and is seen over it.
     """
     vertices = part["vertices"]
     faces = part["faces"]
@@ -424,6 +439,8 @@ def _project(part, centre, scale, width, height, right, up, forward):
     sx = (relative @ right) * scale + width / 2.0
     sy = height / 2.0 - (relative @ up) * scale
     sz = -(relative @ forward)
+    if "picture" in part:
+        sz -= PICTURE_LIFT_MM
 
     normals = np.cross(vertices[faces[:, 1]] - vertices[faces[:, 0]],
                        vertices[faces[:, 2]] - vertices[faces[:, 0]])
@@ -435,7 +452,34 @@ def _project(part, centre, scale, width, height, right, up, forward):
     facing = (normals @ forward) > FACING_TOL
 
     triangles = np.stack([sx, sy, sz], axis=1)[faces][facing]
-    return triangles, _shading(normals[facing], _hex_rgb(part["color"]))
+    return (triangles, _shading(normals[facing], _hex_rgb(part["color"])),
+            faces[facing])
+
+
+def _sampled(part, triangles, faces, pixels, width):
+    """A picture where it is seen: `(colour, coverage)` at each of `pixels`.
+
+    `triangles` and `faces` are what `_project` gave. A flat face under an
+    orthographic camera puts its picture on the screen by one affine map, so
+    that map is solved once and read backwards. The picture is first brought
+    down to the size it has on the screen: read at its own size, one pixel in
+    many, small print breaks up into noise.
+    """
+    corners = triangles[:, :, :2].reshape(-1, 2)
+    to_uv, *_ = np.linalg.lstsq(np.column_stack([corners, np.ones(len(corners))]),
+                                part["uvs"][faces].reshape(-1, 2), rcond=None)
+    # A row each: what one whole picture across, then up, is on the screen.
+    across, up = np.linalg.norm(np.linalg.inv(to_uv[:2]), axis=1)
+    picture = part["picture"]
+    picture = picture.resize((min(picture.width, max(1, round(across))),
+                              min(picture.height, max(1, round(up)))))
+    rows, columns = np.divmod(pixels, width)
+    u, v = (np.column_stack([columns + 0.5, rows + 0.5, np.ones(len(pixels))])
+            @ to_uv).T
+    texels = np.asarray(picture)[
+        np.clip((1.0 - v) * picture.height, 0, picture.height - 1).astype(int),
+        np.clip(u * picture.width, 0, picture.width - 1).astype(int)] / 255.0
+    return texels[:, :3], texels[:, 3]
 
 
 def framing(parts, views):
@@ -483,8 +527,9 @@ def framing(parts, views):
 def render_view(parts, elev, azim, width, height, frame_at=None):
     """One camera angle of one scene, as a PIL image `width x height`.
 
-    `parts` is a list of `{"vertices", "faces", "color", "alpha"}` -- what
-    `load_scene` returns, or the one entry `render` builds from an STL.
+    `parts` is a list of `{"vertices", "faces", "color", "alpha"}`, and
+    `"picture"` with its `"uvs"` on a sticker -- what `load_scene` returns, or
+    the one entry `render` builds from an STL.
 
     `frame_at` is the `(centre, half_w, half_h)` of `framing`, shared with the
     other views of the same sheet; on its own this picture measures its own.
@@ -499,16 +544,21 @@ def render_view(parts, elev, azim, width, height, frame_at=None):
     no depth of their own. That is what three.js does in the viewer, and it is
     why a transparent part shows what is behind it, including other transparent
     parts, instead of hiding them.
+
+    An opaque PICTURE is blended first of those, by the coverage of its PNG,
+    and does write depth where it covers.
     """
     right, up, forward = _basis(elev, azim)
-    solid = [part for part in parts if part["alpha"] >= 1.0]
+    opaque = [part for part in parts if part["alpha"] >= 1.0]
+    solid = [part for part in opaque if "picture" not in part]
+    pictures = [part for part in opaque if "picture" in part]
     clear = [part for part in parts if 0.0 < part["alpha"] < 1.0]
     # Back to front: the farthest centroid first, so a nearer see-through part
     # blends over what is behind it and not the other way round.
     clear.sort(key=lambda part: float(part["vertices"].mean(0) @ forward))
 
     centre, half_w, half_h = (frame_at if frame_at is not None
-                              else framing(solid + clear, [(elev, azim)]))
+                              else framing(opaque + clear, [(elev, azim)]))
     # ONE SCALE FOR BOTH AXES: pixels stay square -- a scale per axis would
     # stretch the part to fill the tile -- and the smaller of the two is the one
     # on which nothing runs off its own edge. Taking the per-axis MAXIMA over the
@@ -521,8 +571,8 @@ def render_view(parts, elev, azim, width, height, frame_at=None):
     frame = np.tile(_hex_rgb(BACKGROUND), (width * height, 1))
 
     for part in solid:
-        triangles, colors = _project(part, centre, scale, width, height,
-                                     right, up, forward)
+        triangles, colors, _ = _project(part, centre, scale, width, height,
+                                        right, up, forward)
         for pixels, z, at in _fragments(triangles, width, height):
             # The depth resolve, in two steps because a chunk can hold several
             # fragments for one pixel: `minimum.at` accumulates them all (plain
@@ -533,9 +583,9 @@ def render_view(parts, elev, azim, width, height, frame_at=None):
             won = z <= depth[pixels]
             frame[pixels[won]] = colors[at[won]]
 
-    for part in clear:
-        triangles, colors = _project(part, centre, scale, width, height,
-                                     right, up, forward)
+    for part in pictures + clear:
+        triangles, colors, faces = _project(part, centre, scale, width, height,
+                                            right, up, forward)
         # This part alone, into a buffer of its own: its own near surface is
         # what gets blended, so its far wall does not show through its near one.
         nearest = np.full(width * height, np.inf)
@@ -547,9 +597,17 @@ def render_view(parts, elev, azim, width, height, frame_at=None):
         # Behind an opaque surface it is not seen at all; in front of one it is
         # mixed with whatever is already there -- which may be another
         # see-through part, drawn earlier because it is farther away.
-        seen = np.isfinite(nearest) & (nearest <= depth)
-        alpha = part["alpha"]
-        frame[seen] = frame[seen] * (1.0 - alpha) + surface[seen] * alpha
+        seen = np.flatnonzero(np.isfinite(nearest) & (nearest <= depth))
+        if not len(seen):
+            continue
+        paint, alpha = surface[seen], part["alpha"]
+        if "picture" in part:
+            tint, coverage = _sampled(part, triangles, faces, seen, width)
+            if alpha >= 1.0:
+                covered = seen[coverage >= 0.5]
+                depth[covered] = nearest[covered]
+            paint, alpha = paint * tint, alpha * coverage[:, None]
+        frame[seen] = frame[seen] * (1.0 - alpha) + paint * alpha
 
     pixels = (np.clip(frame, 0.0, 1.0) * 255).astype(np.uint8)
     return Image.fromarray(pixels.reshape(height, width, 3))

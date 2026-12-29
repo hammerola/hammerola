@@ -127,7 +127,24 @@ board of the project, which the hub exports on every build
   elsewhere (a Blender sculpt) as a `printable`, which is exported as
   `<key>.stl` and `<key>.3mf` and has no STEP. A mesh is never `hardware`. `at`
   on a reference moves a copy of the mesh, as it moves a solid; the catalogue's
-  mesh stays where it was loaded. **The key IS the part's identity**: its export
+  mesh stays where it was loaded.
+  **A sticker or a printed panel is one `mock` with a picture**, never
+  rectangles cut by colour: `{"front_label": {"image": "labels/front.png",
+  "size": (90, 50), "kind": "mock"}}`, a PNG committed beside `model.py`, its
+  path from there, and the width and height it is printed at, in millimetres. It
+  is a flat rectangle centred on the origin that faces +Z with its top towards
+  +Y, so a face's own plane lays it on the face:
+  `{"part": "front_label", "at": lid().faces(">Z").workplane().plane.location}`
+  (check which way up that plane is). A picture on another picture, a sticker on
+  a printed panel, goes 0.1 mm above it with `at`: in one plane the two tear each
+  other in the preview, the GLB and Blender. Transparent areas of the PNG show what is
+  behind: rounded corners and holes are drawn there. It takes `at`, `alpha`,
+  joints and groups like any part, and `note`; it has its own colours, so
+  `color` and `material` are refused, and it is in no STL, 3MF or STEP. The view
+  file carries the PNG once per reference, so export it no larger than its small
+  print needs. The page's comparison marks it changed when the PNG or the size
+  changes.
+  **The key IS the part's identity**: its export
   stem, its row in the viewer's tree, what views point at, its entry in
   `meta.json`; there is no display name. Letters, digits, dot, dash and
   underscore, a letter or digit first, up to 128 characters; `assembled`,

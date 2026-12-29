@@ -20,13 +20,16 @@ is the deformed hatch (see views.py), which has to name a reason.
             "board":    {"shape": board, "kind": "mock"},
             "device":   {"shape": device, "kind": "hardware", "export": True},
             "scan":     {"mesh": scan,   "kind": "mock"},
+            "label":    {"image": "labels/front.png", "size": (90, 50),
+                         "kind": "mock"},
         }
 
-An entry carries `shape` -- a CadQuery object this build computes with -- or
+An entry carries `shape` -- a CadQuery object this build computes with --, or
 `mesh`, a `trimesh.Trimesh` the model loaded itself (`trimesh` is in the image
 and `ref/` travels to the hub with the source, so a scan lives beside
-model.py). Never both: one key is one piece of geometry, and two of them under
-one name would be two parts sharing an identity.
+model.py), or `image`, a PNG beside model.py that lies flat on a face, `size`
+millimetres wide and high. One of the three: one key is one piece of geometry,
+and two of them under one name would be two parts sharing an identity.
 
 `"material"` is optional on any entry, a name from `materials.MATERIALS`: what
 the part is made to look like in Studio and in the standalone GLB.
@@ -40,9 +43,17 @@ A mesh is `printable` or `mock`, and not `hardware`. A printable mesh is
 exported as STL and 3MF (no STEP: there is no solid to write), and every
 printability gate that refuses a solid only warns about it. A mock mesh is
 scenery.
+
+A picture is a `mock` and nothing else: a sticker, a printed panel. Everything
+downstream meets it as a mock mesh, the rectangle of two triangles it is drawn
+on, whose record also carries the `picture` (`_read_picture`). It has colours of
+its own and no solid, so `color`, `material` and `export` are errors beside it.
 """
 
+import base64
 import difflib
+import json
+import math
 import re
 
 from .artifacts import ASSEMBLED_STEM, PRINT_VIEW_ID
@@ -51,7 +62,9 @@ from .geometry import as_shape
 from .hubspec import MAX_NOTE_CHARS, MAX_PARTS, MEMBER_RE, hub_text_problem
 from .materials import MATERIALS
 from .modelchecks import call_model
-from .palette import HARDWARE_COLOR, MOCK_COLOR, palette_colors
+from .palette import (HARDWARE_COLOR, MOCK_COLOR, PICTURE_COLOR,
+                      palette_colors)
+from .paths import project_root
 
 
 # What a part IS, and there are exactly three answers. The kind decides what
@@ -69,13 +82,21 @@ KIND_MOCK = "mock"
 # what is only there so the picture makes sense.
 KINDS = (KIND_PRINTABLE, KIND_HARDWARE, KIND_MOCK)
 
+# The spellings of an entry's geometry, and what a picture has no use for.
+GEOMETRY_KEYS = ("shape", "mesh", "image")
+NOT_BESIDE_IMAGE = {
+    "color": "A picture is drawn in its own colours.",
+    "material": "A picture is what the part looks like already.",
+    "export": "A picture has no solid to export.",
+}
+
 # Every key one catalogue entry is read for. `kind` is required and so is
-# exactly one of `shape`/`mesh`; `color`, `material`, `note` and `export` are
-# not. THERE IS NO DISPLAY NAME, deliberately: the key is the name, in every
-# view and in every file, and a second name would be a second identity to keep
-# in step with the first.
-RECORD_KEYS = frozenset({"shape", "mesh", "kind", "color", "material", "note",
-                         "export"})
+# exactly one of GEOMETRY_KEYS, `image` together with its `size`; `color`,
+# `material`, `note` and `export` are not. THERE IS NO DISPLAY NAME,
+# deliberately: the key is the name, in every view and in every file, and a
+# second name would be a second identity to keep in step with the first.
+RECORD_KEYS = frozenset({*GEOMETRY_KEYS, "size", "kind", "color", "material",
+                         "note", "export"})
 
 # The three arrays a mesh leaf is written from (`views._mesh_leaf`), plus the
 # extent the scene's bounding box has to be widened by (`views._widen_bb`).
@@ -234,6 +255,80 @@ def _check_mesh(mesh, where):
     )
 
 
+def _read_picture(record, where):
+    """An entry's `image` and `size` -> `(mesh, picture)`.
+
+    `mesh` is the rectangle the picture lies on: centred on the origin, facing
+    +Z, the top of the picture towards +Y. `picture` is what a leaf of the view
+    document carries as its `texture`: the PNG's own bytes, and the size.
+    Vertices run bottom left, bottom right, top right, top left, the order of
+    `views.PICTURE_UVS`.
+    """
+    import trimesh
+
+    for name, why in NOT_BESIDE_IMAGE.items():
+        if record.get(name) is not None:
+            raise BuildError(f'{where} carries "{name}" beside "image". {why}')
+
+    size = record.get("size")
+    sides = list(size) if isinstance(size, (list, tuple)) else []
+    if (len(sides) != 2
+            or any(isinstance(side, bool) or not isinstance(side, (int, float))
+                   or not math.isfinite(side) or side <= 0
+                   for side in sides)):
+        raise BuildError(
+            f'{where}: "size" is {size!r}, which is not the size of a picture. '
+            "It is the width and the height the picture is printed at, in "
+            'millimetres, as two positive numbers: "size": (90, 50).'
+        )
+    width, height = (float(side) for side in sides)
+    x, y = width / 2, height / 2
+    mesh = trimesh.Trimesh(
+        vertices=[(-x, -y, 0), (x, -y, 0), (x, y, 0), (-x, y, 0)],
+        faces=[(0, 1, 2), (0, 2, 3)], vertex_normals=[(0, 0, 1)] * 4,
+        process=False)
+    data = base64.b64encode(_png_bytes(record["image"], where)).decode("ascii")
+    return mesh, {"image": {"data": data, "format": "png"},
+                  "width": width, "height": height}
+
+
+def _png_bytes(path, where):
+    """The bytes of the PNG `path` names, relative to the project's root."""
+    from PIL import Image
+
+    if not isinstance(path, str):
+        raise BuildError(
+            f'{where}: "image" is {path!r}, which is a {type(path).__name__} '
+            "and not a string. It is the path of a PNG beside model.py: "
+            '"image": "labels/front.png".'
+        )
+    root = project_root().resolve()
+    source = (root / path).resolve()
+    if not source.is_relative_to(root):
+        raise BuildError(
+            f'{where}: "image" is {path!r}, which is outside the project. The '
+            "hub builds from what was pushed, so the PNG lives in the "
+            "repository, beside model.py."
+        )
+    if not source.is_file():
+        raise BuildError(
+            f'{where}: "image" is {path!r}, and there is no such file in the '
+            "project. The path is relative to model.py, and the file has to be "
+            "committed to reach the hub."
+        )
+    try:
+        # Read to the end: a truncated file opens and fails only at its pixels.
+        with Image.open(source, formats=("PNG",)) as picture:
+            picture.load()
+    except (OSError, SyntaxError, ValueError) as exc:
+        raise BuildError(
+            f'{where}: "image" is {path!r}, which cannot be read as a PNG. '
+            "Whatever its name ends with, the file itself has to be one, and "
+            "whole."
+        ) from exc
+    return source.read_bytes()
+
+
 def _check_note(note, where):
     """The author's note on a part, held to the hub's own rules for it."""
     if not isinstance(note, str):
@@ -278,11 +373,14 @@ def _check_note(note, where):
 
 
 def read_catalogue(model):
-    """parts(), validated, with every entry normalised to the same seven keys.
+    """parts(), validated, with every entry normalised to the same eight keys.
 
-    Runs before any view is looked at and before a single triangle exists: all
-    of it is rules about strings and about the shape of a dict, so a catalogue
-    that cannot be read costs milliseconds rather than a build.
+    A picture comes out as the mesh it is drawn on and its `picture`, which is
+    None on every other entry (`_read_picture`).
+
+    Runs before any view is looked at and before a solid is meshed: all of it is
+    rules about strings and about the shape of a dict, and the reading of the
+    pictures' PNGs, so a catalogue that cannot be read does not cost a build.
 
     ORDER IS PRESERVED, because reproducibility depends on it: the export loop,
     the metrics and the picture list all walk this dict, and a build that
@@ -322,28 +420,39 @@ def read_catalogue(model):
                 'with optional "color", "material", "note" and "export".'
             )
 
-        shape = record.get("shape")
-        mesh = record.get("mesh")
-        if shape is not None and mesh is not None:
+        given = [name for name in GEOMETRY_KEYS if record.get(name) is not None]
+        if len(given) > 1:
             # ONE ENTRY IS ONE PIECE OF GEOMETRY. Two would be two parts under
             # one identity, and every reader downstream -- the export, the
             # gates, the tessellation -- would have to pick, differently in each
             # place, which of them this key means.
             raise BuildError(
-                f'{where} carries both "shape" and "mesh". One is a CadQuery '
-                "object this build computes with, the other a mesh the model "
-                "loaded; an entry has exactly one of them. Give the mesh a "
+                f"{where} carries both "
+                f"{' and '.join(json.dumps(name) for name in given)}. "
+                '"shape" is a CadQuery object this build computes with, "mesh" '
+                'a mesh the model loaded, "image" a picture that lies on a '
+                "face; an entry has exactly one of them. Give the other a "
                 "catalogue key of its own."
             )
-        if shape is None and mesh is None:
+        if not given:
             raise BuildError(
-                f'{where} has no "shape" and no "mesh": there is nothing to '
-                "build"
+                f'{where} has no "shape", no "mesh" and no "image": there is '
+                "nothing to build"
             )
+        if "size" in record and given != ["image"]:
+            raise BuildError(
+                f'{where} carries "size" without "image". A size is the '
+                f'picture\'s; "{given[0]}" has its own.'
+            )
+        shape = record.get("shape")
+        mesh = record.get("mesh")
+        picture = None
         if shape is not None:
             as_shape(shape, where)
-        else:
+        elif mesh is not None:
             _check_mesh(mesh, where)
+        else:
+            mesh, picture = _read_picture(record, where)
 
         if "kind" not in record:
             raise BuildError(
@@ -361,6 +470,12 @@ def read_catalogue(model):
                 f"{KIND_PRINTABLE!r} is exported and gets download buttons, "
                 f"{KIND_HARDWARE!r} is bought and goes into the product, "
                 f"{KIND_MOCK!r} is only there so the picture makes sense."
+            )
+        if picture is not None and kind != KIND_MOCK:
+            raise BuildError(
+                f'{where} is an "image" declared {kind!r}, and a picture has '
+                f"to be {KIND_MOCK!r}: there is no solid in it to print or to "
+                "measure, it is only there to be seen."
             )
         if mesh is not None and kind == KIND_HARDWARE:
             # The interference gate measures hardware, and it reads solids
@@ -416,9 +531,9 @@ def read_catalogue(model):
                 f"not read. Known keys: {', '.join(sorted(RECORD_KEYS))}."
             )
 
-        read[key] = {"shape": shape, "mesh": mesh, "kind": kind,
-                     "color": color, "material": material, "note": note,
-                     "export": export}
+        read[key] = {"shape": shape, "mesh": mesh, "picture": picture,
+                     "kind": kind, "color": color, "material": material,
+                     "note": note, "export": export}
 
     return read
 
@@ -442,7 +557,8 @@ def catalogue_colors(catalogue):
     the build does not, and there is exactly one place to write it now.
     Everything else is painted by what the part IS, which is what makes the
     picture readable at a glance: a palette entry means it is printed, dark
-    grey means it is bought, light grey means it is only scenery.
+    grey means it is bought, light grey means it is only scenery. A picture is
+    white, which its own colours are multiplied by.
 
     "Do not colour a mock" is a rule of the SKILL and deliberately not of this
     build: an author who has a reason to paint one is not wrong, and a gate
@@ -452,5 +568,7 @@ def catalogue_colors(catalogue):
     automatic = {KIND_PRINTABLE: palette.get,
                  KIND_HARDWARE: lambda key: HARDWARE_COLOR,
                  KIND_MOCK: lambda key: MOCK_COLOR}
-    return {key: record["color"] or automatic[record["kind"]](key)
+    return {key: record["color"] or (automatic[record["kind"]](key)
+                                     if record["picture"] is None
+                                     else PICTURE_COLOR)
             for key, record in catalogue.items()}

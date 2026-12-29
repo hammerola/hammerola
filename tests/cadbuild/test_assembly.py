@@ -349,6 +349,19 @@ def test_a_mesh_mock_is_in_the_file_and_out_of_the_measurement(exported, out_dir
     assert (bbox.xlen, bbox.ylen, bbox.zlen) == (30, 40, 50)
 
 
+def test_a_picture_is_in_no_file_of_triangles(exported, out_dir):
+    """An STL has nothing to draw it by, and a flat sheet is no body."""
+    calls, _ = exported
+    product = Meshing(calls, box=Box(0, 0, 0, 30, 40, 50))
+    label = {**node("label", box_mesh(x=100.0)), "picture": {"width": 2.0}}
+    prepared = [view(ASSEMBLED_VIEW_ID, [node("body", Workplane(product)), label])]
+
+    export_assembled(
+        prepared, out_dir, catalogue(body="hardware", label=("mock", box_mesh())))
+
+    assert triangles_in(out_dir / f"{ASSEMBLED_STEM}.stl") == 12
+
+
 @pytest.mark.parametrize("key, deformed", [
     ("screw", None), ("body", "clamped round the pipe")])
 def test_a_printable_in_the_assembly_is_its_own_file_put_in_place(

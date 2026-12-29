@@ -74,7 +74,8 @@ function* corners({ geometry, matrixWorld }: THREE.Mesh): Generator<THREE.Vector
  * The map holds no opacity, so a see-through part is drawn as a sieve that keeps
  * its opacity of the texels and drops the rest. Those of a kind are ranked, the
  * same in every square of {@link SIEVE} by {@link SIEVE}, and kept from the first
- * rank up, for the filter to weigh.
+ * rank up, for the filter to weigh. A picture, whose `map` three hands over
+ * here, drops its transparent areas the same way.
  */
 class CasterMaterial extends THREE.MeshDepthMaterial {
   override onBeforeCompile(shader: THREE.WebGLProgramParametersWithUniforms): void {
@@ -86,7 +87,7 @@ class CasterMaterial extends THREE.MeshDepthMaterial {
       /* glsl */ `
   ivec2 hole = ivec2( gl_FragCoord.xy ) % ${SIEVE};
   if ( gl_FrontFacing && ( hole.x + hole.y ) % 2 == 1 ) discard;
-  if ( opacity * ${RANKS}.0 < float( hole.x / 2 + ${SIEVE / 2} * hole.y ) + 0.5 ) discard;`,
+  if ( diffuseColor.a * ${RANKS}.0 < float( hole.x / 2 + ${SIEVE / 2} * hole.y ) + 0.5 ) discard;`,
     );
   }
 }
@@ -135,7 +136,8 @@ export class StudioShadow {
     const parts = faces(model).filter((part) => part.visible && part.material.visible);
     for (const part of parts) {
       const { material } = part;
-      const opaque = material.opacity === 1;
+      // A picture's edge is blended, whatever the opacity of the part.
+      const opaque = material.opacity === 1 && !(material as THREE.MeshStandardMaterial).map;
       part.castShadow = true;
       (part.customDepthMaterial ??= new CasterMaterial()).opacity = material.opacity;
       // Of a one-sided face three would draw the far side alone.

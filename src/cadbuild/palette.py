@@ -36,6 +36,14 @@ MOCK_COLOR = "#8a8d91"
 # from every colour above as the two closest of those sit from each other
 # (floor 36.6; this value is at 78.7).
 HARDWARE_COLOR = "#3f444b"
+# What a picture is multiplied by wherever a part's colour and its texture
+# meet: white, which leaves the picture its own colours.
+PICTURE_COLOR = "#ffffff"
+# How far in front of its face a picture is drawn, in millimetres, by a reader
+# that settles two flush faces by depth alone (the preview, the standalone GLB):
+# about the thickness of a real sticker. The view document keeps it in the
+# plane, and the page gives it the face in the plane (`coplanar.js`).
+PICTURE_LIFT_MM = 0.1
 
 # Opaque unless the part says otherwise. The default is 1.0 and not something
 # slightly under it for the reason NEARLY_OPAQUE_MIN exists.

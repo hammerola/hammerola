@@ -10,7 +10,8 @@ What a model.py must define:
 
     parts()       -> {key: {"shape": Workplane, "kind": "printable"|"hardware"
                             |"mock", "color"?, "material"?, "note"?,
-                            "export"?}}
+                            "export"?}}; instead of "shape", "mesh": a
+                     trimesh, or "image": the path of a PNG, with its "size"
     views()       -> [{"id", "name"?, "parts": [<references into parts()>], ...}]
     checks()      optional, and run after the geometry gate
 

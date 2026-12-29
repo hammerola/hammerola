@@ -61,7 +61,7 @@ its tsconfig. Its `docs/`, `examples/` and `tests/` are not vendored.
 
 ## What we changed, and why
 
-Twenty files, all of them but `package.json` carrying the reason in a comment of
+Twenty-one files, all of them but `package.json` carrying the reason in a comment of
 their own:
 
 * `viewer/src/index.ts` re-exports three's namespace, so the page can name the
@@ -139,6 +139,18 @@ their own:
   `leaf-batches.ts` tells these materials apart and carries the grain attribute,
   and the caps in `clipping.ts` follow the part's colour.
   `ui/tests/surface.test.js` runs it out of the bundle;
+* a part with a picture on it (`texture` and the shape's `uvs`), a sticker,
+  which the library draws as an unlit plane that cannot be picked or
+  highlighted:
+  `viewer/src/scene/nestedgroup.ts` sends it the way of every shape, with the
+  picture as the `map` of its face materials, and
+  `viewer/src/rendering/picture.ts` is ours: how the picture is read, its
+  transparent areas, and the textures, which are freed with the model.
+  `material-factory.ts` loses the material of the unlit plane,
+  `studio-shadow.ts` lets the light through where the picture is transparent,
+  `depth-peeling.ts` tells the picture which pass is drawn for its depth alone,
+  and `viewer.ts` draws a frame once a picture is decoded.
+  `ui/tests/picture.test.js` runs it out of the bundle;
 * the page's "Hover highlight" setting: `viewer/src/core/viewer.ts` gains
   `setHoverHighlight` (the hub turns hover preselection off unless the reader
   ticks it in Settings), and `viewer/src/core/picking-controller.ts` reads it

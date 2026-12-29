@@ -58,6 +58,16 @@ describe('what the picture is made of', () => {
     const { parts } = drawn({ '/m/pane': part('#c9a227', { surface: glass }), '/m/bar': part('#c9a227', { surface: plain }) })
     expect(parts.map((one) => one.surface)).toEqual([glass, { ...plain, color: '#c9a227' }])
   })
+
+  it('takes the picture on a part as the browser\'s own image, with the UVs it is laid by', () => {
+    const label = part('#ffffff', {}, { map: new THREE.Texture(new Image()) })
+    label.front.geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1]), 2))
+    const { parts } = drawn({ '/m/label': label, '/m/case': part('#c9a227') })
+    expect(parts.map((one) => one.picture)).toEqual([label.front.material.map.image, undefined])
+    expect([...parts[0].uv]).toEqual([0, 0, 1, 0, 0, 1])
+    // nothing of the page's three crosses: every value is plain, or the browser's
+    expect(Object.values(parts[0]).filter((value) => value.isTexture || value.isBufferAttribute)).toEqual([])
+  })
 })
 
 describe('the Render button', () => {

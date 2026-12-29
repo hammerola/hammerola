@@ -29,6 +29,7 @@ from src.cadbuild.comparescene import (ADDED_COLOR, DIFFERENCE_ALPHA,
                                        SHELL_ALPHA, SHELL_COLOR, STATUSES,
                                        build_scene, report)
 
+from fakes import catalogue
 
 BOX = {"xmin": -10.0, "ymin": -10.0, "zmin": 0.0,
        "xmax": 10.0, "ymax": 10.0, "zmax": 20.0}
@@ -879,6 +880,34 @@ def test_a_leaf_with_no_key_is_refused_by_the_report_too():
     assert "key" in str(exc.value) and "assembled" in str(exc.value)
 
 
+def test_a_picture_that_changed_is_a_changed_part_and_is_drawn_whole(
+        tessellator):
+    """No walk measures a picture, and the documents hold it whole: another PNG,
+    or the same one at another size, is another part."""
+    def labelled(name, data, width=90.0):
+        return {**leaf(name), "texture": {
+            "image": {"data": data, "format": "png"}, "width": width,
+            "height": 50.0}}
+
+    a = document(leaf("body"), labelled("same", "AAAA"),
+                 labelled("redrawn", "AAAA"), labelled("resized", "AAAA"))
+    b = document(leaf("body"), labelled("same", "AAAA"),
+                 labelled("redrawn", "BBBB"), labelled("resized", "AAAA", 80.0))
+    lines = rows(report({}, a, b, view_id="assembled", refused={},
+                        covered={"body"}))
+    assert {key: line["status"] for key, line in lines.items()} == {
+        "body": "unchanged", "same": "unchanged",
+        "redrawn": "changed", "resized": "changed"}
+
+    made = scene(a, b)
+    drawn = children(made)
+    for name, color in (("removed", REMOVED_COLOR), ("added", ADDED_COLOR)):
+        assert [(one["key"], one["color"]) for one in leaves(drawn[name])] == [
+            ("redrawn", color), ("resized", color)]
+    # A colour says what happened to a part, so none is drawn in its own.
+    assert all(one["texture"] is None for one in leaves(made))
+
+
 def test_the_report_and_the_scene_agree_on_which_parts_changed(tessellator):
     """One statement in two forms, out of the same two documents: a part the
     report calls changed has bright geometry in the scene, and a part it calls
@@ -947,11 +976,9 @@ def test_a_real_difference_is_drawn_in_the_part_coordinates_and_placed(tmp_path)
         # every `<part>.step` as `cq.Assembly(obj, name=name)`.
         cq.Assembly(body, name="body").export(str(out_dir / "body.step"),
                                               exportType="STEP")
-        catalogue = {"body": {"shape": body, "mesh": None, "kind": "printable",
-                              "color": None, "material": None, "note": None}}
         export_views(prepare_views(
             [{"id": "assembled", "parts": [{"part": "body", "at": placement}]}],
-            catalogue), out_dir)
+            catalogue(body=("printable", body))), out_dir)
         return out_dir / "body.step", json.loads(
             (out_dir / "assembled.json").read_text(encoding="utf-8"))
 

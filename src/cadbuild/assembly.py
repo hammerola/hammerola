@@ -57,9 +57,13 @@ def _view_objects(prepared, vid, besides=()):
 
 
 def _view_meshes(prepared, vid):
-    """The trimeshes a prepared view draws, in order, each already placed."""
+    """The trimeshes a prepared view draws, in order, each already placed.
+
+    Not the rectangle of a picture: an STL has no picture to put on it, and an
+    open sheet is no body.
+    """
     return [node["mesh"] for node in _view_nodes(prepared, vid)
-            if node["mesh"] is not None]
+            if node["mesh"] is not None and node["picture"] is None]
 
 
 def _from_their_files(prepared, vid, catalogue):

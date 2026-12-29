@@ -19,10 +19,16 @@
 // +0.05 factor with +16 units cleared the rim at every view from face-on to 85
 // degrees. Factor alone fails near face-on, where the depth slope vanishes;
 // units alone fail at oblique views. Twice that is used.
+//
+// A picture lies on a face of another part whatever their sizes, so it is not
+// paired with other parts at all: it is drawn before every face, by enough to
+// cover the edges of the part under it too, which the +1/+1 leaves on top.
 
 const PLANE = 0; // GeomAbs_Plane, as a shape's `face_types` codes it
 export const STEP_FACTOR = 0.1;
 export const STEP_UNITS = 32;
+export const PICTURE_FACTOR = -2;
+const PICTURE_UNITS = -2 * STEP_UNITS;
 // Two faces are in one plane when their unit normals agree to 1e-4 and their
 // distances from the origin to a micron (model units are millimetres).
 const NORMAL_GRID = 1e4;
@@ -112,8 +118,13 @@ export function settleCoplanar(nestedGroup, doc) {
       const { faces, diagonal } = planarFaces(node.shape, group.front.matrixWorld);
       size.set(node.id, diagonal);
       for (const face of faces) {
-        if (!planes.has(face.key)) planes.set(face.key, []);
-        planes.get(face.key).push({ id: node.id, box: face.box });
+        const key = node.texture ? `picture ${face.key}` : face.key;
+        if (!planes.has(key)) planes.set(key, []);
+        planes.get(key).push({ id: node.id, box: face.box });
+      }
+      if (node.texture) {
+        group.front.material.polygonOffsetFactor += PICTURE_FACTOR;
+        group.front.material.polygonOffsetUnits += PICTURE_UNITS;
       }
     }
     const partners = new Map();
@@ -132,8 +143,10 @@ export function settleCoplanar(nestedGroup, doc) {
       }
     }
     // Smallest first, so each part lands one step behind the deepest of its
-    // smaller partners. Two of a size are told apart the same way.
-    const order = [...partners.keys()].sort((p, q) => size.get(p) - size.get(q));
+    // smaller partners. Two of a size are told apart the same way, the later of
+    // the document first: in a comparison that is the new revision's.
+    const order = [...size.keys()].filter((id) => partners.has(id)).reverse()
+      .sort((p, q) => size.get(p) - size.get(q));
     for (const id of order) {
       let level = 0;
       for (const other of partners.get(id)) {

@@ -46,10 +46,12 @@ def leaf(name, low, high, loc=STILL, **more):
                       "triangles": [0, 1, 2], "triangles_per_face": [1]}, **more}
 
 
+PICTURE = {"image": {"data": "QUJD", "format": "png"}, "width": 4, "height": 2}
 DOC = {"name": "Group", "loc": STILL, "parts": [
     {"name": "board", "loc": STILL, "parts": [
         leaf("pcb", (-10, -10, 0), (10, 10, 2)),
-        leaf("U1", (-1, -1, 0), (1, 1, 1), loc=[[4, 0, 2], [0, 0, 0, 1]])]},
+        leaf("U1", (-1, -1, 0), (1, 1, 1), loc=[[4, 0, 2], [0, 0, 0, 1]],
+             texture=PICTURE)]},
     {"name": "case", "loc": STILL, "joint": "apart", "travel": [0, 0, 40], "parts": [
         leaf("lid", (0, 0, 0), (10, 0, 2), joint="hinge")]},
     # Not drawn by the page: alpha 0.
@@ -81,6 +83,11 @@ def refusal(**fields):
 
 def close(value):
     return pytest.approx(value, abs=1e-9)
+
+
+def test_a_part_with_a_picture_on_it_brings_it_into_the_scene():
+    assert {one["path"]: one["texture"] for one in SCENE["leaves"]
+            if one["texture"]} == {"board/U1": PICTURE}
 
 
 def test_an_empty_clip_takes_the_defaults():

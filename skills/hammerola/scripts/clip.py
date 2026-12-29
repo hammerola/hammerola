@@ -20,6 +20,7 @@ Units of that part: millimetres, seconds from the start of the shot, degrees. A 
 """
 
 import argparse
+import base64
 import difflib
 import json
 import math
@@ -320,6 +321,7 @@ def read_scene(doc):
             axes = [shape["vertices"][axis::3] for axis in range(3)]
             leaves.append({"node": index, "path": path, "shape": shape, "color": entry["color"],
                            "alpha": entry["alpha"], "material": entry.get("material"),
+                           "texture": entry.get("texture"),
                            "box": (tuple(map(min, axes)), tuple(map(max, axes)))})
 
     walk(doc, None, "")
@@ -643,6 +645,13 @@ ROUNDING, MAX_ROUNDING = 0.2, 0.4
 BRUSH_STRETCH = 40
 # What a part without a material is made of.
 SATIN_PLASTIC = {"roughness": 0.38}
+# How far off its face a picture is drawn, in millimetres: the thickness of a real sticker. In
+# the plane of the face the two would share every ray.
+PICTURE_LIFT = 0.1
+# What the colours of a picture are multiplied by. The white of a PNG is brighter than any paper,
+# and under this light it is cut off at the white of the frame together with the edges of what is
+# printed on it, which thins small print.
+PICTURE_WHITE = 0.65
 # The darkening of the picture in its corners, a share of the light.
 VIGNETTE = 0.18
 # The contrast of the picture, as a power about the light that keeps its level.
@@ -681,11 +690,15 @@ def face_rounding(shape):
     return np.repeat(np.minimum(middle * ROUNDING, MAX_ROUNDING), counts)
 
 
-def build_mesh(name, shape):
-    """The leaf's mesh in its own frame, shaded by the document's normals."""
+def build_mesh(leaf):
+    """The leaf's mesh in its own frame, shaded by the document's normals, a picture's with the
+    UVs it is laid by."""
     import bpy
     import numpy as np
+    name, shape = leaf["path"], leaf["shape"]
     points = np.asarray(shape["vertices"], dtype=np.float32) * METRES
+    if leaf["texture"]:
+        points += np.asarray(shape["normals"], dtype=np.float32) * PICTURE_LIFT * METRES
     triangles = np.asarray(shape["triangles"], dtype=np.int32)
     mesh = bpy.data.meshes.new(name)
     mesh.vertices.add(len(points) // 3)
@@ -700,6 +713,9 @@ def build_mesh(name, shape):
     mesh.shade_smooth()
     mesh.normals_split_custom_set_from_vertices(
         np.asarray(shape["normals"], dtype=np.float32).reshape(-1, 3))
+    if leaf["texture"]:
+        uvs = np.asarray(shape["uvs"], dtype=np.float32).reshape(-1, 2)
+        mesh.uv_layers.new(name="picture").data.foreach_set("uv", uvs[triangles].ravel())
     return mesh
 
 
@@ -718,10 +734,13 @@ class Materials:
             low, high = leaf["box"]
             size = _sub(high, low)
             along = size.index(max(size))
-        key = (leaf["material"], leaf["color"], leaf["alpha"], along)
+        png = leaf["texture"] and leaf["texture"]["image"]["data"]
+        key = (leaf["material"], leaf["color"], leaf["alpha"], along, png)
         if key not in self.made:
             self.made[key] = self._make(surface, surface.get("color", leaf["color"]),
                                         leaf["alpha"], along)
+            if png:
+                self._lay_picture(self.made[key], base64.b64decode(png), leaf["alpha"])
         return self.made[key]
 
     def _make(self, surface, color, alpha, along):
@@ -766,6 +785,29 @@ class Materials:
         if surface.get("transmission"):
             self._let_light_through(material, surface["transmission"])
         return material
+
+    @staticmethod
+    def _lay_picture(material, png, alpha):
+        """Put a picture on the material by the mesh's UVs, see-through where the PNG is."""
+        import bpy
+        nodes, link = material.node_tree.nodes, material.node_tree.links.new
+        image = bpy.data.images.new("picture", 1, 1)
+        image.pack(data=png, data_len=len(png))
+        image.source = "FILE"
+        picture = nodes.new("ShaderNodeTexImage")
+        picture.image = image
+        picture.extension = "EXTEND"
+        paper = nodes.new("ShaderNodeVectorMath")
+        paper.operation = "SCALE"
+        paper.inputs["Scale"].default_value = PICTURE_WHITE
+        cover = nodes.new("ShaderNodeMath")
+        cover.operation = "MULTIPLY"
+        cover.inputs[1].default_value = alpha
+        shader = nodes["Principled BSDF"].inputs
+        link(picture.outputs["Color"], paper.inputs[0])
+        link(paper.outputs["Vector"], shader["Base Color"])
+        link(picture.outputs["Alpha"], cover.inputs[0])
+        link(cover.outputs["Value"], shader["Alpha"])
 
     @staticmethod
     def _let_light_through(material, transmission):
@@ -1113,7 +1155,7 @@ def render_clip(job, folder):
     for index, leaf in enumerate(model["leaves"]):
         if all(index in out for out in hidden):
             continue
-        mesh = build_mesh(leaf["path"], leaf["shape"])
+        mesh = build_mesh(leaf)
         mesh.materials.append(materials.of(leaf))
         thing = bpy.data.objects.new(leaf["path"], mesh)
         thing.rotation_mode = "QUATERNION"

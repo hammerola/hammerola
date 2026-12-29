@@ -13,9 +13,10 @@ document, and `ui/src/viewport/glbview.js` turns it back into what
     primitive) and its edges as a LINES primitive, the points of
     `shape.edges` in order.
   * Everything else -- the tree, names, ids, colours, `loc`, `bb`, the face
-    and edge codes and counts, `obj_vertices`, joints -- is the document
-    itself, in the root's `extras[DOCUMENT_KEY]`, with each moved buffer left
-    as `[]` so the reader knows which of them the leaf had.
+    and edge codes and counts, `obj_vertices`, joints, a picture's `uvs` and
+    `texture` -- is the document itself, in the root's `extras[DOCUMENT_KEY]`,
+    with each moved buffer left as `[]` so the reader knows which of them the
+    leaf had.
   * Positions (vertices and edges) are written where the viewer draws them:
     through the leaf's placement, the `loc` of the root, of every group above
     it and of its own. The one 16-bit grid is then laid over the view as it is

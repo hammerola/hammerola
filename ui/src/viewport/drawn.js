@@ -1,7 +1,9 @@
-// What the viewer draws, as plain data: numbers, strings and typed arrays, for
-// the Render button's picture (ui/src/render/render.js). That bundle carries a
-// three of its own, and an object of the page's three is not one of its classes,
-// so none crosses.
+// What the viewer draws, as plain data: numbers, strings, typed arrays and the
+// browser's own images, for the Render button's picture
+// (ui/src/render/render.js). That bundle carries a three of its own, and an
+// object of the page's three is not one of its classes, so none crosses.
+
+import { PICTURE_FACTOR } from './coplanar.js';
 
 /** The roughness and the rest of a part that has no surface of its own: plain
  *  printed plastic. The viewer's own numbers (`renderOptions`) make a drawing
@@ -25,7 +27,11 @@ const UP = [0, 0, 1];
  * see-through: glass is `surface.transmission`.
  *
  * `depth` orders the parts that share a plane, the larger deeper: the offset
- * `settleCoplanar` gave them, which on the page decides who is seen.
+ * `settleCoplanar` gave them, which on the page decides who is seen. A picture's
+ * lead over all of them is left out: its geometry stands off its face already.
+ *
+ * A part with a picture on it has `picture`, the decoded image, and the `uv` it
+ * is laid by.
  *
  * The index is a copy, because a BVH reorders the triangles of the one it is
  * built over; the positions and normals are the viewer's own arrays, only read.
@@ -38,6 +44,7 @@ export function drawnModel(g, box) {
     front.updateWorldMatrix(true, false);
     const { geometry } = front;
     const surface = group.surface || PLASTIC;
+    const { map, polygonOffsetFactor } = front.material;
     parts.push({
       position: geometry.getAttribute("position").array,
       normal: geometry.getAttribute("normal").array,
@@ -45,7 +52,8 @@ export function drawnModel(g, box) {
       matrix: front.matrixWorld.toArray(),
       surface: { ...surface, color: surface.color || `#${group.originalColor.getHexString()}` },
       opacity: group.transparent ? group.opacity * group.alpha : group.alpha,
-      depth: front.material.polygonOffsetFactor,
+      depth: polygonOffsetFactor - (map ? PICTURE_FACTOR : 0),
+      ...(map && { picture: map.image, uv: geometry.getAttribute("uv").array }),
     });
   }
   const at = g.canvas.getBoundingClientRect();

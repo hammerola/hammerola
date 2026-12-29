@@ -154,6 +154,12 @@ export interface PeelUniforms {
    */
   uPeelToneMapped: THREE.IUniform<boolean>;
   /**
+   * HAMMEROLA'S PATCH: on in the pass that is drawn for the opaque depth alone,
+   * where a picture has to decide which of its half-transparent pixels are in
+   * front of the translucent parts (picture.ts).
+   */
+  uPeelDepthOnly: THREE.IUniform<boolean>;
+  /**
    * Each patched material's own `uPeelPolygonOffset` (factor, units), which
    * differ between materials, so it is not shared like the rest. Written every
    * peeled frame from the material, as the peel passes turn the offset off.
@@ -170,6 +176,7 @@ export function createPeelUniforms(): PeelUniforms {
     uPeelPrevDepth: { value: null },
     uPeelResolution: { value: new THREE.Vector2(1, 1) },
     uPeelToneMapped: { value: false },
+    uPeelDepthOnly: { value: false },
     polygonOffsets: new WeakMap(),
   };
 }
@@ -540,7 +547,9 @@ export class DepthPeeling {
       renderer.setClearColor(0x000000, 0);
       renderer.setRenderTarget(targets.opaque);
       renderer.clear(true, true, true);
+      uniforms.uPeelDepthOnly.value = true;
       renderer.render(scene, camera);
+      uniforms.uPeelDepthOnly.value = false;
 
       // (c) peel. The nearest surviving surface must OVERWRITE the layer, not
       // blend into it, and the depth it writes must be its gl_FragCoord.z, so
@@ -629,6 +638,7 @@ export class DepthPeeling {
       // The depth textures are attached to targets; a sampler still pointing at
       // one when pass A is drawn into that target would be a feedback loop.
       uniforms.uPeelActive.value = false;
+      uniforms.uPeelDepthOnly.value = false;
       uniforms.uPeelOpaqueDepth.value = null;
       uniforms.uPeelPrevDepth.value = null;
       restorePassLayers(this._snapshot);

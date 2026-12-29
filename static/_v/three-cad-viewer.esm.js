@@ -4001,19 +4001,6 @@ class MaterialFactory {
         return material;
     }
     /**
-     * Create a basic material for texture-mapped surfaces.
-     */
-    createTextureMaterial({ texture, visible = true }, label) {
-        const material = new THREE.MeshBasicMaterial({
-            color: "#ffffff",
-            map: texture,
-            side: THREE.DoubleSide,
-            visible: visible,
-        });
-        gpuTracker.track("material", material, label ?? "MeshBasicMaterial (textured)");
-        return material;
-    }
-    /**
      * Create a Studio mode material from a resolved MaterialAppearance.
      *
      * Always creates MeshPhysicalMaterial (except when `unlit: true`, which
@@ -5930,6 +5917,7 @@ function createPeelUniforms() {
         uPeelPrevDepth: { value: null },
         uPeelResolution: { value: new THREE.Vector2(1, 1) },
         uPeelToneMapped: { value: false },
+        uPeelDepthOnly: { value: false },
         polygonOffsets: new WeakMap(),
     };
 }
@@ -6212,7 +6200,9 @@ class DepthPeeling {
             renderer.setClearColor(0x000000, 0);
             renderer.setRenderTarget(targets.opaque);
             renderer.clear(true, true, true);
+            uniforms.uPeelDepthOnly.value = true;
             renderer.render(scene, camera);
+            uniforms.uPeelDepthOnly.value = false;
             // (c) peel. The nearest surviving surface must OVERWRITE the layer, not
             // blend into it, and the depth it writes must be its gl_FragCoord.z, so
             // the next pass can peel behind it: no blending, depth written, no offset.
@@ -6286,6 +6276,7 @@ class DepthPeeling {
             // The depth textures are attached to targets; a sampler still pointing at
             // one when pass A is drawn into that target would be a feedback loop.
             uniforms.uPeelActive.value = false;
+            uniforms.uPeelDepthOnly.value = false;
             uniforms.uPeelOpaqueDepth.value = null;
             uniforms.uPeelPrevDepth.value = null;
             restorePassLayers(this._snapshot);
@@ -6412,7 +6403,8 @@ function* corners({ geometry, matrixWorld }) {
  * The map holds no opacity, so a see-through part is drawn as a sieve that keeps
  * its opacity of the texels and drops the rest. Those of a kind are ranked, the
  * same in every square of {@link SIEVE} by {@link SIEVE}, and kept from the first
- * rank up, for the filter to weigh.
+ * rank up, for the filter to weigh. A picture, whose `map` three hands over
+ * here, drops its transparent areas the same way.
  */
 class CasterMaterial extends THREE.MeshDepthMaterial {
     onBeforeCompile(shader) {
@@ -6423,7 +6415,7 @@ class CasterMaterial extends THREE.MeshDepthMaterial {
         /* glsl */ `
   ivec2 hole = ivec2( gl_FragCoord.xy ) % ${SIEVE};
   if ( gl_FrontFacing && ( hole.x + hole.y ) % 2 == 1 ) discard;
-  if ( opacity * ${RANKS}.0 < float( hole.x / 2 + ${SIEVE / 2} * hole.y ) + 0.5 ) discard;`);
+  if ( diffuseColor.a * ${RANKS}.0 < float( hole.x / 2 + ${SIEVE / 2} * hole.y ) + 0.5 ) discard;`);
     }
 }
 /** The light's shadow and the ground it falls on. */
@@ -6463,7 +6455,8 @@ class StudioShadow {
         const parts = faces(model).filter((part) => part.visible && part.material.visible);
         for (const part of parts) {
             const { material } = part;
-            const opaque = material.opacity === 1;
+            // A picture's edge is blended, whatever the opacity of the part.
+            const opaque = material.opacity === 1 && !material.map;
             part.castShadow = true;
             (part.customDepthMaterial ?? (part.customDepthMaterial = new CasterMaterial())).opacity = material.opacity;
             // Of a one-sided face three would draw the far side alone.
@@ -7411,6 +7404,114 @@ class LeafBatches {
         }
         return merged;
     }
+}
+
+/**
+ * HAMMEROLA'S PATCH: a part with a picture on it, a sticker. It is drawn as any
+ * other part is, by the same materials with the picture as their `map`, so
+ * light, picking, the highlight, ghosting, the section and Studio treat it as a
+ * part; what is its own is how the picture is read and how its transparent
+ * areas leave the part behind it in sight.
+ */
+/**
+ * The pictures of one model, each of them on the GPU once however many parts
+ * show it. They are this object's: disposing a material leaves its textures
+ * alone, and `NestedGroup.dispose` disposes this.
+ */
+class Pictures {
+    constructor() {
+        this._textures = new Map();
+        /**
+         * Called when a picture is ready to be drawn, which is after the first frame:
+         * the browser decodes it on its own time, and until then it is transparent.
+         */
+        this.onLoad = () => { };
+    }
+    of({ format, data }) {
+        const known = this._textures.get(data);
+        if (known !== undefined)
+            return known;
+        const image = new Image();
+        const texture = new THREE.Texture(image);
+        gpuTracker.trackTexture(texture, "Picture");
+        // Under a transparent pixel a PNG holds any colour, usually black, which
+        // the filter would mix into the edge of the picture. Multiplied by its
+        // alpha it holds none. That is done to the file's own numbers, so they are
+        // read as they are and decoded from sRGB in the shader.
+        texture.premultiplyAlpha = true;
+        texture.colorSpace = THREE.NoColorSpace;
+        // Three takes as much of it as the GPU has.
+        texture.anisotropy = 16;
+        image.onload = () => {
+            texture.needsUpdate = true;
+            this.onLoad();
+        };
+        image.onerror = () => logger.warn("a picture of the model cannot be read");
+        image.src = `data:image/${format};base64,${data}`;
+        this._textures.set(data, texture);
+        return texture;
+    }
+    dispose() {
+        for (const texture of this._textures.values()) {
+            texture.image.onload = null;
+            gpuTracker.untrack("texture", texture);
+            texture.dispose();
+        }
+        this._textures.clear();
+    }
+}
+/**
+ * How far off its face a picture is drawn, in millimetres. An opaque one is told
+ * from the face by the offset the page gives it (`ui/src/viewport/coplanar.js`);
+ * this is for what draws the faces without offsets: the pass that finds the part
+ * under the pointer, the peeling of two ghosted parts, and the page's own copies
+ * of the model for AR and the Render button.
+ */
+const LIFT = 0.05;
+/** The vertices of a picture, given in its plane, where they are drawn. */
+function liftPicture(positions, normals) {
+    return positions.map((value, i) => value + LIFT * normals[i]);
+}
+/**
+ * The `renderOrder` of an opaque picture, from 998 to 999: after every opaque
+ * part and the caps of a section, before the lines of edges. Its edge and its
+ * half-transparent areas are blended over what is drawn already, so of two
+ * pictures the larger goes first, the panel before the sticker on it.
+ */
+function pictureRenderOrder(width, height) {
+    return 998 + 1 / (1 + Math.hypot(width, height));
+}
+const MAP_ANCHOR = "#include <map_fragment>";
+/**
+ * The pass for the depth of the opaque parts decides where the ghosted parts
+ * behind them are not drawn. A half-transparent pixel has to have them drawn:
+ * left out along the edge of a picture, they let the background through it.
+ */
+const MAP_PICTURE = /* glsl */ `
+  vec4 picture = texture2D( map, vMapUv );
+  if ( picture.a == 0.0 || ( uPeelDepthOnly && picture.a < 0.9 ) ) discard;
+  diffuseColor *= sRGBTransferEOTF( vec4( picture.rgb / picture.a, picture.a ) );`;
+/**
+ * Draw `material` with `texture`, one of {@link Pictures}: its colour times the
+ * material's, its alpha times the material's opacity. Chained like the other
+ * patches (`patchPeelMaterial`).
+ */
+function patchPictureMaterial(material, texture, { uPeelDepthOnly }) {
+    const prevCompile = material.onBeforeCompile;
+    const prevKey = material.customProgramCacheKey;
+    material.map = texture;
+    material.onBeforeCompile = (shader, renderer) => {
+        prevCompile.call(material, shader, renderer);
+        if (!shader.fragmentShader.includes(MAP_ANCHOR)) {
+            throw new Error(`patchPictureMaterial: shader anchor not found: ${MAP_ANCHOR}`);
+        }
+        shader.uniforms.uPeelDepthOnly = uPeelDepthOnly;
+        shader.fragmentShader =
+            "uniform bool uPeelDepthOnly;\n" +
+                shader.fragmentShader.replace(MAP_ANCHOR, MAP_PICTURE);
+    };
+    material.customProgramCacheKey = () => `${prevKey.call(material)}|picture`;
+    material.needsUpdate = true;
 }
 
 /**
@@ -9486,6 +9587,7 @@ class NestedGroup {
         this.highlight = null;
         this.peelUniforms = createPeelUniforms();
         this.batches = new LeafBatches();
+        this.pictures = new Pictures();
         this.meshGeometry = new MeshGeometrySource();
         this.clipPlanes = null;
         this.materialsTable = null;
@@ -9516,6 +9618,7 @@ class NestedGroup {
             deepDispose(this.rootGroup);
             this.rootGroup = null;
         }
+        this.pictures.dispose();
         this._disposeStudioResources();
         this.resolvedMaterials.clear();
         this.resolvedMaterialX.clear();
@@ -9773,10 +9876,13 @@ class NestedGroup {
     /**
      * Render a tessellated 3D shape with front/back faces and optional edges.
      */
-    renderShape(shape, color, alpha, renderback, path, name, states, geomtype = null, subtype = null, texture_data = null, texture_width = null, texture_height = null, surface = null) {
-        const positions = this._toFloat32Array(shape.vertices);
+    renderShape(shape, color, alpha, renderback, path, name, states, geomtype = null, subtype = null, picture = null, surface = null) {
         const normals = this._toFloat32Array(shape.normals);
         const triangles = this._toUint32Array(shape.triangles);
+        // HAMMEROLA'S PATCH: a sticker (picture.ts).
+        const texture = picture !== null && shape.uvs ? this.pictures.of(picture.image) : null;
+        const vertices = this._toFloat32Array(shape.vertices);
+        const positions = texture !== null ? liftPicture(vertices, normals) : vertices;
         const group = new ObjectGroup(this.defaultOpacity, alpha ?? 1.0, this.edgeColor, geomtype, subtype, renderback);
         this.groups[path] = group;
         group.name = path.replaceAll("/", this.delim);
@@ -9786,72 +9892,50 @@ class NestedGroup {
         else if (alpha < 1.0) {
             this.transparent = true;
         }
-        let shapeGeometry;
-        let texture = null;
-        let frontMaterial;
-        if (texture_data != null) {
-            const url = `data:image/${texture_data.format};base64,${texture_data.data}`;
-            const img = new Image();
-            shapeGeometry = gpuTracker.trackGeometry(new THREE.PlaneGeometry(texture_width, texture_height), `PlaneGeometry (textured) for ${path}`);
-            texture = gpuTracker.trackTexture(new THREE.Texture(img), `Texture for ${path}`);
-            texture.colorSpace = THREE.SRGBColorSpace;
-            // Set src after texture is created, and mark needsUpdate in onload handler
-            // to avoid "Texture marked for update but image is incomplete" warning
-            img.onload = () => {
-                texture.needsUpdate = true;
-            };
-            img.src = url;
-            frontMaterial = this.materialFactory.createTextureMaterial({ texture }, `MeshBasicMaterial (textured) for ${path}`);
-            renderback = false;
+        const shapeGeometry = gpuTracker.trackGeometry(new THREE.BufferGeometry(), `BufferGeometry (shape) for ${path}`);
+        shapeGeometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+        shapeGeometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+        shapeGeometry.setIndex(new THREE.BufferAttribute(triangles, 1));
+        if (shape.uvs && shape.uvs.length > 0) {
+            const uvArray = shape.uvs instanceof Float32Array
+                ? shape.uvs
+                : new Float32Array(shape.uvs);
+            shapeGeometry.setAttribute("uv", new THREE.BufferAttribute(uvArray, 2));
         }
-        else {
-            shapeGeometry = gpuTracker.trackGeometry(new THREE.BufferGeometry(), `BufferGeometry (shape) for ${path}`);
-            shapeGeometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-            shapeGeometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
-            shapeGeometry.setIndex(new THREE.BufferAttribute(triangles, 1));
-            if (shape.uvs && shape.uvs.length > 0) {
-                const uvArray = shape.uvs instanceof Float32Array
-                    ? shape.uvs
-                    : new Float32Array(shape.uvs);
-                shapeGeometry.setAttribute("uv", new THREE.BufferAttribute(uvArray, 2));
+        // id-based picking: tag each vertex with its face component id
+        // on the existing indexed geometry. Compact group only (assignIds).
+        if (this.assignIds) {
+            const { componentId, collisions } = buildFaceComponentIds(positions.length / 3, shape.triangles, shape.triangles_per_face, path, subtype, this.registry);
+            applyComponentIds(shapeGeometry, componentId);
+            if (collisions > 0) {
+                logger.warn(`componentId: ${collisions} cross-face shared vertices in ${path} ` +
+                    "(face picking ok; de-index needed only if this solid must split)");
             }
-            // id-based picking: tag each vertex with its face component id
-            // on the existing indexed geometry. Compact group only (assignIds); textured
-            // faces use PlaneGeometry above and are skipped by construction.
-            if (this.assignIds) {
-                const { componentId, collisions } = buildFaceComponentIds(positions.length / 3, shape.triangles, shape.triangles_per_face, path, subtype, this.registry);
-                applyComponentIds(shapeGeometry, componentId);
-                if (collisions > 0) {
-                    logger.warn(`componentId: ${collisions} cross-face shared vertices in ${path} ` +
-                        "(face picking ok; de-index needed only if this solid must split)");
-                }
+        }
+        group.shapeGeometry = shapeGeometry;
+        const frontMaterial = this.materialFactory.createFrontFaceMaterial({
+            color: color,
+            alpha: alpha,
+            visible: states[0] == 1,
+        }, `MeshStandardMaterial (front) for ${path}`, surface !== null);
+        frontMaterial.name = "frontMaterial";
+        // tint by componentId in-shader (compact group only).
+        this.highlight?.patchFaceMaterial(frontMaterial);
+        // HAMMEROLA'S PATCH: a part with a surface of its own. The material is
+        // the one it is drawn with in every mode, looking as any other part's
+        // until Studio writes the surface onto it (ObjectGroup.setSurface).
+        if (surface !== null) {
+            group.surface = surface;
+            // What tells leaf-batches.ts that this physical material is a leaf's
+            // own look, which its STATE list covers.
+            frontMaterial.userData.surface = true;
+            if (surface.grain) {
+                shapeGeometry.computeBoundingBox();
+                shapeGeometry.setAttribute(GRAIN_ATTRIBUTE, grainAttribute(shapeGeometry.getAttribute("position"), shapeGeometry.boundingBox, surface.grain.type));
+                patchGrainMaterial(frontMaterial, surface.grain);
             }
-            group.shapeGeometry = shapeGeometry;
-            const faceMaterial = this.materialFactory.createFrontFaceMaterial({
-                color: color,
-                alpha: alpha,
-                visible: states[0] == 1,
-            }, `MeshStandardMaterial (front) for ${path}`, surface !== null);
-            frontMaterial = faceMaterial;
-            frontMaterial.name = "frontMaterial";
-            // tint by componentId in-shader (compact group only).
-            this.highlight?.patchFaceMaterial(frontMaterial);
-            // HAMMEROLA'S PATCH: a part with a surface of its own. The material is
-            // the one it is drawn with in every mode, looking as any other part's
-            // until Studio writes the surface onto it (ObjectGroup.setSurface).
-            if (surface !== null) {
-                group.surface = surface;
-                // What tells leaf-batches.ts that this physical material is a leaf's
-                // own look, which its STATE list covers.
-                frontMaterial.userData.surface = true;
-                if (surface.grain) {
-                    shapeGeometry.computeBoundingBox();
-                    shapeGeometry.setAttribute(GRAIN_ATTRIBUTE, grainAttribute(shapeGeometry.getAttribute("position"), shapeGeometry.boundingBox, surface.grain.type));
-                    patchGrainMaterial(frontMaterial, surface.grain);
-                }
-                if (surface.metalness)
-                    patchMetalMaterial(faceMaterial);
-            }
+            if (surface.metalness)
+                patchMetalMaterial(frontMaterial);
         }
         const backColor = group.subtype === "solid"
             ? color
@@ -9864,6 +9948,12 @@ class NestedGroup {
             visible: states[0] == 1 && (renderback || this.backVisible),
         }, `MeshBasicMaterial (back) for ${path}`);
         backMaterial.name = "backMaterial";
+        // The back is drawn only while a section is on, and has to have the
+        // picture's outline then.
+        if (texture !== null) {
+            patchPictureMaterial(frontMaterial, texture, this.peelUniforms);
+            patchPictureMaterial(backMaterial, texture, this.peelUniforms);
+        }
         // Both faces take part in depth peeling when the shape is translucent.
         // After the highlight patch, which this one chains onto.
         patchPeelMaterial(frontMaterial, this.peelUniforms);
@@ -9872,11 +9962,8 @@ class NestedGroup {
         back.name = name;
         const front = new THREE.Mesh(shapeGeometry, frontMaterial);
         front.name = name;
-        // A textured face is drawn unlit, so no shadow falls on it.
-        if (texture === null) {
-            front.receiveShadow = true;
-            patchShadowMaterial(frontMaterial);
-        }
+        front.receiveShadow = true;
+        patchShadowMaterial(frontMaterial);
         // A part cut by the section throws the shadow of what is left of it.
         frontMaterial.clipShadows = true;
         // Id-based picking: put only the FRONT (FrontSide) mesh on the face pick layer so
@@ -9889,6 +9976,9 @@ class NestedGroup {
         if (alpha < 1.0) {
             back.renderOrder = 999;
             front.renderOrder = 999;
+        }
+        else if (texture !== null) {
+            back.renderOrder = front.renderOrder = pictureRenderOrder(picture.width, picture.height);
         }
         if (front.geometry.boundingBox == null) {
             front.geometry.computeBoundingBox();
@@ -10102,7 +10192,7 @@ class NestedGroup {
      * contains ShapeEntry/ShapeTree data.
      */
     renderLoop(shapes) {
-        const _render = (shape, texture, width, height, surface) => {
+        const _render = (shape, surface) => {
             let mesh;
             switch (shape.type) {
                 case "edges":
@@ -10119,7 +10209,7 @@ class NestedGroup {
                     const shapeColor = Array.isArray(shape.color)
                         ? shape.color[0]
                         : shape.color;
-                    mesh = this.renderShape(shape.shape, shapeColor ?? this.edgeColor, shape.alpha ?? null, shape.renderback == null ? false : shape.renderback, shape.id, shape.name, shape.state, { topo: "face", geomtype: shape.geomtype || null }, shape.subtype || null, texture, width, height, surface);
+                    mesh = this.renderShape(shape.shape, shapeColor ?? this.edgeColor, shape.alpha ?? null, shape.renderback == null ? false : shape.renderback, shape.id, shape.name, shape.state, { topo: "face", geomtype: shape.geomtype || null }, shape.subtype || null, shape.texture ?? null, surface);
                 }
             }
             // support object locations
@@ -10152,11 +10242,7 @@ class NestedGroup {
                 if (materialTag != null) {
                     entry.material = materialTag;
                 }
-                const has_texture = entry.texture != null;
-                const texture = has_texture ? entry.texture.image : null;
-                const width = has_texture ? entry.texture.width : null;
-                const height = has_texture ? entry.texture.height : null;
-                const objectGroup = _render(entry, texture, width, height, this._surfaceOf(entry.material));
+                const objectGroup = _render(entry, this._surfaceOf(entry.material));
                 this.groups[entry.id] = objectGroup;
                 // Store material tag on ObjectGroup for Studio mode lookup
                 if (entry.material !== undefined && entry.material !== null) {
@@ -33345,6 +33431,9 @@ class Viewer {
     renderTessellatedShapes(shapes) {
         const renderer = this.getShapeRenderer();
         const result = renderer.render(shapes);
+        // HAMMEROLA'S PATCH: a sticker's picture is there a moment after the frame
+        // a render ends with, and nothing else would draw another one.
+        result.group.pictures.onLoad = () => this.update(true, false);
         // Update bbox if the renderer computed one
         if (renderer.bbox) {
             this.bbox = renderer.bbox;

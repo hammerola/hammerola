@@ -694,6 +694,10 @@ class Viewer {
     const renderer = this.getShapeRenderer();
     const result = renderer.render(shapes);
 
+    // HAMMEROLA'S PATCH: a sticker's picture is there a moment after the frame
+    // a render ends with, and nothing else would draw another one.
+    result.group.pictures.onLoad = () => this.update(true, false);
+
     // Update bbox if the renderer computed one
     if (renderer.bbox) {
       this.bbox = renderer.bbox;

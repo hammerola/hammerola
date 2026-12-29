@@ -764,7 +764,10 @@ export interface StudioOptions {
 // Shape & Texture Types
 // =============================================================================
 
-/** Encoded texture */
+/**
+ * The picture on a part, laid by the `uvs` of its shape: base64 of the file, and
+ * the size it is printed at (HAMMEROLA'S PATCH: `viewer/src/rendering/picture.ts`).
+ */
 export interface Texture {
   height: number;
   width: number;

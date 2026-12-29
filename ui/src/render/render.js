@@ -9,7 +9,7 @@
 
 import {
   Box3, BufferAttribute, BufferGeometry, Matrix4, Mesh, MeshPhysicalNodeMaterial, NeutralToneMapping,
-  OrthographicCamera, PerspectiveCamera, Scene, Vector3, WebGPURenderer,
+  OrthographicCamera, PerspectiveCamera, Scene, SRGBColorSpace, Texture, Vector3, WebGPURenderer,
 } from 'three/webgpu';
 import { WebGPUPathTracer } from 'three-gpu-pathtracer/webgpu';
 
@@ -45,22 +45,30 @@ function cameraOf(data) {
   return camera;
 }
 
-/** The material of a part: its surface, and its opacity as plain see-through. */
-function materialOf({ surface, opacity }, size) {
+/** The material of a part: its surface, and its opacity as plain see-through, a
+ *  picture's times that of its pixels. */
+function materialOf({ surface, opacity, picture }, size) {
   const { grain, color, ...factors } = surface;
   const material = new MeshPhysicalNodeMaterial({ color, ...factors, opacity, transparent: opacity < 1 });
   // A thickness makes glass a solid that bends light; without one it is a film.
   if (surface.transmission) material.thickness = 1;
   if (grain) material.normalNode = grainNormal(grain, size);
+  if (picture) {
+    material.map = new Texture(picture);
+    material.map.colorSpace = SRGBColorSpace;
+    material.map.needsUpdate = true;
+    material.transparent = true;
+  }
   return material;
 }
 
 /** The geometry of a part, its faces let in by `sink` along their normals. */
-function geometryOf({ position, normal, index }, sink) {
+function geometryOf({ position, normal, index, uv }, sink) {
   const geometry = new BufferGeometry();
   const at = sink ? position.map((x, i) => x - sink * normal[i]) : position;
   geometry.setAttribute('position', new BufferAttribute(at, 3));
   geometry.setAttribute('normal', new BufferAttribute(normal, 3));
+  if (uv) geometry.setAttribute('uv', new BufferAttribute(uv, 2));
   geometry.setIndex(new BufferAttribute(index, 1));
   geometry.computeBoundingBox();
   return geometry;
@@ -77,7 +85,7 @@ function sceneOf(model) {
     const geometry = geometryOf(part, (part.depth - least) * SINK);
     const size = geometry.boundingBox.getSize(new Vector3()).toArray();
     const { grain } = part.surface;
-    const key = JSON.stringify([part.surface, part.opacity,
+    const key = JSON.stringify([part.surface, part.opacity, part.picture && part.picture.src,
       grain && grain.type === 'brushed' ? size.indexOf(Math.max(...size)) : null]);
     if (!materials.has(key)) materials.set(key, materialOf(part, size));
     const mesh = new Mesh(geometry, materials.get(key));
