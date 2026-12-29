@@ -25,11 +25,13 @@ const GAP = 1e-3;
 
 /** The softboxes: where each stands from the middle of the model, which it
  *  faces, its width and height, and its power. They stand far off and are as
- *  much larger, so that the paper is lit as evenly as the model. */
+ *  much larger, so that the paper is lit as evenly as the model. The one behind
+ *  is what a flat top shows in the default view, from corner on: metal there is
+ *  as bright as the box, and any stronger it is white, without its grain. */
 const LIGHTS = [
   { at: [-17, 24, 11], size: [14, 14], power: 20 },
   { at: [20, 12, 4], size: [10, 18], power: 4 },
-  { at: [0.5, 11, -8], size: [9, 5], power: 6 },
+  { at: [0.5, 11, -8], size: [9, 5], power: 1 },
 ];
 
 /** The basis of the studio's frame for a camera at `quaternion` over `up`. */
