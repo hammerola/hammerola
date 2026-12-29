@@ -3,7 +3,7 @@
 //
 // The file is made in the browser, out of the faces the viewer draws, so the hub
 // and the build do not change and a revision built before this has it too. It
-// is written by three's own exporter (static/_v/USDZExporter.js, three r184),
+// is written by three's own exporter (static/_v/USDZExporter.js, three r187),
 // imported by URL as the board's loader is (board3d.js) and only when it is
 // first asked for. The exporter imports three and the fflate it zips with from
 // beside itself (static/_v/PROVENANCE.md), so the parts handed over here are of

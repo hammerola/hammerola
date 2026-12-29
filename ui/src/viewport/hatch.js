@@ -31,7 +31,7 @@
 // patching its shader keeps all of that instead of copying library code.
 //
 // This is string surgery on three.js shader chunks, so it is pinned to the THREE
-// version in static/_v/three.module.js (r184), not to a three-cad-viewer release.
+// version in static/_v/three.module.js (r187), not to a three-cad-viewer release.
 // A missing marker means the hatch silently disappears while the page still
 // renders; the suite checks the markers are present.
 

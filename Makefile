@@ -232,13 +232,9 @@ ui/node_modules/.package-lock.json: ui/package.json $(wildcard ui/package-lock.j
 	cd ui && if [ -f package-lock.json ]; then npm ci; else npm install; fi
 
 # The same sentinel arrangement for the vendored library.
-# `--legacy-peer-deps` is required: `postprocessing@6.39.0` declares a peer range of
-# `>= 0.168.0 < 0.184.0` while the library pins `three@0.184.0`, and npm refuses that
-# outright. The lockfile still pins every version.
 viewer/node_modules/.package-lock.json: viewer/package.json $(wildcard viewer/package-lock.json)
 	@$(REQUIRE_NPM)
-	cd viewer && if [ -f package-lock.json ]; then npm ci --legacy-peer-deps; \
-		else npm install --legacy-peer-deps; fi
+	cd viewer && if [ -f package-lock.json ]; then npm ci; else npm install; fi
 
 # And for the KiCad viewer, whose one package.json and lockfile stand at the root of
 # ecad-viewer/.

@@ -1,5 +1,5 @@
 import * as THREE from '/_v/three.module.js';
-import { InstancedBufferGeometry, Float32BufferAttribute, InstancedInterleavedBuffer, InterleavedBufferAttribute, WireframeGeometry, Box3, Sphere, Vector3, ShaderMaterial, ShaderLib, UniformsUtils, Vector2, UniformsLib, Mesh, Vector4, Line3, Matrix4, MathUtils, LineSegments, BufferGeometry, LineBasicMaterial, Matrix3, ShapePath, Controls as Controls$1, MOUSE, TOUCH, Quaternion, Spherical, Ray, Plane, Scene, BoxGeometry, MeshStandardMaterial, BackSide, PointLight, MeshLambertMaterial, DataTextureLoader, HalfFloatType, FloatType, DataUtils, LinearSRGBColorSpace, LinearFilter, UnsignedByteType, SRGBColorSpace, DepthTexture, DepthStencilFormat, UnsignedInt248Type, WebGLRenderTarget, Uniform, LinearMipmapLinearFilter, REVISION, Color, LoadingManager, Texture, NearestFilter, BasicDepthPacking, OrthographicCamera, DoubleSide, FrontSide, EventDispatcher, NoColorSpace, NoBlending, PerspectiveCamera, AlwaysDepth, Material, BufferAttribute, RGBAFormat, DataTexture, RepeatWrapping, RedFormat, UnsignedIntType } from '/_v/three.module.js';
+import { InstancedBufferGeometry, Float32BufferAttribute, InstancedInterleavedBuffer, InterleavedBufferAttribute, WireframeGeometry, Box3, Sphere, Vector3, ShaderMaterial, ShaderLib, UniformsUtils, Vector2, UniformsLib, Mesh, Vector4, Line3, Matrix4, MathUtils, LineSegments, BufferGeometry, LineBasicMaterial, Matrix3, ShapePath, Controls as Controls$1, MOUSE, TOUCH, Quaternion, Spherical, Ray, Plane, Scene, BoxGeometry, MeshStandardMaterial, BackSide, PointLight, MeshLambertMaterial, DataTextureLoader, HalfFloatType, FloatType, LinearFilter, LinearSRGBColorSpace, DataUtils, UnsignedByteType, SRGBColorSpace, DepthTexture, DepthStencilFormat, UnsignedInt248Type, WebGLRenderTarget, Uniform, LinearMipmapLinearFilter, REVISION, Color, LoadingManager, Texture, NearestFilter, BasicDepthPacking, OrthographicCamera, DoubleSide, FrontSide, EventDispatcher, NoColorSpace, NoBlending, PerspectiveCamera, AlwaysDepth, Material, BufferAttribute, RGBAFormat, DataTexture, RepeatWrapping, RedFormat, UnsignedIntType } from '/_v/three.module.js';
 export { THREE };
 
 const _box$2 = new Box3();
@@ -292,7 +292,7 @@ UniformsLib.line = {
 
 	worldUnits: { value: 1 },
 	linewidth: { value: 1 },
-	resolution: { value: new Vector2( 1, 1 ) },
+	resolution: { value: new Vector2() },
 	dashOffset: { value: 0 },
 	dashScale: { value: 1 },
 	dashSize: { value: 1 },
@@ -352,18 +352,20 @@ ShaderLib[ 'line' ] = {
 
 		#endif
 
-		void trimSegment( const in vec4 start, inout vec4 end ) {
+		float trimSegmentAlpha( const in vec4 start, const in vec4 end ) {
 
-			// trim end segment so it terminates between the camera plane and the near plane
+			// compute the interpolation factor needed to trim the segment so it terminates
+			// between the camera plane and the near plane
 
 			// conservative estimate of the near plane
 			float a = projectionMatrix[ 2 ][ 2 ]; // 3nd entry in 3th column
 			float b = projectionMatrix[ 3 ][ 2 ]; // 3nd entry in 4th column
-			float nearEstimate = - 0.5 * b / a;
 
-			float alpha = ( nearEstimate - start.z ) / ( end.z - start.z );
+			// we need different nearEstimate formula for reversed and default depth buffer
+			// a is positive with a reversed depth buffer so it can be used for controlling the code flow
+			float nearEstimate = ( a > 0.0 ) ? ( - b / ( a + 1.0 ) ) : ( - 0.5 * b / a );
 
-			end.xyz = mix( start.xyz, end.xyz, alpha );
+			return ( nearEstimate - start.z ) / ( end.z - start.z );
 
 		}
 
@@ -375,18 +377,18 @@ ShaderLib[ 'line' ] = {
 
 			#endif
 
-			#ifdef USE_DASH
-
-				vLineDistance = ( position.y < 0.5 ) ? dashScale * instanceDistanceStart : dashScale * instanceDistanceEnd;
-				vUv = uv;
-
-			#endif
-
 			float aspect = resolution.x / resolution.y;
 
 			// camera space
 			vec4 start = modelViewMatrix * vec4( instanceStart, 1.0 );
 			vec4 end = modelViewMatrix * vec4( instanceEnd, 1.0 );
+
+			#ifdef USE_DASH
+
+				float lineDistanceStart = dashScale * instanceDistanceStart;
+				float lineDistanceEnd = dashScale * instanceDistanceEnd;
+
+			#endif
 
 			#ifdef WORLD_UNITS
 
@@ -410,15 +412,36 @@ ShaderLib[ 'line' ] = {
 
 				if ( start.z < 0.0 && end.z >= 0.0 ) {
 
-					trimSegment( start, end );
+					float alpha = trimSegmentAlpha( start, end );
+					end.xyz = mix( start.xyz, end.xyz, alpha );
+
+					#ifdef USE_DASH
+
+						lineDistanceEnd = mix( lineDistanceStart, lineDistanceEnd, alpha );
+
+					#endif
 
 				} else if ( end.z < 0.0 && start.z >= 0.0 ) {
 
-					trimSegment( end, start );
+					float alpha = trimSegmentAlpha( end, start );
+					start.xyz = mix( end.xyz, start.xyz, alpha );
+
+					#ifdef USE_DASH
+
+						lineDistanceStart = mix( lineDistanceEnd, lineDistanceStart, alpha );
+
+					#endif
 
 				}
 
 			}
+
+			#ifdef USE_DASH
+
+				vLineDistance = ( position.y < 0.5 ) ? lineDistanceStart : lineDistanceEnd;
+				vUv = uv;
+
+			#endif
 
 			// clip space
 			vec4 clipStart = projectionMatrix * start;
@@ -438,7 +461,7 @@ ShaderLib[ 'line' ] = {
 			#ifdef WORLD_UNITS
 
 				vec3 worldDir = normalize( end.xyz - start.xyz );
-				vec3 tmpFwd = normalize( mix( start.xyz, end.xyz, 0.5 ) );
+				vec3 tmpFwd = perspective ? normalize( mix( start.xyz, end.xyz, 0.5 ) ) : vec3( 0.0, 0.0, - 1.0 );
 				vec3 worldUp = normalize( cross( worldDir, tmpFwd ) );
 				vec3 worldFwd = cross( worldDir, worldUp );
 				worldPos = position.y < 0.5 ? start: end;
@@ -472,7 +495,9 @@ ShaderLib[ 'line' ] = {
 				// shift the depth of the projected points so the line
 				// segments overlap neatly
 				vec3 clipPose = ( position.y < 0.5 ) ? ndcStart : ndcEnd;
-				clip.z = clipPose.z * clip.w;
+
+				// only shift the depth of vertices in front of the camera (#35137)
+				if ( clip.w > 0.0 ) clip.z = clipPose.z * clip.w;
 
 			#else
 
@@ -608,15 +633,29 @@ ShaderLib[ 'line' ] = {
 
 			#ifdef WORLD_UNITS
 
-				// Find the closest points on the view ray and the line segment
-				vec3 rayEnd = normalize( worldPos.xyz ) * 1e5;
-				vec3 lineDir = worldEnd - worldStart;
-				vec2 params = closestLineToLine( worldStart, worldEnd, vec3( 0.0, 0.0, 0.0 ), rayEnd );
+				float len;
 
-				vec3 p1 = worldStart + lineDir * params.x;
-				vec3 p2 = rayEnd * params.y;
-				vec3 delta = p1 - p2;
-				float len = length( delta );
+				if ( isOrthographic ) {
+
+					// View rays are parallel to the z axis so the distance reduces to camera-space XY
+					vec2 lineDir = worldEnd.xy - worldStart.xy;
+					float t = clamp( dot( worldPos.xy - worldStart.xy, lineDir ) / dot( lineDir, lineDir ), 0.0, 1.0 );
+					len = length( worldStart.xy + lineDir * t - worldPos.xy );
+
+				} else {
+
+					// Find the closest points on the view ray and the line segment
+					vec3 rayEnd = normalize( worldPos.xyz ) * 1e5;
+					vec3 lineDir = worldEnd - worldStart;
+					vec2 params = closestLineToLine( worldStart, worldEnd, vec3( 0.0, 0.0, 0.0 ), rayEnd );
+
+					vec3 p1 = worldStart + lineDir * params.x;
+					vec3 p2 = rayEnd * params.y;
+					vec3 delta = p1 - p2;
+					len = length( delta );
+
+				}
+
 				float norm = len / linewidth;
 
 				#ifndef USE_DASH
@@ -1292,6 +1331,14 @@ class LineSegments2 extends Mesh {
 		if ( camera === null && ! worldUnits ) {
 
 			console.error( 'LineSegments2: "Raycaster.camera" needs to be set in order to raycast against LineSegments2 while worldUnits is set to false.' );
+
+		}
+
+		// early out if no resolution has been set (line was not rendered yet)
+
+		if ( worldUnits === false && ( this.material.resolution.x === 0 || this.material.resolution.y === 0 ) ) {
+
+			return;
 
 		}
 
@@ -13862,14 +13909,15 @@ class OrbitControls extends Controls$1 {
 		this.domElement.addEventListener( 'contextmenu', this._onContextMenu );
 		this.domElement.addEventListener( 'wheel', this._onMouseWheel, { passive: false } );
 
-		const document = this.domElement.getRootNode(); // offscreen canvas compatibility
-		document.addEventListener( 'keydown', this._interceptControlDown, { passive: true, capture: true } );
+		this.domElement.ownerDocument.addEventListener( 'keydown', this._interceptControlDown, { passive: true, capture: true } );
 
 		this.domElement.style.touchAction = 'none'; // Disable touch scroll
 
 	}
 
 	disconnect() {
+
+		this.state = _STATE$1.NONE;
 
 		this.domElement.removeEventListener( 'pointerdown', this._onPointerDown );
 		this.domElement.ownerDocument.removeEventListener( 'pointermove', this._onPointerMove );
@@ -13881,10 +13929,16 @@ class OrbitControls extends Controls$1 {
 
 		this.stopListenToKeyEvents();
 
-		const document = this.domElement.getRootNode(); // offscreen canvas compatibility
-		document.removeEventListener( 'keydown', this._interceptControlDown, { capture: true } );
+		this.domElement.ownerDocument.removeEventListener( 'keydown', this._interceptControlDown, { capture: true } );
+		this.domElement.ownerDocument.removeEventListener( 'keyup', this._interceptControlUp, { capture: true } );
+
+		this._controlActive = false;
+
+		this._pointers.length = 0;
+		this._pointerPositions = {};
 
 		this.domElement.style.touchAction = ''; // Restore touch scroll
+		this.domElement.style.cursor = 'auto';
 
 	}
 
@@ -14447,7 +14501,7 @@ class OrbitControls extends Controls$1 {
 
 	_handleMouseDownDolly( event ) {
 
-		this._updateZoomParameters( event.clientX, event.clientX );
+		this._updateZoomParameters( event.clientX, event.clientY );
 		this._dollyStart.set( event.clientX, event.clientY );
 
 	}
@@ -14493,6 +14547,15 @@ class OrbitControls extends Controls$1 {
 		}
 
 		this._dollyStart.copy( this._dollyEnd );
+
+		if ( this.zoomToCursor ) {
+
+			// update() resets the cursor zoom, so keep zooming towards the position where the drag started
+
+			this._performCursorZoom = true;
+			this._dollyDirection.set( this._mouse.x, this._mouse.y, 1 ).unproject( this.object ).sub( this.object.position ).normalize();
+
+		}
 
 		this.update();
 
@@ -15158,7 +15221,12 @@ function onTouchStart$1( event ) {
 
 				case TOUCH.ROTATE:
 
-					if ( this.enableRotate === false ) return;
+					if ( this.enableRotate === false ) {
+
+						this.state = _STATE$1.NONE;
+						break;
+
+					}
 
 					this._handleTouchStartRotate( event );
 
@@ -15168,7 +15236,12 @@ function onTouchStart$1( event ) {
 
 				case TOUCH.PAN:
 
-					if ( this.enablePan === false ) return;
+					if ( this.enablePan === false ) {
+
+						this.state = _STATE$1.NONE;
+						break;
+
+					}
 
 					this._handleTouchStartPan( event );
 
@@ -15298,9 +15371,7 @@ function interceptControlDown( event ) {
 
 		this._controlActive = true;
 
-		const document = this.domElement.getRootNode(); // offscreen canvas compatibility
-
-		document.addEventListener( 'keyup', this._interceptControlUp, { passive: true, capture: true } );
+		this.domElement.ownerDocument.addEventListener( 'keyup', this._interceptControlUp, { passive: true, capture: true } );
 
 	}
 
@@ -15312,9 +15383,7 @@ function interceptControlUp( event ) {
 
 		this._controlActive = false;
 
-		const document = this.domElement.getRootNode(); // offscreen canvas compatibility
-
-		document.removeEventListener( 'keyup', this._interceptControlUp, { passive: true, capture: true } );
+		this.domElement.ownerDocument.removeEventListener( 'keyup', this._interceptControlUp, { passive: true, capture: true } );
 
 	}
 
@@ -15612,6 +15681,14 @@ class TrackballControls extends Controls$1 {
 		this.panSpeed = 0.3;
 
 		/**
+		 * The roll speed used for multi-touch roll.
+		 *
+		 * @type {number}
+		 * @default 1
+		 */
+		this.rollSpeed = 1.0;
+
+		/**
 		 * Whether rotation is disabled or not.
 		 *
 		 * @type {boolean}
@@ -15634,6 +15711,15 @@ class TrackballControls extends Controls$1 {
 		 * @default false
 		 */
 		this.noPan = false;
+
+		/**
+		 * Whether two finger twist gesture rolls
+		 * the camera around its view axis or not.
+		 *
+		 * @type {boolean}
+		 * @default false
+		 */
+		this.multiTouchRoll = false;
 
 		/**
 		 * Whether damping is disabled or not.
@@ -15723,10 +15809,14 @@ class TrackballControls extends Controls$1 {
 		this.keyState = _STATE.NONE;
 
 		this._lastPosition = new Vector3();
+		this._lastUp = new Vector3();
 		this._lastZoom = 1;
 		this._touchZoomDistanceStart = 0;
 		this._touchZoomDistanceEnd = 0;
+		this._touchRollAngle = 0;
+		this._touchRollPointerIds = '';
 		this._lastAngle = 0;
+		this._lastRollAngle = 0;
 
 		this._eye = new Vector3();
 
@@ -15845,6 +15935,12 @@ class TrackballControls extends Controls$1 {
 
 			this._rotateCamera();
 
+			if ( this.multiTouchRoll === true ) {
+
+				this._rollCamera();
+
+			}
+
 		}
 
 		if ( ! this.noZoom ) {
@@ -15867,11 +15963,15 @@ class TrackballControls extends Controls$1 {
 
 			this.object.lookAt( this.target );
 
-			if ( this._lastPosition.distanceToSquared( this.object.position ) > _EPS ) {
+			const positionChanged = this._lastPosition.distanceToSquared( this.object.position ) > _EPS;
+			const rollChanged = this._lastUp.distanceToSquared( this.object.up ) > _EPS;
+
+			if ( positionChanged || rollChanged ) {
 
 				this.dispatchEvent( _changeEvent );
 
 				this._lastPosition.copy( this.object.position );
+				this._lastUp.copy( this.object.up );
 
 			}
 
@@ -15879,11 +15979,16 @@ class TrackballControls extends Controls$1 {
 
 			this.object.lookAt( this.target );
 
-			if ( this._lastPosition.distanceToSquared( this.object.position ) > _EPS || this._lastZoom !== this.object.zoom ) {
+			const positionChanged = this._lastPosition.distanceToSquared( this.object.position ) > _EPS;
+			const rollChanged = this._lastUp.distanceToSquared( this.object.up ) > _EPS;
+			const zoomChanged = this._lastZoom !== this.object.zoom;
+
+			if ( positionChanged || rollChanged || zoomChanged ) {
 
 				this.dispatchEvent( _changeEvent );
 
 				this._lastPosition.copy( this.object.position );
+				this._lastUp.copy( this.object.up );
 				this._lastZoom = this.object.zoom;
 
 			}
@@ -15918,6 +16023,7 @@ class TrackballControls extends Controls$1 {
 		this.dispatchEvent( _changeEvent );
 
 		this._lastPosition.copy( this.object.position );
+		this._lastUp.copy( this.object.up );
 		this._lastZoom = this.object.zoom;
 
 	}
@@ -16000,6 +16106,76 @@ class TrackballControls extends Controls$1 {
 		}
 
 		this._movePrev.copy( this._moveCurr );
+
+	}
+
+	_rollCamera() {
+
+		const angle = this._getTouchRollAngle();
+
+		if ( angle ) {
+
+			this._lastRollAngle = angle * this.rollSpeed;
+
+		} else if ( ! this.staticMoving && this._lastRollAngle ) {
+
+			this._lastRollAngle *= Math.sqrt( 1.0 - this.dynamicDampingFactor );
+
+		} else {
+
+			return;
+
+		}
+
+		_eyeDirection.copy( this._eye ).normalize();
+		_quaternion$1.setFromAxisAngle( _eyeDirection, this._lastRollAngle );
+
+		this.object.up.applyQuaternion( _quaternion$1 );
+
+	}
+
+	_getTouchRollAngle() {
+
+		const first = this._pointers[ 0 ];
+		const second = this._pointers[ 1 ];
+
+		if ( second === undefined || first.pointerType !== 'touch' || second.pointerType !== 'touch' ) {
+
+			this._touchRollPointerIds = '';
+			return 0;
+
+		}
+
+		const pointerIds = `${ first.pointerId },${ second.pointerId }`;
+
+		const positionFirst = this._pointerPositions[ first.pointerId ];
+		const positionSecond = this._pointerPositions[ second.pointerId ];
+
+		const rollAngle = Math.atan2( positionSecond.y - positionFirst.y, positionSecond.x - positionFirst.x );
+
+		// fingers changed or new gesture started
+		if ( pointerIds !== this._touchRollPointerIds ) {
+
+			this._touchRollPointerIds = pointerIds;
+			this._touchRollAngle = rollAngle;
+			return 0;
+
+		}
+
+		let angle = rollAngle - this._touchRollAngle;
+		this._touchRollAngle = rollAngle;
+
+		if ( angle > Math.PI ) {
+
+			angle -= 2 * Math.PI;
+
+		} else if ( angle < - Math.PI ) {
+
+			angle += 2 * Math.PI;
+
+		}
+
+		return angle;
 
 	}
 
@@ -16353,7 +16529,6 @@ function onMouseMove( event ) {
 
 	if ( state === _STATE.ROTATE && ! this.noRotate ) {
 
-		this._movePrev.copy( this._moveCurr );
 		this._moveCurr.copy( this._getMouseOnCircle( event.pageX, event.pageY ) );
 
 	} else if ( state === _STATE.ZOOM && ! this.noZoom ) {
@@ -16453,7 +16628,6 @@ function onTouchMove( event ) {
 	switch ( this._pointers.length ) {
 
 		case 1:
-			this._movePrev.copy( this._moveCurr );
 			this._moveCurr.copy( this._getMouseOnCircle( event.pageX, event.pageY ) );
 			break;
 
@@ -20089,7 +20263,12 @@ class HDRLoader extends DataTextureLoader {
 			header: rgbe_header_info.string,
 			gamma: rgbe_header_info.gamma,
 			exposure: rgbe_header_info.exposure,
-			type: type
+			type: type,
+			colorSpace: LinearSRGBColorSpace,
+			minFilter: LinearFilter,
+			magFilter: LinearFilter,
+			generateMipmaps: false,
+			flipY: true
 		};
 
 	}
@@ -20104,33 +20283,6 @@ class HDRLoader extends DataTextureLoader {
 
 		this.type = value;
 		return this;
-
-	}
-
-	load( url, onLoad, onProgress, onError ) {
-
-		function onLoadCallback( texture, texData ) {
-
-			switch ( texture.type ) {
-
-				case FloatType:
-				case HalfFloatType:
-
-					texture.colorSpace = LinearSRGBColorSpace;
-					texture.minFilter = LinearFilter;
-					texture.magFilter = LinearFilter;
-					texture.generateMipmaps = false;
-					texture.flipY = true;
-
-					break;
-
-			}
-
-			if ( onLoad ) onLoad( texture, texData );
-
-		}
-
-		return super.load( url, onLoadCallback, onProgress, onError );
 
 	}
 
@@ -21199,7 +21351,7 @@ class StudioFloor {
 }
 
 /**
- * postprocessing v6.39.0 build Fri Mar 20 2026
+ * postprocessing v6.39.6 build Sun Nov 01 2026
  * https://github.com/pmndrs/postprocessing
  * Copyright 2015-2026 Raoul van Rüschen
  * @license Zlib
@@ -21967,6 +22119,31 @@ var MaskPass = class extends Pass {
   }
 };
 
+// src/utils/compatibility/webgl2.js
+function getSafeSamples(renderer, samples) {
+  const gl = renderer.getContext();
+  if (samples <= 0 || typeof gl.renderbufferStorageMultisample !== "function") {
+    return 0;
+  }
+  const maxSamples = gl.getParameter(gl.MAX_SAMPLES);
+  const safeSamples = Math.min(samples, maxSamples);
+  if (safeSamples <= 0) {
+    return 0;
+  }
+  const previousRenderbuffer = gl.getParameter(gl.RENDERBUFFER_BINDING);
+  const renderbuffer = gl.createRenderbuffer();
+  try {
+    gl.bindRenderbuffer(gl.RENDERBUFFER, renderbuffer);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, safeSamples, gl.RGBA8, 1, 1);
+    return safeSamples;
+  } catch (e) {
+    return 0;
+  } finally {
+    gl.bindRenderbuffer(gl.RENDERBUFFER, previousRenderbuffer);
+    gl.deleteRenderbuffer(renderbuffer);
+  }
+}
+
 // src/core/Timer.js
 var MILLISECONDS_TO_SECONDS = 1 / 1e3;
 var SECONDS_TO_MILLISECONDS = 1e3;
@@ -22069,24 +22246,32 @@ var EffectComposer = class {
    * @param {Boolean} [options.depthBuffer=true] - Whether the main render targets should have a depth buffer.
    * @param {Boolean} [options.stencilBuffer=false] - Whether the main render targets should have a stencil buffer.
    * @param {Number} [options.multisampling=0] - The number of samples used for multisample antialiasing. Requires WebGL 2.
-   * @param {Number} [options.frameBufferType] - The type of the internal frame buffers. It's recommended to use HalfFloatType if possible.
+   * @param {TextureDataType} [options.frameBufferType=UnsignedByteType] - The type of the internal frame buffers. It's recommended to use HalfFloatType if possible.
    */
   constructor(renderer = null, {
     depthBuffer = true,
     stencilBuffer = false,
     multisampling = 0,
-    frameBufferType
+    frameBufferType = UnsignedByteType
   } = {}) {
     this.renderer = null;
     this.inputBuffer = this.createBuffer(depthBuffer, stencilBuffer, frameBufferType, multisampling);
     this.outputBuffer = this.inputBuffer.clone();
     this.copyPass = new CopyPass();
-    this.depthTexture = null;
     this.depthRenderTarget = null;
     this.passes = [];
     this.timer = new Timer();
     this.autoRenderToScreen = true;
     this.setRenderer(renderer);
+  }
+  /**
+   * A stable depth texture to be used by depth-aware passes.
+   *
+   * @type {DepthTexture}
+   * @private
+   */
+  get stableDepthTexture() {
+    return this.depthRenderTarget === null ? null : this.depthRenderTarget.depthTexture;
   }
   /**
    * The current amount of samples used for multisample anti-aliasing.
@@ -22104,24 +22289,14 @@ var EffectComposer = class {
    * @type {Number}
    */
   set multisampling(value) {
-    const buffer = this.inputBuffer;
-    const multisampling = this.multisampling;
-    if (multisampling > 0 && value > 0) {
-      this.inputBuffer.samples = value;
-      this.outputBuffer.samples = value;
-      this.inputBuffer.dispose();
-      this.outputBuffer.dispose();
-    } else if (multisampling !== value) {
-      this.inputBuffer.dispose();
-      this.outputBuffer.dispose();
-      this.inputBuffer = this.createBuffer(
-        buffer.depthBuffer,
-        buffer.stencilBuffer,
-        buffer.texture.type,
-        value
-      );
-      this.outputBuffer = this.inputBuffer.clone();
+    const samples = this.renderer === null ? value : getSafeSamples(this.renderer, value);
+    if (this.multisampling === samples) {
+      return;
     }
+    this.inputBuffer.samples = samples;
+    this.outputBuffer.samples = samples;
+    this.inputBuffer.dispose();
+    this.outputBuffer.dispose();
   }
   /**
    * Returns the internal timer.
@@ -22156,6 +22331,8 @@ var EffectComposer = class {
         this.inputBuffer.dispose();
         this.outputBuffer.dispose();
       }
+      const samples = this.multisampling;
+      this.multisampling = samples;
       renderer.autoClear = false;
       this.setSize(size.width, size.height);
       for (const pass of this.passes) {
@@ -22191,31 +22368,39 @@ var EffectComposer = class {
    * Creates a depth texture attachment that will be provided to all passes.
    *
    * To prevent errors or incorrect behavior when the same depth buffer is attached to the input and output buffers,
-   * a separate stable depth target is created alongside the ping-pong buffers.  All passes receive the stable target's
+   * a separate stable depth target is created alongside the ping-pong buffers. All passes receive the stable target's
    * depth texture, which is never used as a render output and therefore cannot create a feedback loop.  The stable
    * texture is populated each frame via blitFramebuffer immediately before the first buffer swap.
    *
    * @private
-   * @return {DepthTexture} The stable depth texture distributed to passes.
    */
   createDepthTexture() {
-    const inputBuffer = this.inputBuffer;
-    const depthTexture = new DepthTexture();
-    this.depthTexture = depthTexture;
-    if (inputBuffer.stencilBuffer) {
-      depthTexture.format = DepthStencilFormat;
-      depthTexture.type = UnsignedInt248Type;
+    const inputDepthTexture = new DepthTexture();
+    inputDepthTexture.name = "EffectComposer.InputDepth";
+    if (this.inputBuffer.stencilBuffer) {
+      inputDepthTexture.format = DepthStencilFormat;
+      inputDepthTexture.type = UnsignedInt248Type;
     } else {
-      depthTexture.type = FloatType;
+      inputDepthTexture.type = FloatType;
     }
-    const stableDepthTexture = depthTexture.clone();
+    const outputDepthTexture = new DepthTexture();
+    outputDepthTexture.format = inputDepthTexture.format;
+    outputDepthTexture.type = inputDepthTexture.type;
+    outputDepthTexture.name = "EffectComposer.OutputDepth";
+    const stableDepthTexture = new DepthTexture();
+    stableDepthTexture.format = inputDepthTexture.format;
+    stableDepthTexture.type = inputDepthTexture.type;
     stableDepthTexture.name = "EffectComposer.StableDepth";
-    this.depthRenderTarget = new WebGLRenderTarget(inputBuffer.width, inputBuffer.height, {
+    this.inputBuffer.depthTexture = inputDepthTexture;
+    this.outputBuffer.depthTexture = outputDepthTexture;
+    this.inputBuffer.dispose();
+    this.outputBuffer.dispose();
+    const { width, height } = this.inputBuffer;
+    this.depthRenderTarget = new WebGLRenderTarget(width, height, {
       depthBuffer: true,
-      stencilBuffer: inputBuffer.stencilBuffer,
+      stencilBuffer: this.inputBuffer.stencilBuffer,
       depthTexture: stableDepthTexture
     });
-    return stableDepthTexture;
   }
   /**
    * Copies the depth buffer from the src render target into the stable depth target.
@@ -22256,16 +22441,23 @@ var EffectComposer = class {
    * @private
    */
   deleteDepthTexture() {
-    if (this.depthTexture !== null) {
-      this.depthTexture.dispose();
-      this.depthTexture = null;
-      this.depthRenderTarget.dispose();
-      this.depthRenderTarget = null;
-      this.inputBuffer.depthTexture = null;
-      this.outputBuffer.depthTexture = null;
-      for (const pass of this.passes) {
+    const stableDepthTexture = this.stableDepthTexture;
+    for (const pass of this.passes) {
+      if (pass.getDepthTexture() === stableDepthTexture) {
         pass.setDepthTexture(null);
       }
+    }
+    if (this.depthRenderTarget !== null) {
+      this.depthRenderTarget.dispose();
+      this.depthRenderTarget = null;
+    }
+    if (this.inputBuffer.depthTexture !== null) {
+      this.inputBuffer.depthTexture.dispose();
+      this.inputBuffer.depthTexture = null;
+    }
+    if (this.outputBuffer.depthTexture !== null) {
+      this.outputBuffer.depthTexture.dispose();
+      this.outputBuffer.depthTexture = null;
     }
   }
   /**
@@ -22281,17 +22473,14 @@ var EffectComposer = class {
   createBuffer(depthBuffer, stencilBuffer, type, multisampling) {
     const renderer = this.renderer;
     const size = renderer === null ? new Vector2() : renderer.getDrawingBufferSize(new Vector2());
-    const options = {
+    const renderTarget = new WebGLRenderTarget(size.width, size.height, {
       minFilter: LinearFilter,
       magFilter: LinearFilter,
+      samples: multisampling,
       stencilBuffer,
       depthBuffer,
       type
-    };
-    const renderTarget = new WebGLRenderTarget(size.width, size.height, options);
-    if (multisampling > 0) {
-      renderTarget.samples = multisampling;
-    }
+    });
     if (type === UnsignedByteType && renderer !== null && renderer.outputColorSpace === SRGBColorSpace) {
       renderTarget.texture.colorSpace = SRGBColorSpace;
     }
@@ -22350,15 +22539,14 @@ var EffectComposer = class {
     if (this.autoRenderToScreen) {
       passes[passes.length - 1].renderToScreen = true;
     }
-    if (pass.needsDepthTexture || this.depthTexture !== null) {
-      if (this.depthTexture === null) {
-        const stableDepthTexture = this.createDepthTexture();
-        for (pass of passes) {
-          pass.setDepthTexture(stableDepthTexture);
+    if (pass.needsDepthTexture || this.depthRenderTarget !== null) {
+      if (this.depthRenderTarget === null) {
+        this.createDepthTexture();
+        for (const existingPass of passes) {
+          existingPass.setDepthTexture(this.stableDepthTexture);
         }
       } else {
-        const stableDepthTexture = this.depthRenderTarget.depthTexture;
-        pass.setDepthTexture(stableDepthTexture);
+        pass.setDepthTexture(this.stableDepthTexture);
       }
     }
   }
@@ -22373,11 +22561,11 @@ var EffectComposer = class {
     const exists = index !== -1;
     const removed = exists && passes.splice(index, 1).length > 0;
     if (removed) {
-      if (this.depthTexture !== null) {
+      const stableDepthTexture = this.stableDepthTexture;
+      if (stableDepthTexture !== null) {
         const reducer = (a, b) => a || b.needsDepthTexture;
         const depthTextureRequired = passes.reduce(reducer, false);
         if (!depthTextureRequired) {
-          const stableDepthTexture = this.depthRenderTarget.depthTexture;
           if (pass.getDepthTexture() === stableDepthTexture) {
             pass.setDepthTexture(null);
           }
@@ -22427,8 +22615,6 @@ var EffectComposer = class {
       if (!pass.enabled) {
         continue;
       }
-      inputBuffer.depthTexture = this.depthTexture;
-      outputBuffer.depthTexture = null;
       pass.render(renderer, inputBuffer, outputBuffer, deltaTime, stencilTest);
       if (pass.needsDepthBlit) {
         if (this.depthRenderTarget !== null) {
@@ -22496,16 +22682,12 @@ var EffectComposer = class {
     for (const pass of this.passes) {
       pass.dispose();
     }
-    this.passes = [];
-    if (this.inputBuffer !== null) {
-      this.inputBuffer.dispose();
-    }
-    if (this.outputBuffer !== null) {
-      this.outputBuffer.dispose();
-    }
     this.deleteDepthTexture();
+    this.inputBuffer.dispose();
+    this.outputBuffer.dispose();
     this.copyPass.dispose();
     this.timer.dispose();
+    this.passes = [];
     Pass.fullscreenGeometry.dispose();
   }
 };
@@ -22762,15 +22944,16 @@ var Resolution = class extends EventDispatcher {
   /**
    * Constructs a new resolution.
    *
-   * TODO Remove resizable param.
-   * @param {Resizable} resizable - A resizable object.
+   * @param {Resizable} [resizable=null] - Deprecated. Use `addEventListener("change", listener)` instead.
    * @param {Number} [width=Resolution.AUTO_SIZE] - The preferred width.
    * @param {Number} [height=Resolution.AUTO_SIZE] - The preferred height.
    * @param {Number} [scale=1.0] - A resolution scale.
    */
-  constructor(resizable, width = AUTO_SIZE, height = AUTO_SIZE, scale = 1) {
+  constructor(resizable = null, width = AUTO_SIZE, height = AUTO_SIZE, scale = 1) {
     super();
-    this.resizable = resizable;
+    if (resizable !== null) {
+      this.addEventListener("change", () => resizable.setSize(this.baseSize.width, this.baseSize.height));
+    }
     this.baseSize = new Vector2(1, 1);
     this.preferredSize = new Vector2(width, height);
     this.target = this.preferredSize;
@@ -22865,7 +23048,6 @@ var Resolution = class extends EventDispatcher {
       this.s = value;
       this.preferredSize.setScalar(AUTO_SIZE);
       this.dispatchEvent({ type: "change" });
-      this.resizable.setSize(this.baseSize.width, this.baseSize.height);
     }
   }
   /**
@@ -22900,7 +23082,6 @@ var Resolution = class extends EventDispatcher {
     if (this.baseSize.width !== value) {
       this.baseSize.width = value;
       this.dispatchEvent({ type: "change" });
-      this.resizable.setSize(this.baseSize.width, this.baseSize.height);
     }
   }
   /**
@@ -22933,7 +23114,6 @@ var Resolution = class extends EventDispatcher {
     if (this.baseSize.height !== value) {
       this.baseSize.height = value;
       this.dispatchEvent({ type: "change" });
-      this.resizable.setSize(this.baseSize.width, this.baseSize.height);
     }
   }
   /**
@@ -22964,7 +23144,6 @@ var Resolution = class extends EventDispatcher {
     if (this.baseSize.width !== width || this.baseSize.height !== height) {
       this.baseSize.set(width, height);
       this.dispatchEvent({ type: "change" });
-      this.resizable.setSize(this.baseSize.width, this.baseSize.height);
     }
   }
   /**
@@ -22979,7 +23158,6 @@ var Resolution = class extends EventDispatcher {
     if (this.preferredSize.width !== value) {
       this.preferredSize.width = value;
       this.dispatchEvent({ type: "change" });
-      this.resizable.setSize(this.baseSize.width, this.baseSize.height);
     }
   }
   /**
@@ -23014,7 +23192,6 @@ var Resolution = class extends EventDispatcher {
     if (this.preferredSize.height !== value) {
       this.preferredSize.height = value;
       this.dispatchEvent({ type: "change" });
-      this.resizable.setSize(this.baseSize.width, this.baseSize.height);
     }
   }
   /**
@@ -23047,7 +23224,6 @@ var Resolution = class extends EventDispatcher {
     if (this.preferredSize.width !== width || this.preferredSize.height !== height) {
       this.preferredSize.set(width, height);
       this.dispatchEvent({ type: "change" });
-      this.resizable.setSize(this.baseSize.width, this.baseSize.height);
     }
   }
   /**
@@ -23060,7 +23236,6 @@ var Resolution = class extends EventDispatcher {
     this.baseSize.set(resolution.baseWidth, resolution.baseHeight);
     this.preferredSize.set(resolution.preferredWidth, resolution.preferredHeight);
     this.dispatchEvent({ type: "change" });
-    this.resizable.setSize(this.baseSize.width, this.baseSize.height);
   }
   /**
    * An auto sizing constant.
