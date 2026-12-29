@@ -61,7 +61,7 @@ its tsconfig. Its `docs/`, `examples/` and `tests/` are not vendored.
 
 ## What we changed, and why
 
-Nineteen files, all of them but `package.json` carrying the reason in a comment of
+Twenty files, all of them but `package.json` carrying the reason in a comment of
 their own:
 
 * `viewer/src/index.ts` re-exports three's namespace, so the page can name the
@@ -123,6 +123,9 @@ their own:
   depth of, and `leaf-batches.ts` carries over what casts and receives.
   `ui/tests/studioshadow.test.js` runs it out of the bundle, and
   `leafbatches.test.js` holds what a batch carries over;
+* `deepDispose` in `viewer/src/utils/utils.ts` frees a mesh whose only
+  `dispose` is the one three r187 gives every object, which leaves the geometry
+  and the material alone; `ui/tests/dispose.test.js` runs it out of the bundle;
 * a part with a material (`"material"` on a leaf, the root's `materials`),
   drawn so under `setStudio` and as any other part outside it:
   `viewer/src/scene/nestedgroup.ts` gives such a leaf a MeshPhysicalMaterial
