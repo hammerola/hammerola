@@ -1,9 +1,9 @@
 # ui/ — the hub's browser interface
 
 React sources for the page the hub serves at `/<project>/<build>/`. Built with
-vite into two ES modules, the entry and the editor chunk, plus the overlap
-worker and its `.wasm`; the hub itself serves them as plain static files and
-knows nothing about node.
+vite into three ES modules, the entry, the editor chunk and the Render button's
+file, plus the overlap worker and its `.wasm`; the hub itself serves them as plain
+static files and knows nothing about node.
 
 ```bash
 make ui        # from the repository root: build and copy into static/_v/
@@ -14,6 +14,9 @@ server. The output is `static/_v/hammerola.js`, loaded by `templates/build.html`
 with a `<script type="module" src="/_v/hammerola.js">`, and
 `static/_v/hammerola-editor.js`, CodeMirror from `src/editor/editor.js`, which
 the Files window imports the first time it opens a text file.
+`static/_v/hammerola-render.js` is the path tracer from `src/render/render.js`,
+which the Render button imports the first time it is pressed; it is a second
+vite build (`vite.render.config.mjs`), so that it shares nothing with the entry.
 `static/_v/hammerola-overlaps-worker.js` and `static/_v/hammerola-overlaps.wasm`
 are the web worker that finds where a view's bodies overlap (`src/overlaps/`, on
 `manifold-3d`) and the kernel it loads.
@@ -78,7 +81,7 @@ react is not a small freedom — it is a standing permission for any later 18.x 
 land in production without a commit.
 
 `package-lock.json` is committed and is the other half of that. The pins cover
-the eight packages named in `package.json` (`markdown-it` 15.0.3 among them, for
+the packages named in `package.json` (`markdown-it` 15.0.3 among them, for
 the documents page); the lockfile covers everything they
 drag in transitively, which is the majority of what actually ends up in the
 bundle. `npm ci` installs the lockfile exactly and fails if `package.json`
@@ -119,12 +122,13 @@ change once the real component is on screen, not for folding it into this one.
 
 ## Output file names carry no hash
 
-`hammerola.js` and `hammerola-editor.js`, not `hammerola-a1b2c3d4.js`. The
-reasoning is in `vite.config.mjs` beside the setting; the short version is that
-these names are written by hand in other files (the page template for the entry,
-the Makefile, the Dockerfile and the publish gate for both), a hashed name would
-have to be rediscovered by all of them on every build, and cache invalidation is the hub's job because the
-hub is what serves the file and sets the headers.
+`hammerola.js`, `hammerola-editor.js` and `hammerola-render.js`, not
+`hammerola-a1b2c3d4.js`. The reasoning is in `vite.config.mjs` beside the
+setting; the short version is that these names are written by hand in other
+files (the page template for the entry, the Makefile, the Dockerfile and the
+publish gate for all), a hashed name would have to be rediscovered by all of
+them on every build, and cache invalidation is the hub's job because the hub is
+what serves the file and sets the headers.
 
 `tests/test_ui_bundle.py` is what keeps those copies of the path in step — it
 reads them out of the files and fails when one of them drifts, because the

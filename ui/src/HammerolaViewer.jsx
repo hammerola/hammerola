@@ -131,6 +131,8 @@ import { COMMENTABLE, DocumentLayers } from './DocumentView.jsx';
 // model while the viewport fetches a view file.
 import { loadBar } from './loadbar.jsx';
 import { savePng, settingsCard, toolBar } from './viewlist.jsx';
+// The Render button's picture, laid over the model.
+import { RenderPicture } from './RenderPicture.jsx';
 // `View in AR`: whether the browser has AR Quick Look, and the type its file
 // is handed over under; the frame waited for before the file is made. Where
 // there is no Quick Look, whether WebXR has AR (`xrSupported`) and the
@@ -322,6 +324,15 @@ const NUDGE_QUIET_MS = 100;
 // tab has already been saved. `saveProposal` says what the guards around it are
 // for, and who calls it.
 const PROPOSAL_SAVE_MS = 800;
+
+/** The state whose change takes the picture of Render (`picture`) away: what the
+ *  scene it was made of is made from, and the tool, which is taken up for the
+ *  model under it (a section's face, a part's Move). Not the hold key's
+ *  section, which gives the scene back. */
+const PICTURE_ENDS = [
+  'tool', 'meta', 'view', 'doc', 'tree', 'viewError', 'compare', 'cmpPair', 'cmpView', 'cmpStage', 'diffShow',
+  'hidden', 'ghost', 'secOn', 'motion', 'proposal', 'proposalOff', 'movesOff', 'ovOpen', 'ovSel',
+];
 
 // WHAT THE PROPOSAL'S BRANCH IS EXPANDED AND COLLAPSED UNDER, in the same
 // `expanded` map the parts tree keys by node id. It cannot collide with one of
@@ -944,6 +955,8 @@ export default class HammerolaViewer extends React.Component {
       // a sentence has been wrong twice already, because nothing fails when a
       // menu is added beside it. The header's menus are its own (Header.jsx).
       viewsOpen: false, opsOpen: false, settingsOpen: false,
+      // The Render button's picture is over the model (RenderPicture.jsx).
+      picture: false,
       // `View in AR` (`openAr`, `openXr`): `{ busy }` while the file is made
       // or while the WebXR session starts and runs, else null.
       ar: null,
@@ -1374,9 +1387,16 @@ export default class HammerolaViewer extends React.Component {
         && !(this.state.tool === 'comment' && this.docCommentable()));
       const closed = Object.keys(shut).some(seen);
       if (closed) e.preventDefault();
-      // The intersections panel goes on an Escape nothing above took, with what
-      // it changed: the reader's parts and camera come back (`closeOverlaps`).
-      if (!closed && this.state.ovOpen) {
+      // The picture of Render goes on an Escape nothing above took, nor the
+      // header, nor a window of BuildPage.jsx over the page (`windowOpen`),
+      // whose listener comes after this one. The intersections panel under it
+      // goes on the next, with what it changed: the reader's parts and camera
+      // come back (`closeOverlaps`).
+      const taken = closed || e.defaultPrevented || this.props.windowOpen;
+      if (!taken && this.state.picture) {
+        e.preventDefault();
+        shut.picture = false;
+      } else if (!taken && this.state.ovOpen) {
         e.preventDefault();
         this.closeOverlaps();
       }
@@ -1478,12 +1498,16 @@ export default class HammerolaViewer extends React.Component {
   }
 
   /** What comes down from BuildPage, followed: the token (`takeToken`), the
-   *  variant's `builds.json`, the theme on the live scene (`showTheme`); and
+   *  variant's `builds.json`, the theme on the live scene (`showTheme`); the
+   *  picture of Render taken away (`PICTURE_ENDS`); and
    *  the header told the page changed, which it reads (`headerParts`). */
-  componentDidUpdate(prev) {
+  componentDidUpdate(prev, before) {
     if (prev.token !== this.props.token) this.takeToken(this.props.token);
     if (prev.builds !== this.props.builds) this.setState({ builds: this.props.builds });
     if (prev.theme !== this.props.theme) this.showTheme(this.props.theme);
+    if (this.state.picture && before.picture && PICTURE_ENDS.some((key) => before[key] !== this.state[key])) {
+      this.setState({ picture: false });
+    }
     this.props.onHeader();
   }
 
@@ -4196,6 +4220,18 @@ export default class HammerolaViewer extends React.Component {
     }
   }
 
+  /** Render: the picture over the model (RenderPicture.jsx), which leaves no
+   *  tool in the hand and no card of the bar open. */
+  openPicture() {
+    this.set({ picture: true, tool: null, viewsOpen: false, opsOpen: false, settingsOpen: false, menu: null });
+  }
+
+  pictureFailed(error) {
+    console.warn('render', error);
+    this.setState({ picture: false });
+    this.toast('Could not render the picture');
+  }
+
   /**
    * The theme BuildPage took from the header's toggle (`props.theme`), on the
    * live scene.
@@ -5434,6 +5470,7 @@ export default class HammerolaViewer extends React.Component {
       pushChoice: this.pushChoice.bind(this),
       openAr: this.openAr.bind(this),
       openXr: this.openXr.bind(this),
+      openPicture: this.openPicture.bind(this),
     });
 
     // The composer, over the model or the document its draft is on.
@@ -6239,6 +6276,13 @@ export default class HammerolaViewer extends React.Component {
                 model. A document laid over the model covers it: its layer
                 stands at z-index 16 (`DOC_LAYER`), the bar has none. */}
             {v.modelLoad && loadBar(v.modelLoad.received, v.modelLoad.total, v.modelLoad.done)}
+
+            {this.state.picture && (
+              <RenderPicture model={() => { const el = this.el(); return el && el.drawn(); }}
+                             onSave={(blob) => this.saveFrame(blob)}
+                             onClose={() => this.setState({ picture: false })}
+                             onFail={(error) => this.pictureFailed(error)} />
+            )}
 
             {/* A document chosen in the view list, laid OVER the model rather
                 in place of it: the viewport stays mounted underneath, camera,

@@ -91,9 +91,10 @@ export const tab = (active) => `padding:5px 13px;border-radius:5px;font:500 12px
 export const OFF = 'color:var(--text-faint);cursor:default;pointer-events:none';
 
 /**
- * A CONTROL THE ACCOUNT MAY NOT USE (`READ_ONLY` in access.js): grey like `OFF`,
- * but it keeps pointer events, which a tooltip needs to say why; its handler is
- * left out by whoever draws it.
+ * A CONTROL WHOSE TITLE SAYS WHY IT TAKES NO CLICK: the account may not use it
+ * (`READ_ONLY` in access.js), or this browser or a section on the model rules
+ * it out (Render in chromeview.js). Grey like `OFF`, but it keeps pointer
+ * events, which a tooltip needs; its handler is left out by whoever draws it.
  */
 export const LOCKED = 'color:var(--text-faint);cursor:not-allowed;opacity:.6';
 
@@ -101,7 +102,7 @@ export const LOCKED = 'color:var(--text-faint);cursor:not-allowed;opacity:.6';
  * A HEADER BUTTON. `off` is a third state, beside resting and active, and it is
  * not `hide`: the button stays where the reader left it and stops working, as a
  * control out of service for now should (see `bannerSwitchStyle`). `locked` is
- * the one an account may not use (`LOCKED`).
+ * the same with a title that says why (`LOCKED`).
  */
 export const btn = (active, hide, off, locked) => `display:flex;align-items:center;gap:6px;padding:6px 11px;border-radius:6px;font:500 12px ${SANS};cursor:pointer;border:1px solid ` + (active ? 'var(--accent-line);background:var(--accent-bg);color:var(--accent-text)' : 'transparent;color:var(--text-soft)') + (hide ? ';display:none' : '') + (off ? `;${OFF}` : '') + (locked ? `;${LOCKED}` : '');
 

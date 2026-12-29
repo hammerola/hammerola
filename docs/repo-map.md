@@ -680,6 +680,17 @@
   onChange, theme})` → `{getText, setReadOnly, destroy}`, highlighted through
   `classHighlighter` with the `--code-*` colours of `tokens.css`. It imports
   only `@codemirror/*`, `@lezer/*` and its own folder (`tests/test_ui_editor.py`)
+- `ui/src/render/` — the photorealistic picture of the Render button, a vite
+  build of its own (`ui/vite.render.config.mjs`) into
+  `static/_v/hammerola-render.js`, which `RenderPicture.jsx` imports the first
+  time the button is pressed: three's WebGPU build and `three-gpu-pathtracer`.
+  `render.js` is `renderPicture(model, {onProgress, onError})` → `{canvas, save,
+  close}`, `studio.js` the paper, the softboxes and the room the model is
+  photographed in, `grain.js` the grain of its surfaces.
+  `model` is plain data, what `ui/src/viewport/drawn.js` reads off the viewer:
+  the page's three and this file's are two copies, and no object crosses.
+  `ui/src/RenderPicture.jsx` is the layer over the model with the picture and
+  its strip: the percent, Save, Close
 - `ui/src/variants.jsx` — the switcher of the project's variants beside the
   title, in the header over both pages (issue #129): `variantChoices` turns `variants.json`
   (`loadVariants` in `ui/src/hub.js`, no token) into rows that link to each

@@ -48,6 +48,7 @@ import { applySection, keepSectionCut, suspendSectionCut } from "./section.js";
 import { GHOST_OPACITY, STUDIO_GHOST_OPACITY, displayOptions, renderOptions,
   viewerOptions } from "./options.js";
 import { showXr, usdzOf } from "../ar.js";
+import { drawnModel } from "./drawn.js";
 
 /** The state the viewport starts in — the mock-up's shape, plus the fields a
  *  real build needs (where the geometry comes from). */
@@ -1303,6 +1304,13 @@ export class HmrViewport extends HTMLElement {
     const g = internals(this.viewer);
     if (!g || !g.nestedGroup || !this.three) return Promise.resolve(null);
     return usdzOf(this.three, g.nestedGroup.groups);
+  }
+
+  /** What is on screen as plain data, for the Render button's picture
+   * (`drawnModel` in drawn.js), or null before a model is drawn. */
+  drawn() {
+    const g = internals(this.viewer);
+    return g && g.nestedGroup ? drawnModel(g, this.getBoundingClientRect()) : null;
   }
 
   /** The parts on screen shown in WebXR AR `session` (`showXr` in

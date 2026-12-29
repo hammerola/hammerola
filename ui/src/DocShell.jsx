@@ -136,6 +136,7 @@ export function docBar({
     grabFrame: tools ? () => tools.frame().then((blob) => blob && savePng(blob, meta))
       .catch((error) => console.warn('frame', error)) : undefined,
     frameBtnStyle: quietBtn(!tools),
+    renderBtnStyle: btn(false, false, true),
   };
 }
 
