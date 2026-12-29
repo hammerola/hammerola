@@ -506,8 +506,14 @@ describe('applySelected and the cut face', () => {
       capUnits: fakeCapUnits(solids, { colors: CAP_COLORS }),
     })
     const g = internals(viewer)
+    // `Clipping.refreshCapColors`: each cap in its own solid's colour again.
+    const own = [...CAP_COLORS]
+    g.clipping.refreshCapColors = () => g.clipping._capUnits.forEach((unit, at) => {
+      for (const cap of unit.capMeshes) cap.material.color.setHex(own[at])
+    })
     return {
       viewer,
+      own,
       units: g.clipping._capUnits,
       tint: g.nestedGroup.highlight.uniforms.uHighlightSelectedColor.value,
     }
@@ -571,17 +577,16 @@ describe('applySelected and the cut face', () => {
     expect(shownOn(units[2])).toEqual(allOf(units[2], tint.getHex()))
   })
 
-  it('remembers what the cap had BEFORE it paints, not after', () => {
-    // The same selection arrives more than once — `reconcile` re-applies it
-    // after every render, and `selectedPaths` mints a new array every time — so
-    // a memo taken on each pass would record the tint on the second one and the
-    // part would never come back.
-    const { viewer, units } = cutScene()
+  it('takes the part\'s new colour from the library, under the tint and after it', () => {
+    const { viewer, units, own, tint } = cutScene()
     applySelected(viewer, [PATHS[1]])
-    applySelected(viewer, [PATHS[1]])
-    applySelected(viewer, [])
+    // Studio on: the library's colour for a part with a material changes.
+    own[1] = 0x404040
 
-    expect(shownOn(units[1])).toEqual(allOf(units[1], CAP_COLORS[1]))
+    applySelected(viewer, [PATHS[1]])
+    expect(shownOn(units[1])).toEqual(allOf(units[1], tint.getHex()))
+    applySelected(viewer, [])
+    expect(shownOn(units[1])).toEqual(allOf(units[1], 0x404040))
   })
 
   it('paints every part of a row that stands for several solids', () => {

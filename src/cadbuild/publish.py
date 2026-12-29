@@ -108,7 +108,10 @@ class Hub:
         `optimize` flattens the node tree and joins its meshes, one a material
         for the whole model. `flatten=False` keeps the view's groups as nodes of
         their own, with their names, and joins only the meshes of one group:
-        a page that hides or shows a group finds it by its name."""
+        a page that hides or shows a group finds it by its name. Of five or
+        more materials its `palette` step merges the ones that differ in colour,
+        metalness and roughness alone; all of them lose their names then, and
+        the merged ones their separate grain."""
         with tempfile.TemporaryDirectory() as scratch:
             source = Path(scratch) / "in.glb"
             target = Path(scratch) / "out.glb"
@@ -132,9 +135,12 @@ def document_glb(document):
 
     The document's tree is the node tree, with the names the viewer's tree
     shows: a group is a node with its `loc` and children, a leaf a node with
-    its `loc` and one mesh, and three.js composes them as the viewer does. One
-    material per colour and alpha, double-sided as the viewer draws every part,
-    and blended under alpha 1, as the viewer blends it.
+    its `loc` and one mesh, and three.js composes them as the viewer does. A
+    leaf with a material takes the colour and factors of its entry in the
+    document's `materials`, and its grain, which glTF has no word for, goes in
+    the material's `extras`; any other leaf takes its own colour. One material
+    per such entry or colour, and alpha, double-sided as the viewer draws every
+    part, and blended under alpha 1, as the viewer blends it.
 
     Millimetres become metres in the vertices and translations themselves, so
     the root above the document only turns Z-up into Y-up. A leaf without
@@ -147,6 +153,8 @@ def document_glb(document):
     blob = bytearray()
     buffer_views, accessors, meshes, nodes, materials = [], [], [], [], []
     material_of = {}
+    surfaces = document.get("materials") or {}
+    extensions = set()
 
     def accessor(array, target, component, kind, **bounds):
         # Every view starts on a four-byte boundary, as floats and uint32 need.
@@ -159,18 +167,37 @@ def document_glb(document):
                           "type": kind, **bounds})
         return len(accessors) - 1
 
-    def material(color, alpha):
-        if (color, alpha) not in material_of:
-            entry = {"name": color, "doubleSided": True,
+    def material(color, alpha, ident):
+        name = ident or color
+        if (name, alpha) not in material_of:
+            surface = surfaces[ident] if ident else {"color": color}
+            entry = {"name": name, "doubleSided": True,
                      "pbrMetallicRoughness": {
-                         "baseColorFactor": [_linear(int(color[i:i + 2], 16))
-                                             for i in (1, 3, 5)] + [alpha],
-                         "metallicFactor": 0.0, "roughnessFactor": 0.6}}
+                         "baseColorFactor": [
+                             _linear(int(surface["color"][i:i + 2], 16))
+                             for i in (1, 3, 5)] + [alpha],
+                         "metallicFactor": surface.get("metalness", 0.0),
+                         "roughnessFactor": surface.get("roughness", 0.6)}}
             if alpha < 1.0:
                 entry["alphaMode"] = "BLEND"
+            used = {}
+            if "clearcoat" in surface:
+                used["KHR_materials_clearcoat"] = {
+                    "clearcoatFactor": surface["clearcoat"],
+                    "clearcoatRoughnessFactor": surface["clearcoatRoughness"]}
+            if "transmission" in surface:
+                used["KHR_materials_transmission"] = {
+                    "transmissionFactor": surface["transmission"]}
+            if "ior" in surface:
+                used["KHR_materials_ior"] = {"ior": surface["ior"]}
+            if used:
+                entry["extensions"] = used
+                extensions.update(used)
+            if "grain" in surface:
+                entry["extras"] = {"grain": surface["grain"]}
             materials.append(entry)
-            material_of[(color, alpha)] = len(materials) - 1
-        return material_of[(color, alpha)]
+            material_of[(name, alpha)] = len(materials) - 1
+        return material_of[(name, alpha)]
 
     def placed(node, loc):
         shift, turn = loc
@@ -206,7 +233,8 @@ def document_glb(document):
                              "SCALAR")
         meshes.append({"name": part["name"], "primitives": [{
             "attributes": attributes, "indices": index,
-            "material": material(part["color"], part["alpha"])}]})
+            "material": material(part["color"], part["alpha"],
+                                 part.get("material"))}]})
         return placed({"name": part["name"], "mesh": len(meshes) - 1},
                       part["loc"])
 
@@ -223,8 +251,9 @@ def document_glb(document):
 
     top = group(document)
     nodes.append({"name": "root", "rotation": Z_UP_TO_Y_UP, "children": [top]})
+    declared = {"extensionsUsed": sorted(extensions)} if extensions else {}
     return pack_glb({
-        "asset": {"version": "2.0", "generator": "hammerola"},
+        "asset": {"version": "2.0", "generator": "hammerola"}, **declared,
         "scene": 0, "scenes": [{"nodes": [len(nodes) - 1]}],
         "nodes": nodes, "meshes": meshes, "materials": materials,
         "accessors": accessors, "bufferViews": buffer_views,

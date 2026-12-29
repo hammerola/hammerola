@@ -98,7 +98,8 @@ export const CLICK_PX = 4;
 /** The opacity a ghosted part is finally shown at — an answer, not a factor.
  *
  * `applyGhost` writes `group.opacity`, and the library shows a face at
- * `group.opacity * group.alpha` (`ObjectGroup.setTransparent`), so that field
+ * `group.opacity * group.alpha` (`ObjectGroup.setTransparent`; less for glass
+ * under Studio), so that field
  * multiplies the model's own alpha. parts.js divides this number by the alpha
  * to get the field.
  *

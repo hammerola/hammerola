@@ -7,13 +7,32 @@ import type {
   ZebraMappingMode,
   ColorValue,
   ColoredMaterial,
+  MaterialAppearance,
 } from "../core/types";
+import type { GrainUniforms } from "../rendering/grain.js";
 
 /** Highlight color when object is selected */
 const HIGHLIGHT_COLOR_SELECTED = 0x53a0e3;
 
 /** Highlight color when object is hovered but not selected */
 const HIGHLIGHT_COLOR_HOVER = 0x89b9e3;
+
+/**
+ * HAMMEROLA'S PATCH: how much of its opacity a surface gives up per unit of
+ * transmission. Glass is drawn see-through by the opacity a ghosted part uses,
+ * so depth peeling draws it; a quarter is left to show that it is there.
+ */
+const TRANSMISSION_CLEARS = 0.75;
+
+/** What `setSurface` wrote over, to be put back. */
+interface PlainLook {
+  color: THREE.Color;
+  backColor: THREE.Color | null;
+  metalness: number;
+  roughness: number;
+  clearcoat: number;
+  clearcoatRoughness: number;
+}
 
 interface ShapeInfo {
   topo: string;
@@ -84,6 +103,10 @@ class ObjectGroup extends THREE.Group {
   override readonly type = "ObjectGroup";
   /** Type guard property following Three.js convention */
   readonly isObjectGroup = true;
+  /** HAMMEROLA'S PATCH: what {@link setSurface} draws this part as, null for none. */
+  surface: MaterialAppearance | null = null;
+  /** The part as it was before its surface; null while it is not shown. */
+  private _plain: PlainLook | null = null;
   opacity: number;
   alpha: number;
   transparent: boolean;
@@ -477,12 +500,85 @@ class ObjectGroup extends THREE.Group {
   }
 
   /**
+   * HAMMEROLA'S PATCH: draw the part as its {@link surface}, or put it back.
+   * Its materials stay the ones it has, which the highlight, the peeling, the
+   * clipping and the ghosting all hold.
+   */
+  setSurface(on: boolean): void {
+    const { surface } = this;
+    const material = this.front?.material;
+    if (
+      surface === null ||
+      !(material instanceof THREE.MeshPhysicalMaterial) ||
+      on === (this._plain !== null)
+    ) {
+      return;
+    }
+    const grain = material.userData.grain as GrainUniforms | undefined;
+    if (on) {
+      this._plain = {
+        color: this.originalColor!.clone(),
+        backColor: this.originalBackColor?.clone() ?? null,
+        metalness: material.metalness,
+        roughness: material.roughness,
+        clearcoat: material.clearcoat,
+        clearcoatRoughness: material.clearcoatRoughness,
+      };
+      const color = new THREE.Color(surface.color as string);
+      this._setBaseColor(color, color);
+      material.metalness = surface.metalness!;
+      material.roughness = surface.roughness!;
+      material.clearcoat = surface.clearcoat ?? 0;
+      material.clearcoatRoughness = surface.clearcoatRoughness ?? 0;
+      if (grain) grain.depth.value = surface.grain!.depth;
+    } else {
+      const plain = this._plain!;
+      this._plain = null;
+      this._setBaseColor(plain.color, plain.backColor);
+      material.metalness = plain.metalness;
+      material.roughness = plain.roughness;
+      material.clearcoat = plain.clearcoat;
+      material.clearcoatRoughness = plain.clearcoatRoughness;
+      if (grain) grain.depth.value = 0;
+    }
+    if (surface.transmission) this.setTransparent(this.transparent);
+  }
+
+  /**
+   * The colour the faces have when nothing tints them. A selected part keeps
+   * its tint and takes the colour when the tint is dropped.
+   */
+  private _setBaseColor(front: THREE.Color, back: THREE.Color | null): void {
+    this.originalColor = front.clone();
+    if (back !== null) this.originalBackColor = back.clone();
+    if (this.isSelected) return;
+    this.front!.material.color = front.clone();
+    if (this.back && back !== null) this.back.material.color = back.clone();
+  }
+
+  /** The model's alpha, less what the surface on screen lets through. */
+  private get _shownAlpha(): number {
+    const through = this._plain !== null ? this.surface!.transmission ?? 0 : 0;
+    return this.alpha * (1 - TRANSMISSION_CLEARS * through);
+  }
+
+  /**
+   * The opacity of the faces: a ghosted part is shown at its ghost opacity, and
+   * never denser than it is shown unghosted.
+   */
+  private get _faceOpacity(): number {
+    return this.transparent
+      ? Math.min(this.opacity * this.alpha, this._shownAlpha)
+      : this._shownAlpha;
+  }
+
+  /**
    * Enable or disable transparency mode.
    * Adjusts opacity and depth write settings.
    */
   setTransparent(flag: boolean): void {
     this.transparent = flag;
-    const newOpacity = flag ? this.opacity * this.alpha : this.alpha;
+    const newOpacity = this._faceOpacity;
     if (this.back) {
       this.back.material.opacity = newOpacity;
     }
@@ -491,7 +587,7 @@ class ObjectGroup extends THREE.Group {
     }
     this._forEachMaterial((material) => {
       // turn depth write off for transparent objects
-      material.depthWrite = this.alpha < 1.0 ? false : !flag;
+      material.depthWrite = this._shownAlpha < 1.0 ? false : !flag;
       // but keep depth test
       material.depthTest = true;
       material.needsUpdate = true;
@@ -534,7 +630,7 @@ class ObjectGroup extends THREE.Group {
     this.opacity = opacity;
     // Only apply visually if transparent mode is enabled
     if (this.transparent) {
-      const newOpacity = this.opacity * this.alpha;
+      const newOpacity = this._faceOpacity;
       if (this.front) {
         this.front.material.opacity = newOpacity;
         this.front.material.needsUpdate = true;

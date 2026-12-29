@@ -2501,6 +2501,12 @@ const HIGHLIGHT_COLOR_SELECTED$1 = 0x53a0e3;
 /** Highlight color when object is hovered but not selected */
 const HIGHLIGHT_COLOR_HOVER$1 = 0x89b9e3;
 /**
+ * HAMMEROLA'S PATCH: how much of its opacity a surface gives up per unit of
+ * transmission. Glass is drawn see-through by the opacity a ghosted part uses,
+ * so depth peeling draws it; a quarter is left to show that it is there.
+ */
+const TRANSMISSION_CLEARS = 0.75;
+/**
  * Type guard to check if a material has color and linewidth properties.
  * Parameter is THREE.Material or LineMaterial (which has incompatible vertexColors type).
  */
@@ -2553,6 +2559,10 @@ class ObjectGroup extends THREE.Group {
         this.type = "ObjectGroup";
         /** Type guard property following Three.js convention */
         this.isObjectGroup = true;
+        /** HAMMEROLA'S PATCH: what {@link setSurface} draws this part as, null for none. */
+        this.surface = null;
+        /** The part as it was before its surface; null while it is not shown. */
+        this._plain = null;
         this.opacity = opacity;
         this.alpha = alpha == null ? 1.0 : alpha;
         this.transparent = false;
@@ -2841,12 +2851,86 @@ class ObjectGroup extends THREE.Group {
         });
     }
     /**
+     * HAMMEROLA'S PATCH: draw the part as its {@link surface}, or put it back.
+     * Its materials stay the ones it has, which the highlight, the peeling, the
+     * clipping and the ghosting all hold.
+     */
+    setSurface(on) {
+        const { surface } = this;
+        const material = this.front?.material;
+        if (surface === null ||
+            !(material instanceof THREE.MeshPhysicalMaterial) ||
+            on === (this._plain !== null)) {
+            return;
+        }
+        const grain = material.userData.grain;
+        if (on) {
+            this._plain = {
+                color: this.originalColor.clone(),
+                backColor: this.originalBackColor?.clone() ?? null,
+                metalness: material.metalness,
+                roughness: material.roughness,
+                clearcoat: material.clearcoat,
+                clearcoatRoughness: material.clearcoatRoughness,
+            };
+            const color = new THREE.Color(surface.color);
+            this._setBaseColor(color, color);
+            material.metalness = surface.metalness;
+            material.roughness = surface.roughness;
+            material.clearcoat = surface.clearcoat ?? 0;
+            material.clearcoatRoughness = surface.clearcoatRoughness ?? 0;
+            if (grain)
+                grain.depth.value = surface.grain.depth;
+        }
+        else {
+            const plain = this._plain;
+            this._plain = null;
+            this._setBaseColor(plain.color, plain.backColor);
+            material.metalness = plain.metalness;
+            material.roughness = plain.roughness;
+            material.clearcoat = plain.clearcoat;
+            material.clearcoatRoughness = plain.clearcoatRoughness;
+            if (grain)
+                grain.depth.value = 0;
+        }
+        if (surface.transmission)
+            this.setTransparent(this.transparent);
+    }
+    /**
+     * The colour the faces have when nothing tints them. A selected part keeps
+     * its tint and takes the colour when the tint is dropped.
+     */
+    _setBaseColor(front, back) {
+        this.originalColor = front.clone();
+        if (back !== null)
+            this.originalBackColor = back.clone();
+        if (this.isSelected)
+            return;
+        this.front.material.color = front.clone();
+        if (this.back && back !== null)
+            this.back.material.color = back.clone();
+    }
+    /** The model's alpha, less what the surface on screen lets through. */
+    get _shownAlpha() {
+        const through = this._plain !== null ? this.surface.transmission ?? 0 : 0;
+        return this.alpha * (1 - TRANSMISSION_CLEARS * through);
+    }
+    /**
+     * The opacity of the faces: a ghosted part is shown at its ghost opacity, and
+     * never denser than it is shown unghosted.
+     */
+    get _faceOpacity() {
+        return this.transparent
+            ? Math.min(this.opacity * this.alpha, this._shownAlpha)
+            : this._shownAlpha;
+    }
+    /**
      * Enable or disable transparency mode.
      * Adjusts opacity and depth write settings.
      */
     setTransparent(flag) {
         this.transparent = flag;
-        const newOpacity = flag ? this.opacity * this.alpha : this.alpha;
+        const newOpacity = this._faceOpacity;
         if (this.back) {
             this.back.material.opacity = newOpacity;
         }
@@ -2855,7 +2939,7 @@ class ObjectGroup extends THREE.Group {
         }
         this._forEachMaterial((material) => {
             // turn depth write off for transparent objects
-            material.depthWrite = this.alpha < 1.0 ? false : !flag;
+            material.depthWrite = this._shownAlpha < 1.0 ? false : !flag;
             // but keep depth test
             material.depthTest = true;
             material.needsUpdate = true;
@@ -2895,7 +2979,7 @@ class ObjectGroup extends THREE.Group {
         this.opacity = opacity;
         // Only apply visually if transparent mode is enabled
         if (this.transparent) {
-            const newOpacity = this.opacity * this.alpha;
+            const newOpacity = this._faceOpacity;
             if (this.front) {
                 this.front.material.opacity = newOpacity;
                 this.front.material.needsUpdate = true;
@@ -3783,9 +3867,15 @@ class MaterialFactory {
     }
     /**
      * Create a standard material for front faces with PBR properties.
+     *
+     * HAMMEROLA'S PATCH: `physical` makes it a MeshPhysicalMaterial, which with
+     * nothing more set draws the same pixels and can take a clearcoat.
      */
-    createFrontFaceMaterial({ color, alpha, visible = true }, label) {
-        const material = new THREE.MeshStandardMaterial({
+    createFrontFaceMaterial({ color, alpha, visible = true }, label, physical = false) {
+        const Material = physical
+            ? THREE.MeshPhysicalMaterial
+            : THREE.MeshStandardMaterial;
+        const material = new Material({
             ...this._createBaseProps(alpha),
             color: color,
             metalness: this.metalness,
@@ -6251,6 +6341,128 @@ class DepthPeeling {
 }
 
 /**
+ * HAMMEROLA'S PATCH: the grain of a part's surface — a bump of the shading
+ * normal from 3D noise, computed in the shader, with no textures.
+ *
+ * The noise is read at the vertex's position in the leaf's own frame, carried
+ * in an attribute of its own, so the grain is anchored to the part: it moves
+ * with it, keeps its size in millimetres, and stays put when the leaf is merged
+ * into a batch (leaf-batches.ts bakes `position` into the batch's frame and
+ * leaves this attribute as it is).
+ */
+/** The attribute the noise is read at; only the leaves with grain have it. */
+const GRAIN_ATTRIBUTE = "grainPosition";
+/** How much longer than wide the streaks of a brushed surface are. */
+const BRUSH_STRETCH = 40;
+/**
+ * The attribute for a geometry of `position` within `box`. A brushed grain runs
+ * along the part's longest side, so the axes are turned to put that one first.
+ */
+function grainAttribute(position, box, type) {
+    if (type !== "brushed")
+        return position;
+    const size = box.getSize(new THREE.Vector3()).toArray();
+    const first = size.indexOf(Math.max(...size));
+    const from = position.array;
+    const turned = new Float32Array(from.length);
+    for (let i = 0; i < from.length; i += 3) {
+        for (let axis = 0; axis < 3; axis++) {
+            turned[i + axis] = from[i + ((first + axis) % 3)];
+        }
+    }
+    return new THREE.BufferAttribute(turned, 3);
+}
+const VERTEX_HEADER = `
+attribute vec3 ${GRAIN_ATTRIBUTE};
+varying vec3 vGrainPosition;`;
+const FRAGMENT_HEADER = `
+uniform float uGrainDepth;
+uniform vec3 uGrainPeriod;
+varying vec3 vGrainPosition;
+// Gradient noise: value noise shows its grid as rows of like dots.
+vec3 grainGradient( vec3 p ) {
+  p = fract( p * vec3( 0.1031, 0.1030, 0.0973 ) );
+  p += dot( p, p.yxz + 33.33 );
+  return fract( ( p.xxy + p.yxx ) * p.zyx ) * 2.0 - 1.0;
+}
+float grainCorner( vec3 i, vec3 f, vec3 corner ) {
+  return dot( grainGradient( i + corner ), f - corner );
+}
+float grainNoise( vec3 p ) {
+  vec3 i = floor( p );
+  vec3 f = fract( p );
+  vec3 u = f * f * f * ( f * ( f * 6.0 - 15.0 ) + 10.0 );
+  return mix(
+    mix( mix( grainCorner( i, f, vec3( 0, 0, 0 ) ), grainCorner( i, f, vec3( 1, 0, 0 ) ), u.x ),
+         mix( grainCorner( i, f, vec3( 0, 1, 0 ) ), grainCorner( i, f, vec3( 1, 1, 0 ) ), u.x ), u.y ),
+    mix( mix( grainCorner( i, f, vec3( 0, 0, 1 ) ), grainCorner( i, f, vec3( 1, 0, 1 ) ), u.x ),
+         mix( grainCorner( i, f, vec3( 0, 1, 1 ) ), grainCorner( i, f, vec3( 1, 1, 1 ) ), u.x ), u.y ),
+    u.z );
+}`;
+// The bump of a surface without a tangent frame (Mikkelsen 2010), the height
+// taken from the noise at this pixel and at its two neighbours. It fades out
+// between four and two pixels a period, past which it would only shimmer. The
+// derivatives are taken outside the branches, where they are defined.
+const NORMAL_BUMP = `
+{
+  vec3 grainAt = vGrainPosition / uGrainPeriod;
+  vec3 grainDx = dFdx( grainAt );
+  vec3 grainDy = dFdy( grainAt );
+  vec3 sigmaX = dFdx( - vViewPosition );
+  vec3 sigmaY = dFdy( - vViewPosition );
+  float grainFade = 1.0 - smoothstep( 0.25, 0.5, max( length( grainDx ), length( grainDy ) ) );
+  if ( uGrainDepth > 0.0 && grainFade > 0.0 ) {
+    float height = grainNoise( grainAt );
+    vec2 slope = vec2( grainNoise( grainAt + grainDx ) - height,
+                       grainNoise( grainAt + grainDy ) - height ) * uGrainDepth * grainFade;
+    vec3 r1 = cross( sigmaY, normal );
+    vec3 r2 = cross( normal, sigmaX );
+    float det = dot( sigmaX, r1 );
+    normal = normalize( abs( det ) * normal - sign( det ) * ( slope.x * r1 + slope.y * r2 ) );
+  }
+}`;
+const VERTEX_ANCHOR = "#include <begin_vertex>";
+const FRAGMENT_ANCHOR = "#include <normal_fragment_maps>";
+/**
+ * Patch a face material for grain, flat until its depth is raised; the uniforms
+ * are kept as `userData.grain`. CHAINED as the peeling patch is: the previous
+ * `onBeforeCompile` still runs and the previous program key is extended.
+ */
+function patchGrainMaterial(material, grain) {
+    const prevCompile = material.onBeforeCompile;
+    const prevKey = material.customProgramCacheKey;
+    const stretch = grain.type === "brushed" ? BRUSH_STRETCH : 1;
+    const uniforms = {
+        depth: { value: 0 },
+        period: {
+            value: new THREE.Vector3(grain.size * stretch, grain.size, grain.size),
+        },
+    };
+    material.userData.grain = uniforms;
+    material.onBeforeCompile = (shader, renderer) => {
+        prevCompile.call(material, shader, renderer);
+        shader.uniforms.uGrainDepth = uniforms.depth;
+        shader.uniforms.uGrainPeriod = uniforms.period;
+        // A three upgrade that renames an anchor must fail loudly: the grain would
+        // otherwise be gone without a word.
+        if (!shader.vertexShader.includes(VERTEX_ANCHOR) ||
+            !shader.fragmentShader.includes(FRAGMENT_ANCHOR)) {
+            throw new Error("patchGrainMaterial: shader anchor not found");
+        }
+        shader.vertexShader =
+            VERTEX_HEADER +
+                "\n" +
+                shader.vertexShader.replace(VERTEX_ANCHOR, `${VERTEX_ANCHOR}\nvGrainPosition = ${GRAIN_ATTRIBUTE};`);
+        shader.fragmentShader =
+            FRAGMENT_HEADER +
+                "\n" +
+                shader.fragmentShader.replace(FRAGMENT_ANCHOR, `${FRAGMENT_ANCHOR}${NORMAL_BUMP}`);
+    };
+    material.customProgramCacheKey = () => `${prevKey.call(material)}|grain`;
+    material.needsUpdate = true;
+}
+
+/**
  * Draws the leaves of a model that look alike as one object.
  *
  * Every leaf has meshes and materials of its own, and a frame of depth peeling
@@ -6284,10 +6496,14 @@ const _normalMatrix = new THREE.Matrix3();
 const _box = new THREE.Box3();
 /**
  * The materials the leaves' own looks are made of. Another one (a texture, the
- * zebra stripes) is set up for one leaf's geometry, which is drawn alone.
+ * zebra stripes) is set up for one leaf's geometry, which is drawn alone. A
+ * physical material is a leaf's look only when it is marked as one
+ * (`userData.surface`): the library's Studio tab makes others, whose looks
+ * {@link STATE} does not tell apart.
  */
 const MATERIALS = new Set([
     "MeshStandardMaterial",
+    "MeshPhysicalMaterial",
     "MeshBasicMaterial",
     "LineMaterial",
     "PointsMaterial",
@@ -6317,16 +6533,29 @@ const STATE$2 = [
     (_, material) => material.toneMapped,
     (_, material) => material.metalness,
     (_, material) => material.roughness,
+    (_, material) => material.clearcoat,
+    (_, material) => material.clearcoatRoughness,
+    (_, material) => material.userData.grain?.depth.value,
+    (_, material) => material.userData.grain?.period.value.x,
+    (_, material) => material.userData.grain?.period.value.y,
     (_, material) => material.linewidth,
     (_, material) => material.size,
 ];
 /** The attributes a merged geometry carries; a layout names those a leaf has. */
-const ATTRIBUTES = ["position", "normal", COMPONENT_ID_ATTRIBUTE];
+const ATTRIBUTES = [
+    "position",
+    "normal",
+    COMPONENT_ID_ATTRIBUTE,
+    GRAIN_ATTRIBUTE,
+];
 /** How a drawable's geometry merges with its equals, null when it does not. */
 function layoutOf(object) {
     const { geometry } = object;
     const material = object.material;
     if (!MATERIALS.has(material.type) || material.map || material.vertexColors) {
+        return null;
+    }
+    if (material.type === "MeshPhysicalMaterial" && !material.userData.surface) {
         return null;
     }
     const names = ATTRIBUTES.filter((name) => geometry.hasAttribute(name)).join();
@@ -6359,7 +6588,10 @@ function mergeAttribute(parts, name) {
     let at = 0;
     parts.forEach(({ place }, i) => {
         merged.set(arrays[i], at);
-        if (name !== COMPONENT_ID_ATTRIBUTE && !place.world.equals(IDENTITY)) {
+        // Ids stand nowhere, and the grain stays in its leaf's own frame.
+        if (name !== COMPONENT_ID_ATTRIBUTE &&
+            name !== GRAIN_ATTRIBUTE &&
+            !place.world.equals(IDENTITY)) {
             const placed = new THREE.BufferAttribute(merged.subarray(at, at + arrays[i].length), 3);
             if (name === "normal") {
                 placed.applyNormalMatrix(_normalMatrix.getNormalMatrix(place.world));
@@ -8910,6 +9142,20 @@ class NestedGroup {
         return null;
     }
     /**
+     * HAMMEROLA'S PATCH: the surface of a leaf tagged `tag`, when the document's
+     * `materials` table spells it out as plain values; null for no tag and for
+     * the library's own references to presets and MaterialX materials, which only
+     * its Studio tab draws.
+     */
+    _surfaceOf(tag) {
+        const entry = tag ? this.materialsTable?.[tag] : undefined;
+        return typeof entry === "object" &&
+            !isMaterialXMaterial(entry) &&
+            !("builtin" in entry)
+            ? entry
+            : null;
+    }
+    /**
      * Check if array is nested (number[][]).
      */
     _isNestedArray(data) {
@@ -9054,7 +9300,7 @@ class NestedGroup {
     /**
      * Render a tessellated 3D shape with front/back faces and optional edges.
      */
-    renderShape(shape, color, alpha, renderback, path, name, states, geomtype = null, subtype = null, texture_data = null, texture_width = null, texture_height = null) {
+    renderShape(shape, color, alpha, renderback, path, name, states, geomtype = null, subtype = null, texture_data = null, texture_width = null, texture_height = null, surface = null) {
         const positions = this._toFloat32Array(shape.vertices);
         const normals = this._toFloat32Array(shape.normals);
         const triangles = this._toUint32Array(shape.triangles);
@@ -9112,10 +9358,24 @@ class NestedGroup {
                 color: color,
                 alpha: alpha,
                 visible: states[0] == 1,
-            }, `MeshStandardMaterial (front) for ${path}`);
+            }, `MeshStandardMaterial (front) for ${path}`, surface !== null);
             frontMaterial.name = "frontMaterial";
             // tint by componentId in-shader (compact group only).
             this.highlight?.patchFaceMaterial(frontMaterial);
+            // HAMMEROLA'S PATCH: a part with a surface of its own. The material is
+            // the one it is drawn with in every mode, looking as any other part's
+            // until Studio writes the surface onto it (ObjectGroup.setSurface).
+            if (surface !== null) {
+                group.surface = surface;
+                // What tells leaf-batches.ts that this physical material is a leaf's
+                // own look, which its STATE list covers.
+                frontMaterial.userData.surface = true;
+                if (surface.grain) {
+                    shapeGeometry.computeBoundingBox();
+                    shapeGeometry.setAttribute(GRAIN_ATTRIBUTE, grainAttribute(shapeGeometry.getAttribute("position"), shapeGeometry.boundingBox, surface.grain.type));
+                    patchGrainMaterial(frontMaterial, surface.grain);
+                }
+            }
         }
         const backColor = group.subtype === "solid"
             ? color
@@ -9359,7 +9619,7 @@ class NestedGroup {
      * contains ShapeEntry/ShapeTree data.
      */
     renderLoop(shapes) {
-        const _render = (shape, texture, width, height) => {
+        const _render = (shape, texture, width, height, surface) => {
             let mesh;
             switch (shape.type) {
                 case "edges":
@@ -9376,7 +9636,7 @@ class NestedGroup {
                     const shapeColor = Array.isArray(shape.color)
                         ? shape.color[0]
                         : shape.color;
-                    mesh = this.renderShape(shape.shape, shapeColor ?? this.edgeColor, shape.alpha ?? null, shape.renderback == null ? false : shape.renderback, shape.id, shape.name, shape.state, { topo: "face", geomtype: shape.geomtype || null }, shape.subtype || null, texture, width, height);
+                    mesh = this.renderShape(shape.shape, shapeColor ?? this.edgeColor, shape.alpha ?? null, shape.renderback == null ? false : shape.renderback, shape.id, shape.name, shape.state, { topo: "face", geomtype: shape.geomtype || null }, shape.subtype || null, texture, width, height, surface);
                 }
             }
             // support object locations
@@ -9413,7 +9673,7 @@ class NestedGroup {
                 const texture = has_texture ? entry.texture.image : null;
                 const width = has_texture ? entry.texture.width : null;
                 const height = has_texture ? entry.texture.height : null;
-                const objectGroup = _render(entry, texture, width, height);
+                const objectGroup = _render(entry, texture, width, height, this._surfaceOf(entry.material));
                 this.groups[entry.id] = objectGroup;
                 // Store material tag on ObjectGroup for Studio mode lookup
                 if (entry.material !== undefined && entry.material !== null) {
@@ -12734,11 +12994,7 @@ class Clipping extends THREE.Group {
          */
         this.setObjectColorCaps = (flag) => {
             this.objectColorCaps = flag;
-            for (const unit of this._capUnits) {
-                for (const cap of unit.capMeshes) {
-                    cap.material.color.set(this._capColor(unit, cap.index));
-                }
-            }
+            this.refreshCapColors();
         };
         /**
          * Set visibility of stencil plane meshes.
@@ -12816,7 +13072,6 @@ class Clipping extends THREE.Group {
                 group.front) {
                 this._capUnits.push({
                     solid: group,
-                    color: group.front.material.color.getHex(),
                     rank: this._capUnits.length,
                     stencilGroups: [],
                     capMeshes: [],
@@ -12857,7 +13112,19 @@ class Clipping extends THREE.Group {
     }
     /** The colour of a solid's caps on plane `index`, by {@link objectColorCaps}. */
     _capColor(unit, index) {
-        return this.objectColorCaps ? unit.color : PLANE_COLORS[this.theme][index];
+        // HAMMEROLA'S PATCH: read off the solid each time, since Studio changes the
+        // colour of a part with a surface (ObjectGroup.setSurface).
+        return this.objectColorCaps
+            ? unit.solid.originalColor.getHex()
+            : PLANE_COLORS[this.theme][index];
+    }
+    /** Paint the caps built so far in the colours {@link _capColor} gives now. */
+    refreshCapColors() {
+        for (const unit of this._capUnits) {
+            for (const cap of unit.capMeshes) {
+                cap.material.color.set(this._capColor(unit, cap.index));
+            }
+        }
     }
     /**
      * Drop every stencil and cap after scene changes (part add/remove).
@@ -19114,8 +19381,9 @@ const version = "5.0.7";
  * the ground under the model.
  *
  * Not the library's own Studio mode (studio-manager.ts): that one swaps in
- * materials shared between parts, which loses a part's own transparency. This
- * one leaves the materials alone.
+ * materials shared between parts, which loses a part's own transparency. Here
+ * every part keeps its own materials; one with a surface of its own has it
+ * written onto them (ObjectGroup.setSurface).
  *
  * The values are those of https://seguar.github.io/rfsoc-pulse-array/#mech,
  * written for a three before r155: the light intensities are multiplied by π
@@ -33591,11 +33859,12 @@ class Viewer {
         this._showDefaultLook(true);
     }
     /**
-     * Show or hide what Studio replaces: the ambient light, the headlight, and
-     * the edges and vertices of every part with faces. Object visibility, apart
-     * from a part's own edge state (its edge material's, which the tree sets),
-     * so that state is the reader's whichever way Studio goes. A group of edges
-     * alone keeps its lines: they are the part.
+     * Show or hide what Studio replaces: the ambient light, the headlight, the
+     * plain surface of every part with a material, and the edges and vertices of
+     * every part with faces. Object visibility, apart from a part's own edge
+     * state (its edge material's, which the tree sets), so that state is the
+     * reader's whichever way Studio goes. A group of edges alone keeps its
+     * lines: they are the part.
      */
     _showDefaultLook(visible) {
         this.rendered.ambientLight.visible = visible;
@@ -33607,7 +33876,10 @@ class Viewer {
                 group.edges.visible = visible;
             if (group.vertices !== null)
                 group.vertices.visible = visible;
+            group.setSurface(!visible);
         }
+        // A part's cut faces take its colour.
+        this.rendered.clipping.refreshCapColors();
     }
     /**
      * Set zscaling value.

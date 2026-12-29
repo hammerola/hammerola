@@ -948,7 +948,7 @@ def test_a_real_difference_is_drawn_in_the_part_coordinates_and_placed(tmp_path)
         cq.Assembly(body, name="body").export(str(out_dir / "body.step"),
                                               exportType="STEP")
         catalogue = {"body": {"shape": body, "mesh": None, "kind": "printable",
-                              "color": None, "note": None}}
+                              "color": None, "material": None, "note": None}}
         export_views(prepare_views(
             [{"id": "assembled", "parts": [{"part": "body", "at": placement}]}],
             catalogue), out_dir)

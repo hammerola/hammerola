@@ -948,6 +948,19 @@ export class HmrViewport extends HTMLElement {
       applyHidden(this.viewer, s.hidden);
       this.applied.hidden = s.hidden;
     }
+    // Before the ghosts, which read what Studio has made of each part.
+    // Studio: the light and the edges at once, and a frame drawn; and the
+    // canvas under the model takes Studio's colour (`--studio-bg` in
+    // tokens.css). Inline on the box, because the box carries a `data-theme`
+    // the palette's `[data-theme][data-theme]` rule writes `--tcv-bg-color` on.
+    if (s.studio !== this.applied.studio) {
+      this.viewer.setStudio(s.studio);
+      const g = internals(this.viewer);
+      if (g) paintCutFaces(g, s.selected);
+      if (s.studio) this.box.style.setProperty("--tcv-bg-color", "var(--studio-bg)");
+      else this.box.style.removeProperty("--tcv-bg-color");
+      this.applied.studio = s.studio;
+    }
     // Studio ghosts denser (options.js `STUDIO_GHOST_OPACITY`), so turning it
     // on or off re-applies the ghosts as well.
     const ghostOpacity = s.studio ? STUDIO_GHOST_OPACITY : GHOST_OPACITY;
@@ -979,16 +992,6 @@ export class HmrViewport extends HTMLElement {
     if (!same(s.cutHatch, this.applied.cutHatch)) {
       setCutHatch(internals(this.viewer), s.cutHatch);
       this.applied.cutHatch = s.cutHatch;
-    }
-    // Studio: the light and the edges at once, and a frame drawn; and the
-    // canvas under the model takes Studio's colour (`--studio-bg` in
-    // tokens.css). Inline on the box, because the box carries a `data-theme`
-    // the palette's `[data-theme][data-theme]` rule writes `--tcv-bg-color` on.
-    if (s.studio !== this.applied.studio) {
-      this.viewer.setStudio(s.studio);
-      if (s.studio) this.box.style.setProperty("--tcv-bg-color", "var(--studio-bg)");
-      else this.box.style.removeProperty("--tcv-bg-color");
-      this.applied.studio = s.studio;
     }
     // The hover tint, asked of the viewer rather than memo'd in `applied`: the
     // flag lives on the viewer across renders, and the setter is a no-op when

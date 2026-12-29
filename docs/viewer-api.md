@@ -186,13 +186,15 @@ this.meshBackend = new MeshMeasureBackend(() => this.compactNestedGroup?.meshGeo
 ```js
 const group = viewer.nestedGroup.groups[path];   // path — ключ из getStates()
 group.opacity = 0.25;
-group.setTransparent(true);                       // viewer/src/scene/objectgroup.ts:480
+group.setTransparent(true);                       // viewer/src/scene/objectgroup.ts:579
 viewer.update(true, false);
 ```
 
-`ObjectGroup.setTransparent` (`viewer/src/scene/objectgroup.ts:480`) ставит
-`opacity = flag ? this.opacity * this.alpha
-: this.alpha` фронтальному и обратному мешам и правит `depthWrite`. Безопасно, потому
+`ObjectGroup.setTransparent` (`viewer/src/scene/objectgroup.ts:579`) ставит
+фронтальному и обратному мешам `_faceOpacity` и правит `depthWrite`. Без
+полупрозрачности это то, что видно у самой детали: `this.alpha`, а в Studio у
+материала с `transmission` — меньше. С ней — меньшее из `this.opacity * this.alpha`
+и этого. Безопасно, потому
 что `MaterialFactory._createBaseProps` (`viewer/src/rendering/material-factory.ts:181`)
 ставит `transparent: true` **всем**
 face-материалам всегда — пересборка шейдера не нужна. В CAD-режиме материал у каждой

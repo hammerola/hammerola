@@ -121,7 +121,7 @@ board of the project, which the hub exports on every build
 
 * **`parts()` — the catalogue, the one place geometry lives.** A non-empty dict
   of records, `{"lid": {"shape": <CadQuery object>, "kind": "printable"}}`, with
-  `color` and `note` optional. Instead of `shape` a record may carry `mesh`, a
+  `color`, `material` and `note` optional. Instead of `shape` a record may carry `mesh`, a
   `trimesh.Trimesh` the model loaded (`trimesh.load("ref/scan.stl",
   force="mesh")`): somebody else's geometry as a `mock`, or a part made
   elsewhere (a Blender sculpt) as a `printable`, which is exported as
@@ -147,6 +147,18 @@ board of the project, which the hub exports on every build
   refused on any other kind; without it a bought part has nothing to download.
   Colour follows the kind unless the record names one: a palette entry chosen
   by the KEY for a printable, dark grey for hardware, light grey for a mock.
+  **`"material": "brushed-aluminum"`** says what a part is made to look like:
+  the viewer's Studio mode and the standalone GLB (`published(hub)`) draw it
+  so, the ordinary view keeps the colour above. A `color` written beside it
+  replaces the material's own. The names:
+  <!-- materials -->
+  `chrome`, `polished-steel`, `polished-aluminum`, `gold`, `copper`, `brass`,
+  `stainless-steel`, `brushed-aluminum`, `cast-iron`, `titanium`, `galvanized`,
+  `plastic-glossy`, `plastic-matte`, `abs-black`, `nylon`, `acrylic-clear`,
+  `glass-clear`, `glass-tinted`, `glass-frosted`, `rubber-black`,
+  `rubber-gray`, `rubber-red`, `paint-matte`, `paint-glossy`, `paint-metallic`,
+  `car-paint`, `ceramic-white`, `carbon-fiber`, `concrete`.
+  <!-- materials -->
 * **`views()` — tabs of REFERENCES into the catalogue.** A list of
   `{"id", "name", "parts": [...]}`; `name` captions the picker and falls back to
   the id, and `"views": {"<id>": "<name>"}` in `project.json` overrides it
@@ -283,17 +295,21 @@ board of the project, which the hub exports on every build
   and after files changed on the page were built and moved their branch, with
   the model of the revision that becomes `latest`; never for a draft, a check
   worker, a name changed on the page or a push that leaves `latest` where it
-  was. `hub.glb(view, parts)` is one view as GLB bytes, as the viewer shows
-  it: `view` is a dict shaped as an entry of `views()`, `parts` a catalogue
+  was. `hub.glb(view, parts)` is one view as GLB bytes, its parts in their
+  materials where they name one (the viewer's ordinary view shows colours
+  alone): `view` is a dict shaped as an entry of `views()`, `parts` a catalogue
   shaped as `parts()` returns. `hub.compress(glb)` returns it Draco-compressed
   and simplified (gltf-transform's `optimize`, with Draco and a simplification
   error of 0.001 of the mesh's extent); text drawn as geometry, such as a
   sticker's, falls apart at that and keeps its letters with
-  `hub.compress(glb, simplify_error=0.0001)`, about twice the bytes. `optimize` flattens the tree into one mesh a
-  material; `hub.compress(glb, flatten=False)` keeps each group of the view a node of its own, by its name, for a page
-  that hides or shows it. A board shown outside without its routing takes
-  `records(..., copper="none")` or `copper="pads"` (`references/boards.md`). The
-  hub keeps nothing of it: the function sends the bytes on itself, with what the
+  `hub.compress(glb, simplify_error=0.0001)`, about twice the bytes. `optimize`
+  flattens the tree into one mesh a material; with five or more materials they
+  lose their names, and the ones that differ in colour, metalness and roughness
+  alone become one, without their separate grain. `hub.compress(glb,
+  flatten=False)` keeps each group of the view a node of its own, by its name,
+  for a page that hides or shows it. A board shown outside without its routing
+  takes `records(..., copper="none")` or `copper="pads"` (`references/boards.md`).
+  The hub keeps nothing of it: the function sends the bytes on itself, with what the
   environment gives it — the hub's variables named `BUILD_ENV_*` reach the build
   and `published()` under the same name, and the hub adds `HAMMEROLA_PROJECT`
   (the project id), `HAMMEROLA_VARIANT` (the branch) and `HAMMEROLA_REVISION`

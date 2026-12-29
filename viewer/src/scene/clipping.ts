@@ -66,8 +66,6 @@ function farthestCorner(box: THREE.Box3): number {
  */
 interface CapUnit {
   solid: ObjectGroup;
-  /** The colour the solid was rendered in, for caps in the object's colour. */
-  color: number;
   /** The solid's place among the solids of the model. */
   rank: number;
   /**
@@ -643,7 +641,6 @@ class Clipping extends THREE.Group {
       ) {
         this._capUnits.push({
           solid: group,
-          color: group.front.material.color.getHex(),
           rank: this._capUnits.length,
           stencilGroups: [],
           capMeshes: [],
@@ -713,7 +710,20 @@ class Clipping extends THREE.Group {
 
   /** The colour of a solid's caps on plane `index`, by {@link objectColorCaps}. */
   private _capColor(unit: CapUnit, index: number): number {
-    return this.objectColorCaps ? unit.color : PLANE_COLORS[this.theme][index];
+    // HAMMEROLA'S PATCH: read off the solid each time, since Studio changes the
+    // colour of a part with a surface (ObjectGroup.setSurface).
+    return this.objectColorCaps
+      ? unit.solid.originalColor!.getHex()
+      : PLANE_COLORS[this.theme][index];
+  }
+
+  /** Paint the caps built so far in the colours {@link _capColor} gives now. */
+  refreshCapColors(): void {
+    for (const unit of this._capUnits) {
+      for (const cap of unit.capMeshes) {
+        cap.material.color.set(this._capColor(unit, cap.index));
+      }
+    }
   }
 
   /**
@@ -789,11 +799,7 @@ class Clipping extends THREE.Group {
    */
   setObjectColorCaps = (flag: boolean): void => {
     this.objectColorCaps = flag;
-    for (const unit of this._capUnits) {
-      for (const cap of unit.capMeshes) {
-        cap.material.color.set(this._capColor(unit, cap.index));
-      }
-    }
+    this.refreshCapColors();
   };
 
   /**

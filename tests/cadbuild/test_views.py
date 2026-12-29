@@ -18,6 +18,7 @@ import pytest
 from src.cadbuild import checklib
 from src.cadbuild.errors import BuildError
 from src.cadbuild.hubspec import MAX_VIEW_DEPTH, MAX_VIEW_NAME_CHARS
+from src.cadbuild.materials import MATERIALS
 from src.cadbuild.palette import HARDWARE_COLOR, MOCK_COLOR, PART_PALETTE
 from src.cadbuild.views import (MESH_DECIMALS, at_viewer_precision,
                                 interference_pairs, prepare_views,
@@ -791,6 +792,30 @@ def test_every_leaf_is_stamped_with_its_catalogue_key():
     assert [leaf["key"] for leaf in doc["parts"]] == ["body", "lid"]
 
 
+def test_a_part_with_a_material_names_it_and_the_root_spells_it_out():
+    """An explicit colour replaces the material's, under an id of its own, and
+    the leaf's own colour stays the one the ordinary view paints."""
+    cat = catalogue(body="printable", lid="printable", pin="printable")
+    cat["body"]["material"] = "brass"
+    cat["lid"].update(material="brass", color="#102030")
+    prepared = prepare([one_view(parts=["body", "lid", "pin"])], cat)
+    flat = flat_document("body", "lid", "pin")
+
+    doc = shaped_document(flat, prepared[0])
+
+    assert [leaf.get("material") for leaf in doc["parts"]] == \
+        ["brass", "brass#102030", None]
+    assert sorted(doc["materials"]) == ["brass", "brass#102030"]
+    assert doc["materials"]["brass"] == MATERIALS["brass"]
+    assert doc["materials"]["brass#102030"] == {**MATERIALS["brass"],
+                                                "color": "#102030"}
+
+
+def test_a_view_without_materials_has_no_table_of_them():
+    doc = shaped_document(flat_document("body"), prepare([one_view()])[0])
+    assert "materials" not in doc
+
+
 def test_every_leaf_is_stamped_with_the_motion_the_view_applied_to_it():
     """`at`, in the spelling of the tessellator's own `loc`: what places geometry
     measured from the part's STEP file, which the `loc` cannot when the
@@ -1397,7 +1422,7 @@ def test_a_real_export_is_a_document_the_hub_would_accept(out_dir):
         return cq.Workplane("XY").box(10, 10, 10.1).translate((x, 0, 0))
 
     cat = {key: {"shape": box(index * 20), "mesh": None, "kind": kind,
-                 "color": None, "note": None}
+                 "color": None, "material": None, "note": None}
            for index, (key, kind) in enumerate(
                (("lid", "printable"), ("pin", "printable"),
                 ("board", "mock")))}
@@ -1474,11 +1499,11 @@ def test_a_real_export_with_a_mesh_in_it_is_a_document_the_hub_would_accept(
     scan = trimesh.creation.box(extents=(6, 6, 6))
     scan.apply_translation((100.123456, 0.0, 0.0))
     cat = {"lid": {"shape": box(0), "mesh": None, "kind": "printable",
-                   "color": None, "note": None},
+                   "color": None, "material": None, "note": None},
            "cap": {"shape": box(20), "mesh": None, "kind": "printable",
-                   "color": None, "note": None},
+                   "color": None, "material": None, "note": None},
            "scan": {"shape": None, "mesh": scan, "kind": "mock",
-                    "color": None, "note": None}}
+                    "color": None, "material": None, "note": None}}
     # The mesh in the MIDDLE, which is the arrangement the stitching can get
     # wrong, and inside a group, which is where the ids are rebuilt.
     prepared = prepare_views(

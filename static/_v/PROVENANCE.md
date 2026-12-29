@@ -61,7 +61,7 @@ its tsconfig. Its `docs/`, `examples/` and `tests/` are not vendored.
 
 ## What we changed, and why
 
-Fourteen files, all of them but `package.json` carrying the reason in a comment of
+Seventeen files, all of them but `package.json` carrying the reason in a comment of
 their own:
 
 * `viewer/src/index.ts` re-exports three's namespace, so the page can name the
@@ -110,6 +110,17 @@ their own:
   `viewer/src/core/picking-controller.ts` drops the hover tint while it is on.
   The peel shader in `depth-peeling.ts` tone-maps its layers itself when the
   renderer does, because three tone-maps only what it draws to the screen;
+* a part with a material (`"material"` on a leaf, the root's `materials`),
+  drawn so under `setStudio` and as any other part outside it:
+  `viewer/src/scene/nestedgroup.ts` gives such a leaf a MeshPhysicalMaterial
+  (`viewer/src/rendering/material-factory.ts`) that looks the same until
+  `ObjectGroup.setSurface` (`viewer/src/scene/objectgroup.ts`) writes the
+  surface onto it, glass through the opacity a ghosted part uses;
+  `viewer/src/rendering/grain.ts` is ours, the bump of the shading normal in the
+  part's own millimetres, its type in `viewer/src/core/types.ts`;
+  `leaf-batches.ts` tells these materials apart and carries the grain attribute,
+  and the caps in `clipping.ts` follow the part's colour.
+  `ui/tests/surface.test.js` runs it out of the bundle;
 * the page's "Hover highlight" setting: `viewer/src/core/viewer.ts` gains
   `setHoverHighlight` (the hub turns hover preselection off unless the reader
   ticks it in Settings), and `viewer/src/core/picking-controller.ts` reads it

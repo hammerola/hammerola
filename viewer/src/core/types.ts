@@ -670,6 +670,19 @@ export interface MaterialAppearance {
   unlit?: boolean;
   /** Render both sides of faces (THREE.DoubleSide) */
   doubleSided?: boolean;
+
+  // HAMMEROLA'S PATCH: the relief of the surface (rendering/grain.ts).
+  grain?: SurfaceGrain;
+}
+
+/**
+ * HAMMEROLA'S PATCH: the grain of a surface, its period `size` and height
+ * `depth` in millimetres of the part.
+ */
+export interface SurfaceGrain {
+  type: "noise" | "brushed";
+  size: number;
+  depth: number;
 }
 
 // =============================================================================

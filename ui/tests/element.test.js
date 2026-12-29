@@ -503,6 +503,18 @@ describe('reconcile', () => {
       expect(canvas()).toBe('')
     })
 
+    it('turns before the ghosts and the tint of the cut faces, which read what it made of each part', () => {
+      const vp = studio({ ghost: ['/Group/b'], selected: ['/Group/b'] })
+      paintCutFaces.mockClear()
+      for (const [at, on] of [true, false].entries()) {
+        turn(vp, on)
+        const turned = vp.viewer.setStudio.mock.invocationCallOrder[at]
+        expect(turned).toBeLessThan(applyGhost.mock.invocationCallOrder[at])
+        expect(turned).toBeLessThan(paintCutFaces.mock.invocationCallOrder[at])
+        expect(paintCutFaces.mock.calls[at][1]).toEqual(['/Group/b'])
+      }
+    })
+
     it('re-applies the ghosts at Studio`s opacity and back, with the list unchanged', () => {
       const vp = studio({ ghost: ['/Group/b'] })
       turn(vp, true)

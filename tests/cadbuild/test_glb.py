@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.cadbuild import publish
+from src.cadbuild.materials import MATERIALS
 from src.cadbuild.parts import read_catalogue
 from src.cadbuild.publish import Hub
 from src.cadbuild.views import export_views, prepare_views
@@ -53,6 +54,47 @@ def test_compress_keeps_the_groups_as_nodes_only_when_told(monkeypatch):
     Hub().compress(b"glb", flatten=False)
     assert "--flatten" not in commands[0]
     assert commands[1][commands[1].index("--flatten") + 1] == "false"
+
+
+def test_a_part_with_a_material_is_written_with_its_surface():
+    """Over a hand-made document, so no kernel is needed."""
+    pytest.importorskip("numpy")
+
+    def leaf(name, **more):
+        return {"name": name, "color": "#ff0000", "alpha": 1.0,
+                "loc": [[0, 0, 0], [0, 0, 0, 1]],
+                "shape": {"vertices": [0, 0, 0, 1, 0, 0, 0, 1, 0],
+                          "normals": [0, 0, 1] * 3, "triangles": [0, 1, 2]},
+                **more}
+
+    materials = {name: MATERIALS[name]
+                 for name in ("car-paint", "glass-clear", "rubber-black")}
+    gltf = _gltf(publish.document_glb({
+        "name": "Group", "loc": [[0, 0, 0], [0, 0, 0, 1]],
+        "parts": [leaf("plain"), *(leaf(name, material=name)
+                                   for name in materials),
+                  # Painted another colour by its kind, and the same material.
+                  {**leaf("car-paint", material="car-paint"),
+                   "name": "door", "color": "#00ff00"}],
+        "materials": materials}))
+
+    assert gltf["meshes"][-1]["primitives"][0]["material"] == 1
+
+    plain, paint, glass, rubber = gltf["materials"]
+    assert plain["pbrMetallicRoughness"]["roughnessFactor"] == 0.6
+    assert "extensions" not in plain and "extras" not in plain
+    factors = paint["pbrMetallicRoughness"]
+    assert (factors["metallicFactor"], factors["roughnessFactor"]) == (0.5, 0.2)
+    assert factors["baseColorFactor"][0] == pytest.approx(0.807, abs=0.001)
+    assert paint["extensions"] == {"KHR_materials_clearcoat": {
+        "clearcoatFactor": 1.0, "clearcoatRoughnessFactor": 0.03}}
+    assert glass["extensions"] == {
+        "KHR_materials_transmission": {"transmissionFactor": 1.0},
+        "KHR_materials_ior": {"ior": 1.52}}
+    assert rubber["extras"] == {"grain": MATERIALS["rubber-black"]["grain"]}
+    assert gltf["extensionsUsed"] == ["KHR_materials_clearcoat",
+                                      "KHR_materials_ior",
+                                      "KHR_materials_transmission"]
 
 
 def _gltf(glb):

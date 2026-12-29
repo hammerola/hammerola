@@ -307,8 +307,8 @@ def catalogue(*, exported=(), **kinds):
         kind, obj = value if isinstance(value, tuple) else (value, part())
         mesh = obj if is_mesh(obj) else None
         read[key] = {"shape": None if mesh is not None else obj, "mesh": mesh,
-                     "kind": kind, "color": None, "note": None,
-                     "export": key in exported}
+                     "kind": kind, "color": None, "material": None,
+                     "note": None, "export": key in exported}
     return read
 
 
@@ -327,6 +327,7 @@ def node(key, obj=None, alpha=1.0, at=None, color="#000000", deformed=None,
         "mesh": mesh,
         "color": color,
         "alpha": alpha,
+        "material": None,
         "at": at,
         "deformed": deformed,
         "plate": plate,

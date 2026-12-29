@@ -26,6 +26,11 @@ import {
   type PeelUniforms,
 } from "../rendering/depth-peeling.js";
 import { LeafBatches } from "../rendering/leaf-batches.js";
+import {
+  GRAIN_ATTRIBUTE,
+  grainAttribute,
+  patchGrainMaterial,
+} from "../rendering/grain.js";
 import { MeshGeometrySource } from "../tools/cad_tools/mesh-measure.js";
 import type {
   ZebraColorScheme,
@@ -458,6 +463,23 @@ class NestedGroup {
   }
 
   /**
+   * HAMMEROLA'S PATCH: the surface of a leaf tagged `tag`, when the document's
+   * `materials` table spells it out as plain values; null for no tag and for
+   * the library's own references to presets and MaterialX materials, which only
+   * its Studio tab draws.
+   */
+  private _surfaceOf(
+    tag: string | null | undefined,
+  ): MaterialAppearance | null {
+    const entry = tag ? this.materialsTable?.[tag] : undefined;
+    return typeof entry === "object" &&
+      !isMaterialXMaterial(entry) &&
+      !("builtin" in entry)
+      ? (entry as MaterialAppearance)
+      : null;
+  }
+
+  /**
    * Check if array is nested (number[][]).
    */
   private _isNestedArray(data: number[] | number[][]): data is number[][] {
@@ -722,6 +744,7 @@ class NestedGroup {
     texture_data: TextureData | null = null,
     texture_width: number | null = null,
     texture_height: number | null = null,
+    surface: MaterialAppearance | null = null,
   ): ObjectGroup {
     const positions = this._toFloat32Array(shape.vertices);
     const normals = this._toFloat32Array(shape.normals);
@@ -827,10 +850,33 @@ class NestedGroup {
           visible: states[0] == 1,
         },
         `MeshStandardMaterial (front) for ${path}`,
+        surface !== null,
       );
       frontMaterial.name = "frontMaterial";
       // tint by componentId in-shader (compact group only).
       this.highlight?.patchFaceMaterial(frontMaterial);
+
+      // HAMMEROLA'S PATCH: a part with a surface of its own. The material is
+      // the one it is drawn with in every mode, looking as any other part's
+      // until Studio writes the surface onto it (ObjectGroup.setSurface).
+      if (surface !== null) {
+        group.surface = surface;
+        // What tells leaf-batches.ts that this physical material is a leaf's
+        // own look, which its STATE list covers.
+        frontMaterial.userData.surface = true;
+        if (surface.grain) {
+          shapeGeometry.computeBoundingBox();
+          shapeGeometry.setAttribute(
+            GRAIN_ATTRIBUTE,
+            grainAttribute(
+              shapeGeometry.getAttribute("position") as THREE.BufferAttribute,
+              shapeGeometry.boundingBox!,
+              surface.grain.type,
+            ),
+          );
+          patchGrainMaterial(frontMaterial, surface.grain);
+        }
+      }
     }
 
     const backColor =
@@ -1201,6 +1247,7 @@ class NestedGroup {
       texture: TextureData | null,
       width: number | null,
       height: number | null,
+      surface: MaterialAppearance | null,
     ): ObjectGroup => {
       let mesh: ObjectGroup;
       switch (shape.type) {
@@ -1258,6 +1305,7 @@ class NestedGroup {
             texture,
             width,
             height,
+            surface,
           );
         }
       }
@@ -1297,7 +1345,13 @@ class NestedGroup {
         const texture = has_texture ? entry.texture!.image : null;
         const width = has_texture ? entry.texture!.width : null;
         const height = has_texture ? entry.texture!.height : null;
-        const objectGroup = _render(entry, texture, width, height);
+        const objectGroup = _render(
+          entry,
+          texture,
+          width,
+          height,
+          this._surfaceOf(entry.material),
+        );
         this.groups[entry.id] = objectGroup;
         // Store material tag on ObjectGroup for Studio mode lookup
         if (entry.material !== undefined && entry.material !== null) {

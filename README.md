@@ -418,8 +418,8 @@ def checks():
 Beside `project.json`, which `hammerola create` writes, that file is the whole
 project. Four things about it are worth knowing before writing the second one:
 
-* **A catalogue entry needs `shape` and `kind`; `color`, `note` and `export`
-  are optional.** `kind` is `printable`, `hardware` or `mock` — what you print,
+* **A catalogue entry needs `shape` and `kind`; `color`, `material`, `note` and
+  `export` are optional.** `kind` is `printable`, `hardware` or `mock` — what you print,
   what you buy, what is only there so the picture makes sense — and it has no
   default, deliberately: defaulting to `printable` would export a mock of a
   bought bearing and put download buttons under it. A bought part whose model

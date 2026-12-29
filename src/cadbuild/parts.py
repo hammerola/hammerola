@@ -13,7 +13,8 @@ is the deformed hatch (see views.py), which has to name a reason.
 
     def parts():
         return {
-            "lid":      {"shape": lid,   "kind": "printable"},
+            "lid":      {"shape": lid,   "kind": "printable",
+                         "material": "abs-black"},
             "screw_m3": {"shape": screw, "kind": "hardware",
                          "note": "M3x8 DIN912"},
             "board":    {"shape": board, "kind": "mock"},
@@ -27,6 +28,9 @@ and `ref/` travels to the hub with the source, so a scan lives beside
 model.py). Never both: one key is one piece of geometry, and two of them under
 one name would be two parts sharing an identity.
 
+`"material"` is optional on any entry, a name from `materials.MATERIALS`: what
+the part is made to look like in Studio and in the standalone GLB.
+
 `"export": True` is allowed on `hardware` only: the part is written to
 `<key>.step` and offered for download, which is how a bought device's STEP
 reaches whoever needs it as a 3D model elsewhere. A printable is exported
@@ -38,12 +42,14 @@ printability gate that refuses a solid only warns about it. A mock mesh is
 scenery.
 """
 
+import difflib
 import re
 
 from .artifacts import ASSEMBLED_STEM, PRINT_VIEW_ID
 from .errors import BuildError
 from .geometry import as_shape
 from .hubspec import MAX_NOTE_CHARS, MAX_PARTS, MEMBER_RE, hub_text_problem
+from .materials import MATERIALS
 from .modelchecks import call_model
 from .palette import HARDWARE_COLOR, MOCK_COLOR, palette_colors
 
@@ -64,11 +70,11 @@ KIND_MOCK = "mock"
 KINDS = (KIND_PRINTABLE, KIND_HARDWARE, KIND_MOCK)
 
 # Every key one catalogue entry is read for. `kind` is required and so is
-# exactly one of `shape`/`mesh`; `color`, `note` and `export` are not. THERE IS
-# NO DISPLAY NAME, deliberately: the key is the name, in every view and in every
-# file, and a second name would be a second identity to keep in step with the
-# first.
-RECORD_KEYS = frozenset({"shape", "mesh", "kind", "color", "note",
+# exactly one of `shape`/`mesh`; `color`, `material`, `note` and `export` are
+# not. THERE IS NO DISPLAY NAME, deliberately: the key is the name, in every
+# view and in every file, and a second name would be a second identity to keep
+# in step with the first.
+RECORD_KEYS = frozenset({"shape", "mesh", "kind", "color", "material", "note",
                          "export"})
 
 # The three arrays a mesh leaf is written from (`views._mesh_leaf`), plus the
@@ -191,6 +197,19 @@ def _check_color(color, where):
     return parsed.web_color
 
 
+def _check_material(material, where):
+    """The name of a material from the table, the closest ones listed first."""
+    if isinstance(material, str) and material in MATERIALS:
+        return material
+    names = difflib.get_close_matches(str(material), MATERIALS,
+                                      n=len(MATERIALS), cutoff=0)
+    raise BuildError(
+        f'{where}: "material" is {material!r}, which is not one of '
+        f"{', '.join(repr(name) for name in names)}. Leave the key out for a "
+        "part drawn in its colour alone."
+    )
+
+
 def _check_mesh(mesh, where):
     """Somebody else's geometry, held to the four attributes the build reads.
 
@@ -259,7 +278,7 @@ def _check_note(note, where):
 
 
 def read_catalogue(model):
-    """parts(), validated, with every entry normalised to the same six keys.
+    """parts(), validated, with every entry normalised to the same seven keys.
 
     Runs before any view is looked at and before a single triangle exists: all
     of it is rules about strings and about the shape of a dict, so a catalogue
@@ -300,7 +319,7 @@ def read_catalogue(model):
             raise BuildError(
                 f"{where} is {type(record).__name__}, not a dict. Every entry "
                 'is written {"shape": <CadQuery object>, "kind": "printable"}, '
-                'with optional "color", "note" and "export".'
+                'with optional "color", "material", "note" and "export".'
             )
 
         shape = record.get("shape")
@@ -376,6 +395,10 @@ def read_catalogue(model):
         if color is not None:
             color = _check_color(color, where)
 
+        material = record.get("material")
+        if material is not None:
+            material = _check_material(material, where)
+
         note = record.get("note")
         if note is not None:
             note = _check_note(note, where)
@@ -394,7 +417,8 @@ def read_catalogue(model):
             )
 
         read[key] = {"shape": shape, "mesh": mesh, "kind": kind,
-                     "color": color, "note": note, "export": export}
+                     "color": color, "material": material, "note": note,
+                     "export": export}
 
     return read
 

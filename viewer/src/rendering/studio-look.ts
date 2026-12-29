@@ -5,8 +5,9 @@
  * the ground under the model.
  *
  * Not the library's own Studio mode (studio-manager.ts): that one swaps in
- * materials shared between parts, which loses a part's own transparency. This
- * one leaves the materials alone.
+ * materials shared between parts, which loses a part's own transparency. Here
+ * every part keeps its own materials; one with a surface of its own has it
+ * written onto them (ObjectGroup.setSurface).
  *
  * The values are those of https://seguar.github.io/rfsoc-pulse-array/#mech,
  * written for a three before r155: the light intensities are multiplied by π

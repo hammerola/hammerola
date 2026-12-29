@@ -3332,11 +3332,12 @@ class Viewer {
   }
 
   /**
-   * Show or hide what Studio replaces: the ambient light, the headlight, and
-   * the edges and vertices of every part with faces. Object visibility, apart
-   * from a part's own edge state (its edge material's, which the tree sets),
-   * so that state is the reader's whichever way Studio goes. A group of edges
-   * alone keeps its lines: they are the part.
+   * Show or hide what Studio replaces: the ambient light, the headlight, the
+   * plain surface of every part with a material, and the edges and vertices of
+   * every part with faces. Object visibility, apart from a part's own edge
+   * state (its edge material's, which the tree sets), so that state is the
+   * reader's whichever way Studio goes. A group of edges alone keeps its
+   * lines: they are the part.
    */
   private _showDefaultLook(visible: boolean): void {
     this.rendered.ambientLight.visible = visible;
@@ -3345,7 +3346,10 @@ class Viewer {
       if (!(group instanceof ObjectGroup) || group.front === null) continue;
       if (group.edges !== null) group.edges.visible = visible;
       if (group.vertices !== null) group.vertices.visible = visible;
+      group.setSurface(!visible);
     }
+    // A part's cut faces take its colour.
+    this.rendered.clipping.refreshCapColors();
   }
 
   /**

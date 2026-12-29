@@ -193,12 +193,19 @@ class MaterialFactory {
 
   /**
    * Create a standard material for front faces with PBR properties.
+   *
+   * HAMMEROLA'S PATCH: `physical` makes it a MeshPhysicalMaterial, which with
+   * nothing more set draws the same pixels and can take a clearcoat.
    */
   createFrontFaceMaterial(
     { color, alpha, visible = true }: FaceMaterialOptions,
     label?: string,
+    physical: boolean = false,
   ): THREE.MeshStandardMaterial {
-    const material = new THREE.MeshStandardMaterial({
+    const Material = physical
+      ? THREE.MeshPhysicalMaterial
+      : THREE.MeshStandardMaterial;
+    const material = new Material({
       ...this._createBaseProps(alpha),
       color: color,
       metalness: this.metalness,
