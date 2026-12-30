@@ -176,11 +176,23 @@ def prop(node, name):
     return next((p[2] for p in kids(node, "property") if len(p) > 2 and p[1] == name), None)
 
 
+def root_id(root, tree):
+    """The identifier the (instances) paths of a design start with: the one its .kicad_pro lists the root sheet under
+    (KiCad 10), which an Eagle import makes another than the sheet's own; else the sheet's own."""
+    pro, listed = root[:-len("kicad_sch")] + "kicad_pro", []
+    if os.path.exists(pro):
+        with open(pro, encoding="utf-8") as f:
+            listed = (json.load(f).get("schematic") or {}).get("top_level_sheets") or []
+    ids = [s.get("uuid") or "" for s in listed if s.get("filename") == os.path.basename(root)]
+    return next((i for i in ids if i.strip("0-")), kid(tree, "uuid")[1])
+
+
 def sheets(root):
     """Every placement of every sheet reachable from the root .kicad_sch, root first, depth first in file order:
-    dict(path="/power/", file, sym={ref: [(x, y)]}, notes=[dict(kind, text, at)], power={net}). A sheet placed twice
-    is two placements, each with the references its symbols carry for that placement in (instances); a file is parsed
-    once. Sheet files are relative to the placing sheet's directory, as KiCad resolves them."""
+    dict(path="/power/", file, sym={ref: [(x, y)]}, notes=[dict(kind, text, at)], power={net}, tree, upath). A sheet
+    placed twice is two placements, each with the references its symbols carry for that placement in (instances), whose
+    paths are the upath of the placement; a file is parsed once, tree is its parsed form. Sheet files are relative to the
+    placing sheet's directory, as KiCad resolves them."""
     trees, out = {}, []
 
     def tree(f):
@@ -204,13 +216,13 @@ def sheets(root):
                 sym.setdefault(ref, []).append(at(s))
         notes = [dict(kind=k, text=n[1], at=at(n)) for k in ("text", "text_box") for n in kids(t, k)
                  if len(n) > 1 and isinstance(n[1], str)]
-        out.append(dict(path=path, file=f, sym=sym, notes=notes, power=power))
+        out.append(dict(path=path, file=f, sym=sym, notes=notes, power=power, tree=t, upath=upath))
         for sh in kids(t, "sheet"):
             visit(os.path.join(os.path.dirname(f), prop(sh, "Sheetfile")), path + prop(sh, "Sheetname") + "/",
                   upath + "/" + kid(sh, "uuid")[1])
 
     root = os.path.abspath(root)
-    visit(root, "/", "/" + kid(tree(root), "uuid")[1])
+    visit(root, "/", "/" + root_id(root, tree(root)))
     return out
 
 

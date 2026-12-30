@@ -5,7 +5,8 @@ one channel sheet placed twice as ch1 and ch2) and its second revision (rev2: R3
 BAT_SENSE, C2 added):
 
   * texts and around read every sheet reachable from the root; a note is matched to the parts of its own sheet
-    placement, and a sheet placed twice gets each placement's references from (instances);
+    placement, and a sheet placed twice gets each placement's references from (instances), whose paths start with the
+    identifier the .kicad_pro lists the root under;
   * diff of two directories takes the root named like the .kicad_pro, else the sheet no other sheet places;
   * rails counts a net by its name without the sheet path, by a power: symbol on it, by the pins on it; VBUS, VIN,
     VBAT, VSYS only as whole names; a name ending in a signal word (3V3_EN, POWER_GOOD) is no rail; a --rail that
@@ -117,6 +118,19 @@ def test_a_sheet_placed_twice_gets_each_placements_references():
     placed = {s["path"]: sorted(s["sym"]) for s in sch.sheets(str(SCH1))}
     assert placed == {"/": [], "/power/": ["C1", "D1", "J1", "L1", "R1", "R2", "R3", "TP1", "U1"],
                       "/ch1/": ["C11", "R11"], "/ch2/": ["C21", "R21"]}
+
+
+def test_the_references_of_a_root_the_project_lists_under_another_identifier(tmp_path):
+    """As an Eagle import leaves it: the paths in (instances) start with the identifier in the .kicad_pro."""
+    for f in REV1.glob("*.kicad_*"):
+        shutil.copy(f, tmp_path)
+    root, listed = tmp_path / SCH1.name, "a0000000-0000-4000-8000-000000000001"
+    root.write_text(root.read_text().replace(listed, "b0000000-0000-4000-8000-000000000001", 1))
+    refs = lambda f: {s["path"]: sorted(s["sym"]) for s in sch.sheets(str(f))}
+    assert refs(root) != refs(SCH1)
+    root.with_suffix(".kicad_pro").write_text(json.dumps(
+        {"schematic": {"top_level_sheets": [{"filename": root.name, "name": "x", "uuid": listed}]}}))
+    assert refs(root) == refs(SCH1)
 
 
 def test_around_lists_pins_nets_and_the_notes_of_the_parts_own_sheet(run):
