@@ -159,8 +159,8 @@ None of what follows is a reason to check less; each is the same check, written
 to cost what it should.
 
 **Ask about a point with `checklib.material_at`, never with a boolean.**
-`body.intersect(small_cube)` costs milliseconds, the probe microseconds, and a
-scan is hundreds of them.
+`body.intersect(small_cube)` costs milliseconds, the probe microseconds on an
+ordinary body, and a scan is hundreds of them.
 
 ```python
 solid = checklib.material_at(body)          # once, not per point
@@ -173,6 +173,18 @@ A cube answers about a *neighbourhood*, the probe about the *point*; they agree
 away from surfaces, not within the cube's reach. Put each point where material
 is *required* — half a millimetre inside the wall, not on it. A probe is bound
 to its shape: take a fresh one after a transform or a rebuild.
+
+**A probe costs by the body's faces, so ask a body without its grille.** 0.02 ms
+a point on a body of 21 faces, 1.1 ms on the same bezel with its grille, 1372
+faces. When every point you ask about lies outside the grille (a knurl, a
+perforation, raised text), cut that zone out of the body once and probe what is
+left; the answers are the same. (Four screws beside a grille: 29 s of a build,
+then 4.)
+
+```python
+rim = bezel.cut(grille_zone)                # no probed point lies in the zone
+solid = checklib.material_at(rim)
+```
 
 **A scan step is a price you set.** Halving it doubles the run, and a scan
 nested in a sweep of angles multiplies (nine such checks put 156 s on one
