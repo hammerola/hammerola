@@ -104,6 +104,24 @@ Not found:
   Лимиты — НЕИЗВЕСТНЫ. Серьёзность по этой детали не выше «проверить».
 ```
 
+## 5. The pin note for audit.py
+
+`datasheets/<part>.json` beside the `.kicad_pro` holds the pins of one part as its datasheet
+lists them; `scripts/audit.py` compares the symbol with it:
+
+```json
+{"source": "<document> rev. <X>, p. <N>, <table>", "package": "SOT-23-5",
+ "pins": {"1": "EN", "2": "GND", "3": "SW", "4": "VIN", "5": "NC"}}
+```
+
+- `source` — document, revision, page and table. `package` is optional and not checked.
+- `pins` — every pin of the package, number to name. A pin the datasheet leaves unconnected is
+  `NC`; the thermal pad has its number in the footprint.
+- `<part>` is the part's `MPN` or another order number, its value, or the name of its symbol.
+  A name that fits several parts of the design counts for none, and `audit.py` names one that
+  works.
+- A part with a note is compared with the note only, no longer with KiCad's own symbol.
+
 ## When to ask the owner
 
 - The datasheet is behind a registration wall (some relay and connector vendors): ask
