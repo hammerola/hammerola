@@ -74,6 +74,21 @@ and then run the netlist gate below (not only `run_erc`).
   `<node pin>` is the pad number and `pinfunction` the name — review by net and pad
   number (`schematic-review.md`, KiCad pitfalls).
 
+### Parts and wiring check
+
+After a schematic build, and after every new or changed symbol or footprint, run
+`python3 scripts/audit.py <root>.kicad_sch`.
+
+- Error: fix it. `pins-elsewhere` is the exception, KiCad's own symbol can be the wrong one: read
+  the datasheet, write its note, and change the symbol only if the note disagrees with it. A note
+  takes the place of the comparison with KiCad's symbol.
+- Warning: resolve it. `doubled-reference` and `unchecked-footprints` mean that those parts were
+  not checked: fix the reference or the footprint and run it again.
+- Question: answer it from the part's datasheet.
+- `# pins compared with neither …` lists the chips, the transistors and the other parts with an
+  own symbol that nothing confirmed. A swapped pin there goes unseen: write their datasheet notes
+  and run it again.
+
 ### Moving parts and overlap checks
 
 - `move_schematic_component` and the bulk moves leave wires where they were: delete the
@@ -96,6 +111,13 @@ Required on every fitted part of an assembled board:
 
 Optional:
 - `Description` — Short text description
+
+### Datasheet note for an own symbol
+
+An own symbol of an active part gets a datasheet note, `datasheets/<part>.json` beside the
+`.kicad_pro`, which `audit.py` compares with the symbol (`datasheets.md`, 5). Write its pins
+from the PDF's pin table, never from the symbol: a copy repeats the symbol's mistake and hides
+it.
 
 ### Symbol body size
 

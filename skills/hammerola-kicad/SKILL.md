@@ -21,8 +21,8 @@ block before placing, routing, editing silkscreen or reviewing a board; it is no
 |---|---|---|
 | Any KiCad file, Copperpour tool, kipy or pcbnew script | `konnect` | Channel 4 below, `references/copperpour-gaps.md` |
 | Placement, routing, zones, stitching, silkscreen, mechanics, design rules | `konnect`, `kicad-pcb` | `references/layout-rules.md` |
-| Schematic build or edit, power symbols, annotation, test points | `konnect`, `kicad-schematic` | `references/schematic-library.md` (Schematic) |
-| Symbols, footprints, libraries, 3D models | `konnect`, `kicad-library` | `references/schematic-library.md` (Library) |
+| Schematic build or edit, power symbols, annotation, test points | `konnect`, `kicad-schematic` | `references/schematic-library.md` (Schematic), `scripts/audit.py` |
+| Symbols, footprints, libraries, 3D models | `konnect`, `kicad-library` | `references/schematic-library.md` (Library), `scripts/audit.py`, the datasheet note in `references/datasheets.md` |
 | Review, DRC/ERC, «плата готова?», critics | `konnect`, `kicad-review` | `scripts/ready.sh`, `references/review-critics.md`, `references/lens-checklist.md`, Layout definition of done in `references/layout-rules.md` |
 | Isolation distances between domains: air gap, creepage around cut-outs, plan view over all layers | `konnect`, `kicad-pcb` | `references/layout-rules.md` (Safety distances across layers), lenses MI in `references/lens-checklist.md`, `scripts/creep.py` |
 | «Проверь схему»: the electrical review of a revision — operating point, every pin in every state, the power budget per rail, corners, firmware, the diff against the previous revision | `konnect`, `kicad-review` | `references/schematic-review.md`, `references/power-budget.md`, `scripts/sch.py` |
@@ -63,16 +63,21 @@ Interpreters on macOS:
 ## Board readiness («плата готова?»)
 
 Run `scripts/ready.sh <board>.kicad_pcb`. It copies the board with its `.kicad_pro` and
-`.kicad_dru` to a temporary directory and runs on the copy:
+`.kicad_dru` to a temporary directory, runs steps 1–3 on the copy and step 4 on the project:
 
 1. `drc.sh` — kicad-cli DRC with zone refill; fails on any error, dangling track or via, or
    unconnected item;
 2. `geocheck.py` — the script part of the track-geometry gate; fails on any finding except
    the advisory jog, loop and detour, which it only counts;
-3. `inv.py` — footprint inventory; fails if a fitted footprint is neither SMD nor THT.
+3. `inv.py` — footprint inventory; fails if a fitted footprint is neither SMD nor THT;
+4. `audit.py` — symbols against footprints, KiCad's own symbols and datasheet notes, and the
+   wiring, from the `.kicad_sch` named like the board, if there is one; fails on an error.
+   Its questions fail nothing: answer each from the datasheet. Parts it lists as compared with
+   nothing need a datasheet note.
 
-It exits 0 only when all three pass, and never touches the project. A pass is necessary, not
-sufficient: a board is "placed" or "routed" only against the Layout definition of done in
+It exits 0 only when all of them pass, and changes neither the board nor the schematic (kicad-cli
+adds a `.kicad_prl` to a project without one). A pass is necessary, not sufficient: a board is
+"placed" or "routed" only against the Layout definition of done in
 `references/layout-rules.md`, with a count or measurement for every line. The DRC part of the
 track-geometry gate runs as `scripts/drc.sh <board> <rules.dru>` with the two `geo_*` rules from
 that gate in `<rules.dru>`. For the detailed per-segment report run `dump.py`, then `check.py`; it is stricter than the gate,
@@ -123,7 +128,7 @@ defines the agent on an installation lists Monitor beside Bash.
 - `references/power-budget.md` — the per-rail budget: `sch.py rails` skeleton, pricing the
   rows, source vs load, dissipation, what becomes a finding, the report tables.
 - `references/datasheets.md` — locating a datasheet, reading the envelope, SMD markings,
-  the citation form, «not found».
+  the citation form, «not found», the pin note `audit.py` reads.
 - `references/parts-search.md` — alternatives from JLCPCB's stock: intake, candidates,
   funnel, extraction, verification, pinout tiers, the CSV, QA.
 - `references/panel.md` — a panel through KiKit: rules, config, Gerbers, the panel's DRC
