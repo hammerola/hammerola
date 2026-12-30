@@ -105,6 +105,11 @@ ON_SHEET = {"doc": "kicad/board.kicad_sch", "frame": "sheet",
       "normal": [0.0, 0.0, 1.0]},
      "build dev  doc kicad/board.glb  part R501  view assembled  "
      "at 1.0 2.0 3.5 (part coords)  facing 0.00 0.00 1.00"),
+    ({"doc": "demo.clip", "frame": "clip", "part": "cover/screw",
+      "area": [540, 960, 0, 0],
+      "moment": {"at": 12.433, "shot": 1, "t": 12.433}},
+     "build dev  doc demo.clip  at 12.43 s (shot 1, 12.43 s in)  "
+     "point 540 960 px  part cover/screw"),
 ])
 def test_the_place_in_a_document_is_printed(hub, model, capsys, place, line):
     """The document a comment was left on, then the place in it by the kind

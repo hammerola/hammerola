@@ -114,9 +114,9 @@ export const chip = (show, bg, border, color) => 'pointer-events:auto;display:' 
    is 12px off the bottom edge and the bar about 35px tall (`BAR_LAYER`,
    `viewMenuStyle` in viewlist.jsx), so at 56px the toast leaves the buttons
    under it visible and clickable — Comments among them, right after a comment
-   is sent. */
+   is sent. Over a clip (`clip`) it stands above the strip with the slider too. */
 export const TOAST_MS = 2600;
-export const toastStyle = (show) => `position:absolute;left:50%;bottom:56px;transform:translateX(-50%);padding:9px 16px;background:var(--tooltip-bg);color:var(--tooltip-text);border-radius:7px;font:500 12px ${SANS};box-shadow:0 6px 20px var(--shadow);z-index:70;display:` + (show ? 'block' : 'none');
+export const toastStyle = (show, clip = false) => `position:absolute;left:50%;bottom:${clip ? 116 : 56}px;transform:translateX(-50%);padding:9px 16px;background:var(--tooltip-bg);color:var(--tooltip-text);border-radius:7px;font:500 12px ${SANS};box-shadow:0 6px 20px var(--shadow);z-index:70;display:` + (show ? 'block' : 'none');
 
 /* -- the four icons a tree row is drawn with ------------------------------- */
 //

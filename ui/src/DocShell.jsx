@@ -315,7 +315,7 @@ export default class DocShell extends React.Component {
     return sendDraft(this, {
       build: this.props.meta,
       token: this.props.token,
-      frame: () => docFrame(this.state.tools),
+      frame: (draft) => docFrame(this.state.tools, draft),
       camera: () => null,
     });
   }

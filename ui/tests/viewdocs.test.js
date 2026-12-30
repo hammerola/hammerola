@@ -26,7 +26,7 @@ vi.mock('../src/hub.js', async (importOriginal) => ({
 
 import ClipView from '../src/ClipView.jsx'
 import CopyLink from '../src/copylink.jsx'
-import DocumentView, { DocumentLayers } from '../src/DocumentView.jsx'
+import DocumentView, { COMMENTABLE, DocumentLayers } from '../src/DocumentView.jsx'
 import HammerolaViewer from '../src/HammerolaViewer.jsx'
 import { loadBuilds, loadMeta, rereadPage } from '../src/hub.js'
 import { ERROR, MODEL, PROGRESS, STATE, VIEWPORT_TAG } from '../src/events.js'
@@ -260,14 +260,16 @@ describe('the documents in the list of views', () => {
     vi.restoreAllMocks()
   })
 
-  it('play a clip on the views of the build, told of a window open over the page', () => {
+  it('play a clip on the views of the build, told of the comments and of a window open over the page', () => {
     const clip = { id: 'demo.clip', name: 'demo.clip', type: 'clip', file: 'demo.clip', bytes: 9 }
     const c = component({ meta: meta([...DOCS, clip]), doc: clip.id })
     c.props = { ...c.props, windowOpen: true }
-    const [player] = collect(new DocumentView(shownDocs(c)[0].props).render(),
-      (el) => (el.type === ClipView ? el : undefined))
+    const { props } = shownDocs(c)[0]
+    const [player] = collect(new DocumentView(props).render(), (el) => (el.type === ClipView ? el : undefined))
     expect(player.props).toMatchObject({ doc: clip, url: `${PAGE.base}demo.clip`, base: PAGE.base, views: VIEWS,
       windowOpen: true })
+    expect([COMMENTABLE.has(clip.type), typeof props.comment.onArea]).toEqual([true, 'function'])
+    expect(player.props.comment).toBe(props.comment)
   })
 
   it('give the model back when a view is chosen, the one on screen included', () => {

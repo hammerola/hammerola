@@ -127,6 +127,7 @@ import { chromeView } from './chromeview.js';
 // And one of the build's documents, laid over the model when it is chosen in
 // the view list; drawn as the documents page draws it.
 import { COMMENTABLE, DocumentLayers } from './DocumentView.jsx';
+import { CLIP_TYPE } from './clip.js';
 // The bar the document views draw while their file comes in, drawn over the
 // model while the viewport fetches a view file.
 import { loadBar } from './loadbar.jsx';
@@ -1004,10 +1005,11 @@ export default class HammerolaViewer extends React.Component {
       // The project's whole comment queue, as the hub answers it (`loadFeed`),
       // in the records' own shape — oldest first, as SPEC 7A.2 sorts them.
       // `docFocus`: the place in a document a row of the rail asked to be
-      // shown, `{ doc, sheet, area }`, `{ doc, part }` or `{ doc, quote }`
-      // (`feedView`), until the document has shown it
-      // (KicadView.jsx, BoardView3D.jsx, GerberView.jsx, DocumentView.jsx) or
-      // anything else moves the document over the model (`dropStaleFocus`).
+      // shown, `{ doc, sheet, area }`, `{ doc, part }`, `{ doc, quote }` or
+      // `{ doc, moment }` (`feedView`), until the document has shown it
+      // (KicadView.jsx, BoardView3D.jsx, GerberView.jsx, DocumentView.jsx,
+      // ClipView.jsx) or anything else moves the document over the model
+      // (`dropStaleFocus`).
       // `docLost`: by a document's file, the ids of the comments on it that
       // it, open, found no place for, as it last said (`onLost`).
       feed: [], activePin: null, composer: null, docFocus: null, docLost: {},
@@ -2162,7 +2164,7 @@ export default class HammerolaViewer extends React.Component {
             ...this.state.composer,
             part: '', partId: null, key: null, p: null, n: null, meas: null,
             doc: null, frame: null, sheet: null, area: null, items: null,
-            layer: null, quote: null, designator: null, point: null, normal: null,
+            layer: null, quote: null, moment: null, docPart: null, point: null, normal: null,
           }
           : null,
         // The toast that `clearTimeout(this._tt)` above disarmed.
@@ -4192,8 +4194,8 @@ export default class HammerolaViewer extends React.Component {
 
   /** The open document's frame, as `frameBlob` gives the model's: what its
    *  view told the page it can do (`docTools`), else null. */
-  docFrameBlob() {
-    return docFrame(this.state.docTools);
+  docFrameBlob(draft) {
+    return docFrame(this.state.docTools, draft);
   }
 
   frameCamera() {
@@ -4729,7 +4731,7 @@ export default class HammerolaViewer extends React.Component {
     return sendDraft(this, {
       build: this.state.meta,
       token: this.state.token,
-      frame: (c) => (c.doc ? this.docFrameBlob() : this.frameBlob()),
+      frame: (c) => (c.doc ? this.docFrameBlob(c) : this.frameBlob()),
       camera: () => this.frameCamera(),
     });
   }
@@ -5798,7 +5800,7 @@ export default class HammerolaViewer extends React.Component {
         this.setState({ notePop: null });
       }),
 
-      toastStyle: toastStyle(!!s.toast),
+      toastStyle: toastStyle(!!s.toast, !!chrome.docOpen && chrome.docOpen.type === CLIP_TYPE),
       toastText: s.toast || '',
     };
   }

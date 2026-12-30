@@ -296,6 +296,110 @@ it('saves the frame on screen at the clip\'s size, with its labels', async () =>
   expect(lettered).toEqual(momentAt(PORTRAIT, 0.9).labels.map(({ text }) => text))
 })
 
+/** The page's comments as `docComment` hands them. */
+const comments = (over) => ({
+  on: true, marks: [], focus: null, onArea: vi.fn(), onMarker: vi.fn(), onFocused: vi.fn(), onLost: vi.fn(), ...over,
+})
+/** A mark of this clip at `at` seconds. */
+const marked = (id, at, over) => ({
+  id, doc: DOC.file, moment: { at, shot: 1, t: at }, area: [270, 480, 0, 0], part: null, active: false, ...over,
+})
+const found = (c, selector) => [...c.page.querySelectorAll(selector)]
+const click = (element, over) => act(() => {
+  element.dispatchEvent(new MouseEvent('click', { bubbles: true, ...over }))
+})
+
+it('pauses as the Comment tool is armed, and takes a click as a point of the frame drawn', async () => {
+  const comment = comments({ on: false })
+  const c = await opened({ shots: [...PORTRAIT.clip.shots, ...LANDSCAPE.clip.shots] }, { comment })
+  expect(found(c, '[data-placing]')).toHaveLength(0)
+  await c.press()
+  await c.pass(0.5)
+  await c.draw({ comment: { ...comment, on: true } })
+  expect(c.strip()[0]).toBe('Play')
+  const [layer] = found(c, '[data-placing]')
+  layer.getBoundingClientRect = () => ({ left: 10, top: 20, width: 270, height: 480 })
+  // What the pick buffer has under the pixel: a face of the screw.
+  const pickAt = vi.fn(() => ({ info: { path: '/Group/cover/screw/faces/faces_0', topo: 'face' } }))
+  viewer.idPicker.pickAt = pickAt
+  // Played on with Space, a click only pauses.
+  await c.key()
+  await click(layer)
+  expect([c.strip()[0], comment.onArea.mock.calls.length]).toEqual(['Play', 0])
+  // A moment between two frames of the second shot: the frame drawn is taken.
+  await c.drag(2.01)
+  await c.pass(0)
+  await click(layer, { clientX: 10 + 135, clientY: 20 + 120 })
+  expect(pickAt).toHaveBeenLastCalledWith(135, 120, { windowSize: 1 })
+  // Drawn again for the parts where the pose has them now.
+  expect(viewer.idPicker.setDirty).toHaveBeenCalled()
+  expect(comment.onArea).toHaveBeenLastCalledWith(DOC, {
+    frame: 'clip', moment: { at: 2, shot: 2, t: 0.5 }, area: [540, 480, 0, 0], part: 'cover/screw',
+  })
+  expect(c.strip()[2]).toBe(2)
+  // The background names no part, and the edge of the picture is inside it.
+  pickAt.mockReturnValue(null)
+  await click(layer, { clientX: 10 + 270, clientY: 20 })
+  const [, place] = comment.onArea.mock.calls.at(-1)
+  expect([place.area, place.part]).toEqual([[1079, 0, 0, 0], undefined])
+})
+
+it('shows a comment as a dot, and as a ring on its own frame alone; one past the end is lost', async () => {
+  const comment = comments({
+    on: false,
+    marks: [marked('c1', 0.9), marked('late', 9), marked('draft', 9), marked('other', 1, { doc: 'b.clip' })],
+  })
+  const c = await opened(PORTRAIT.clip, { comment })
+  const rings = () => found(c, '[data-mark]').map((one) => one.dataset.mark)
+  expect(found(c, '[data-dot]').map((one) => [one.dataset.dot, one.title])).toEqual([['c1', '0.9 s']])
+  expect(comment.onLost.mock.calls).toEqual([[DOC.file, ['late']]])
+  expect(rings()).toEqual([])
+  await c.press()
+  await click(found(c, '[data-dot]')[0])
+  await c.pass(0)
+  expect(c.strip()).toEqual(['Play', '0.9 / 3.5 s', 0.9])
+  stands(momentAt(PORTRAIT, 0.9))
+  expect(rings()).toEqual(['c1'])
+  await click(found(c, '[data-mark]')[0])
+  expect(comment.onMarker.mock.calls).toEqual([['c1'], ['c1']])
+  // Not while it plays through that frame, nor on the next one.
+  await c.press()
+  expect(rings()).toEqual([])
+  await c.drag(0.9 + 1 / 30)
+  expect(rings()).toEqual([])
+  // A row of the rail asks for the moment, once per asking.
+  const focus = { doc: DOC.file, moment: { at: 0.9, shot: 1, t: 0.9 } }
+  await c.draw({ comment: { ...comment, focus } })
+  await c.pass(0)
+  expect(c.strip()[2]).toBe(0.9)
+  await c.drag(2)
+  await c.draw({ comment: { ...comment, focus } })
+  expect(c.strip()[2]).toBe(2)
+  expect(comment.onFocused).toHaveBeenCalledTimes(1)
+  expect(comment.onLost).toHaveBeenCalledTimes(1)
+})
+
+it('sends the frame of the draft\'s moment, marked, wherever the slider went', async () => {
+  const c = await opened(PORTRAIT.clip, { comment: comments() })
+  const png = new Blob(['png'])
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) => done(png))
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(540)
+  Object.assign(context, { beginPath: vi.fn(), arc: vi.fn(), stroke: vi.fn(), fill: vi.fn() })
+  await c.drag(3.2)
+  await c.pass(0)
+  context.fillText.mockClear()
+  const draft = { doc: DOC.file, moment: { at: 0.9, shot: 1, t: 0.9 }, area: [270, 480, 0, 0] }
+  let sent
+  await act(async () => { sent = await c.props.onTools.mock.calls.at(-1)[0].frame(draft) })
+  expect(sent).toBe(png)
+  expect(c.strip()[2]).toBe(0.9)
+  stands(momentAt(PORTRAIT, 0.9))
+  expect(context.fillText.mock.calls.map(([text]) => text).slice(-momentAt(PORTRAIT, 0.9).labels.length))
+    .toEqual(momentAt(PORTRAIT, 0.9).labels.map(({ text }) => text))
+  // The mark is drawn round the draft's point.
+  expect(new Set(context.arc.mock.calls.map(([x, y]) => `${x} ${y}`))).toEqual(new Set(['270 480']))
+})
+
 const shot = PORTRAIT.clip.shots[0]
 it.each([
   ['a file that is not a clip', '{"shot', {}, 'demo.clip: the file is not valid JSON: '],

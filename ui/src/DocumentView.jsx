@@ -46,7 +46,9 @@
 // itself back to the frame it opened in and save what it draws as a PNG says so
 // by handing the page `{ fit, frame }` once it can — `fit()` moves the view,
 // `frame()` answers a promise of a PNG blob — and the page greys what it holds
-// none of. The Gerbers, the board and the schematic, and the board's 3D
+// none of. For a comment's picture the page calls `frame(draft)`; a clip shows
+// the draft's frame with its point marked (ClipView.jsx), the rest what is on
+// screen. The Gerbers, the board and the schematic, and the board's 3D
 // model can do both; a clip, whose camera is its own, only `frame`; a markdown
 // page, a text file, an image and a file in a frame neither. The view
 // on screen of a KiCad design says it again for each member, and again when it
@@ -128,13 +130,15 @@ export const shownAsText = (doc) => doc.type === TEXT_TYPE
  *  one of them (chromeview.js, `docBar` in DocShell.jsx) and takes its place
  *  there — an area of a schematic's sheet or a board (KicadView.jsx) or of
  *  the Gerbers (GerberView.jsx), a part of the board's 3D model
- *  (BoardView3D.jsx), a passage of markdown (`quoting` below). */
+ *  (BoardView3D.jsx), a passage of markdown (`quoting` below), a spot in a
+ *  frame of an assembly clip (ClipView.jsx). */
 export const COMMENTABLE = new Map([
   ['schematic', 'Drag an area on the drawing to pin the task'],
   ['board', 'Drag an area on the drawing to pin the task'],
   ['board3d', 'Click a part to pin the task'],
   ['markdown', 'Select a passage to pin the task'],
   ['gerbers', 'Drag an area, or click a spot, to pin the task'],
+  [CLIP_TYPE, 'Click a spot in the frame to pin the task'],
 ]);
 
 /** The two highlights a markdown document's quotes are drawn in (the CSS
@@ -391,8 +395,8 @@ function setUpSvg(frame) {
  *  member of a KiCad design and for a markdown link to another document,
  *  `onTools` for a view the bar can drive, `onReady` for the page waiting on
  *  the file, `received` the bytes of a markdown or a text file in so far,
- *  `comment` what a KiCad design and the Gerbers need for the
- *  page's comments (KicadView.jsx, GerberView.jsx), and `quoting` what a
+ *  `comment` what a KiCad design, the Gerbers and a clip need for the page's
+ *  comments (KicadView.jsx, GerberView.jsx, ClipView.jsx), and `quoting` what a
  *  markdown article does for them (`DocumentView`): its ref, its pointer's
  *  handlers, and whether the pointer is over a quote; `views` the build's,
  *  none on the page of a build with no model, for a markdown link naming one
@@ -437,7 +441,7 @@ export function documentBody(doc, base, text, error, documents, onOpen, onTools,
   }
   if (doc.type === CLIP_TYPE) {
     return <ClipView doc={doc} url={docUrl(base, doc)} base={base} views={views} onTools={onTools} onReady={onReady}
-                     windowOpen={windowOpen} />;
+                     comment={comment} windowOpen={windowOpen} />;
   }
   // Before the frame: a browser handed a type it does not render downloads the
   // file from inside the frame, which leaves an empty page behind and no way

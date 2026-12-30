@@ -14,13 +14,23 @@ import { MONO } from './style.jsx';
 /** Where in document `doc` a comment hangs, as the composer heads it and the
  *  rail says it: `<sheet> of <document>` on a schematic's sheet, `<part> of
  *  <document>` on a part of a board's 3D model (`frame: "part"`, where `part`
- *  is a designator), else the document's name. */
-export const docPlace = (record, doc) => (record.sheet ? `${sheetName(record.sheet)} of ${doc.name}`
-  : record.frame === 'part' && record.part ? `${record.part} of ${doc.name}` : doc.name);
+ *  is a designator), `<part> at <seconds> s of <document>` in an assembly clip
+ *  (`moment`; `part` is a path, named by its last step, and `frame` stands for
+ *  it on the background), else the document's name. */
+export const docPlace = (record, doc) => {
+  if (record.moment) {
+    const part = record.part ? record.part.split('/').at(-1) : 'frame';
+    return `${part} at ${record.moment.at.toFixed(1)} s of ${doc.name}`;
+  }
+  if (record.sheet) return `${sheetName(record.sheet)} of ${doc.name}`;
+  return record.frame === 'part' && record.part ? `${record.part} of ${doc.name}` : doc.name;
+};
 
 /** What the rail says of a comment its document, open, could not place
  *  (`docLost`): by how it was anchored there. */
-const LOST = { part: 'the part is not on this board', text: 'the text has changed' };
+const LOST = {
+  part: 'the part is not on this board', text: 'the text has changed', clip: 'the clip is shorter now',
+};
 
 /**
  * `patch` as the page applies it: one that moves the document on screen
@@ -122,13 +132,15 @@ export function feedView(s, deps) {
       // views does — a step of history unless it is on screen — and asks it
       // to show the place (`docFocus`): an area, on its sheet (KicadView.jsx;
       // GerberView.jsx); a part of the board's 3D model (BoardView3D.jsx); a
-      // quote (DocumentView.jsx). A comment on the model brings the model
-      // back (`openModel`) where the page has one.
+      // quote (DocumentView.jsx); a moment of a clip (ClipView.jsx). A comment
+      // on the model brings the model back (`openModel`) where the page has one.
       // A comment on a document this build does not list, and one on the
       // model on a page with none, open nothing.
       onOpen: stop(() => {
         if (target) {
-          const place = (Array.isArray(record.area) && { sheet: record.sheet || null, area: record.area })
+          // A clip's record has an `area` too, the point, so `moment` is first.
+          const place = (record.moment && { moment: record.moment })
+            || (Array.isArray(record.area) && { sheet: record.sheet || null, area: record.area })
             || (record.frame === 'part' && record.part && { part: record.part })
             || (record.quote && { quote: record.quote });
           openDoc(target.id, { activePin: record.id,

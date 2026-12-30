@@ -34,8 +34,9 @@ ATTACHMENTS = ((PHOTO_KIND, "photo"), ("shot", "frame"))
 ATTACHMENT_EXTENSIONS = ("jpg", "png", "webp")
 
 # The frames of a comment on a document whose place is not a part's point
-# (`FRAMES` in src/comments.py): a schematic's sheet, a board, a markdown text.
-DOCUMENT_FRAMES = ("sheet", "board", "text")
+# (`FRAMES` in src/comments.py): a schematic's sheet, a board, a markdown text,
+# a frame of an assembly clip.
+DOCUMENT_FRAMES = ("sheet", "board", "text", "clip")
 
 
 def run(args) -> int:
@@ -204,6 +205,8 @@ def _document_place(record: dict) -> list:
     drawn in the document's millimetres and what is in it, or a quoted
     passage with the characters around it. Newlines in the quote are written
     `\\n`, so the place stays one line."""
+    if record.get("frame") == "clip":
+        return _clip_place(record)
     place = []
     if record.get("sheet"):
         place.append(f"sheet {record['sheet']}")
@@ -220,6 +223,23 @@ def _document_place(record: dict) -> list:
         passage = (f"{quote.get('before', '')}[{quote.get('text', '')}]"
                    f"{quote.get('after', '')}").replace("\n", "\\n")
         place.append(f'quote "{passage}"')
+    return place
+
+
+def _clip_place(record: dict) -> list:
+    """Where in an assembly clip: the second, the same moment in its shot, the
+    point in the clip's pixels and the part seen there."""
+    place = []
+    moment = record.get("moment")
+    if isinstance(moment, dict):
+        place.append(f"at {float(moment['at']):.2f} s (shot {moment['shot']}, "
+                     f"{float(moment['t']):.2f} s in)")
+    area = record.get("area")
+    if isinstance(area, list) and len(area) == 4:
+        place.append("point " + " ".join(f"{float(v):.0f}" for v in area[:2])
+                     + " px")
+    if record.get("part"):
+        place.append(f"part {record['part']}")
     return place
 
 

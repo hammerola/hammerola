@@ -142,6 +142,11 @@ ENTRIES = {
         "(`x86_64-pc-windows-gnu`, `pcl.exe`); run `chmod +x` on it before "
         "the first use, since the archive carries no executable bit.",
     ),
+    "0.9.2": (
+        "`hammerola comments` prints a comment left on a frame of an assembly "
+        "clip: the second, the point in the frame and the part under it; "
+        "`comments files` saves that frame with the point marked.",
+    ),
 }
 
 

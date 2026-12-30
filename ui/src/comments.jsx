@@ -22,11 +22,12 @@
  */
 import React from 'react';
 
+import { CLIP_TYPE } from './clip.js';
 import { COMMENTABLE } from './DocumentView.jsx';
 import { docPlace } from './feedview.js';
 import { askHub, HUB_UNREACHABLE, hubBody, hubTrouble, PAGE, VARIANT_SEGMENT } from './hub.js';
 import { DRAFT_MARK } from './KicadView.jsx';
-import { btn, FAINT_CLICK, FILL, HEAD_SANS, IDLE, LOCKED, META_MONO, ON_ACCENT, ROW, DIM_CLICK } from './panelstyle.js';
+import { btn, FAINT_CLICK, FILL, HEAD_SANS, IDLE, LOCKED, META_MONO_ONE_LINE, ON_ACCENT, ROW, DIM_CLICK } from './panelstyle.js';
 // The two attachments a comment carries, made small enough to send. Imported
 // only for `sendDraft`: a frame grab itself stays lossless, because Frame
 // writes its answer to the reader's disk.
@@ -112,24 +113,27 @@ export async function closeComment(page, token, id) {
  * `sheet`, `area` and the `items` in it on a KiCad design (KicadView.jsx),
  * `area` and `layer` on the Gerbers (GerberView.jsx), the part's designator,
  * `point` and `normal` on the board's 3D model (BoardView3D.jsx), `quote` on
- * markdown (DocumentView.jsx) — headed with where that is (`docPlace`), which
- * takes `part`: the designator is kept as `designator`. Over a draft already
- * standing (`composer`) it replaces where that one hangs and keeps what the
- * reader wrote and attached.
+ * markdown (DocumentView.jsx), `moment`, the point as `area` and the part's
+ * path as `part` on an assembly clip (ClipView.jsx) — headed with where that is
+ * (`docPlace`), which takes `part`: the place's own is kept as `docPart`. Over
+ * a draft already standing (`composer`) it replaces where that one hangs and
+ * keeps what the reader wrote and attached.
  */
 export function docDraft(doc, place, composer) {
   return {
-    ...place, doc: doc.file, part: docPlace(place, doc), designator: place.part || null,
+    ...place, doc: doc.file, part: docPlace(place, doc), docPart: place.part || null,
     partId: null, key: null, p: null, n: null, meas: null,
     text: composer ? composer.text : '', photo: composer ? composer.photo : null,
   };
 }
 
 /** The open document's frame: what its view told the page it can do
- *  (`tools`, `onTools` in DocumentView.jsx), else null. */
-export function docFrame(tools) {
+ *  (`tools`, `onTools` in DocumentView.jsx), else null. `draft`, the comment
+ *  the frame is sent with, for a view whose frame shows its place
+ *  (ClipView.jsx); none for a frame saved on its own. */
+export function docFrame(tools, draft) {
   if (!tools) return Promise.resolve(null);
-  return Promise.resolve().then(() => tools.frame()).catch((error) => {
+  return Promise.resolve().then(() => tools.frame(draft)).catch((error) => {
     console.warn('frame', error);
     return null;
   });
@@ -183,10 +187,10 @@ export async function sendDraft(page, { build, token, frame, camera }) {
   try {
     // The hub's comment schema is closed — src/comments.py keeps `text`, `view`,
     // `part`, `key`, `published`, `point`, `normal`, `frame`, `camera` and a
-    // document's place (`doc`, `sheet`, `area`, `items`, `layer`, `quote`) and
-    // DROPS everything else without saying so — so the measurement rides in the
-    // text, where the agent will actually read it, rather than in a field
-    // discarded on the way in.
+    // document's place (`doc`, `sheet`, `area`, `items`, `layer`, `quote`,
+    // `moment`) and DROPS everything else without saying so — so the
+    // measurement rides in the text, where the agent will actually read it,
+    // rather than in a field discarded on the way in.
     const extra = [];
     if (c.meas) extra.push(`measured: ${c.meas}`);
     // Where the hub holds a proposal, a pointer to it. The document is not
@@ -215,7 +219,8 @@ export async function sendDraft(page, { build, token, frame, camera }) {
       items: c.items,
       layer: c.layer,
       quote: c.quote,
-      part: c.designator || undefined,
+      moment: c.moment,
+      part: c.docPart || undefined,
       point: c.point,
       normal: c.normal,
       published: build.published || null,
@@ -322,10 +327,11 @@ export function docComment(s, { on, docArea, set, setState }) {
     on,
     marks: [
       ...s.feed.filter((r) => r.status !== 'resolved' && r.doc),
-      ...(s.composer && s.composer.doc ? [{ ...s.composer, part: s.composer.designator, id: DRAFT_MARK }] : []),
-    ].map(({ id, doc, sheet, area, part, point, normal, quote }) => ({
+      ...(s.composer && s.composer.doc ? [{ ...s.composer, part: s.composer.docPart, id: DRAFT_MARK }] : []),
+    ].map(({ id, doc, sheet, area, part, point, normal, quote, moment }) => ({
       id, doc, sheet: sheet || null, area: area || null, part: part || null, point: point || null,
-      normal: normal || null, quote: quote || null, active: id === DRAFT_MARK || id === s.activePin,
+      normal: normal || null, quote: quote || null, moment: moment || null,
+      active: id === DRAFT_MARK || id === s.activePin,
     })),
     onArea: docArea,
     onMarker: (id) => {
@@ -355,7 +361,9 @@ export function composerView(s, { viewer, docOpen, tools, stop, set, setState, t
     // (kicadbom.js) — and hidden, not unmounted, over anything else:
     // the draft comes back with it, sentence and all. Over a document it
     // stands above the bar's strip, which the bar's layer (18) keeps over it.
-    composerStyle: `position:absolute;right:16px;bottom:${docOpen ? 72 : 16}px;width:400px;background:var(--card-bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 40px var(--shadow);z-index:16;display:`
+    // Over a clip it is as narrow as its row of buttons lets it be, to stand
+    // beside the upright picture and its slider with the rail open.
+    composerStyle: `position:absolute;right:16px;bottom:${docOpen ? 72 : 16}px;width:${docOpen && docOpen.type === CLIP_TYPE ? 336 : 400}px;background:var(--card-bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 40px var(--shadow);z-index:16;display:`
       + (s.composer && !viewer && (s.composer.doc
         ? !!docOpen && COMMENTABLE.has(docOpen.type) && docOpen.file === s.composer.doc : !docOpen)
         ? 'block' : 'none'),
@@ -458,13 +466,13 @@ export function composerCard(v, box) {
   return (
     <div onClick={(e) => e.stopPropagation()} style={css(v.composerStyle)}>
       <div style={css('display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line-soft)')}>
-        <span style={css(`width:20px;height:20px;border-radius:10px 10px 10px 3px;background:var(--accent);color:var(--text-on-accent);display:flex;align-items:center;justify-content:center;font:600 10.5px ${MONO}`)}>{v.nextLabel}</span>
-        <span style={css(`font:600 12px ${SANS}`)}>Task for the agent</span>
+        <span style={css(`flex:none;width:20px;height:20px;border-radius:10px 10px 10px 3px;background:var(--accent);color:var(--text-on-accent);display:flex;align-items:center;justify-content:center;font:600 10.5px ${MONO}`)}>{v.nextLabel}</span>
+        <span style={css(`font:600 12px ${SANS};white-space:nowrap`)}>Task for the agent</span>
         {/* Only when there IS a part: the separator belongs to the name,
             and a draft that lost its attachment to a revision swap would
             otherwise show a lone middle dot. */}
         {v.composerPart
-          ? <span style={css(META_MONO)}>&middot; {v.composerPart}</span>
+          ? <span style={css(META_MONO_ONE_LINE)} title={v.composerPart}>&middot; {v.composerPart}</span>
           : null}
         <span style={css(FILL)} />
         <span onClick={v.compCancel} style={css(FAINT_CLICK)}>&#10005;</span>
