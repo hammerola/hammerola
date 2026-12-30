@@ -1,5 +1,5 @@
-"""Board queries for layout agents: what is near a point, copper clearance between two items, legal via sites, a track corridor, legal designator spots, a footprint's pads with what is attached to each, a net's copper, zones with their fill pieces, placement score (HPWL and airwire crossings of signal nets, bare pads once the board has tracks), a footprint's courtyard against the board outline, the routed copper length, vias and layers between two pads of one net or from a pad to the nearest via; compact text, or JSON with --json.
-usage: "$PY" bq.py <board.kicad_pcb> near X Y [--r 2] [--layer L] | clearance A B | via X Y --net NET [--r 3] [--n 5] [--size D --drill d] | corridor X1 Y1 X2 Y2 --layer L --width W --net NET | labels REF | pads REF | net NAME | zones [--layer L] [--net N] [--at X Y] | score [X1 Y1 X2 Y2] [--n 5] | edge REF | path REF.PAD REF.PAD|via   (mm; A/B = REF, REF.PAD or net:NAME; path between pads of two nets gives the straight gap only; cmd "-" reads one query per line from stdin, board loaded once; reads the saved file, zones refilled in memory; clearance, hole_clearance and edge_clearance rules of the .kicad_dru beside the board are applied, see boardgeo.py; a bare pad has a net other than KiCad's unconnected-* and nothing attached: no track, arc or via, no zone fill, no touching pad that has one)
+"""Board queries for layout agents: what is near a point, copper clearance between two items, legal via sites, a track corridor, legal designator spots, a footprint's pads with what is attached to each, a net's copper, zones with their fill pieces, placement score (HPWL and airwire crossings of signal nets, bare pads once the board has tracks), a footprint's courtyard against the board outline, the routed copper length, vias and layers between two pads of one net or from a pad to the nearest via, the length of a net's tracks with no ground copper beside their layer; compact text, or JSON with --json.
+usage: "$PY" bq.py <board.kicad_pcb> near X Y [--r 2] [--layer L] | clearance A B | via X Y --net NET [--r 3] [--n 5] [--size D --drill d] | corridor X1 Y1 X2 Y2 --layer L --width W --net NET | labels REF | pads REF | net NAME | zones [--layer L] [--net N] [--at X Y] | score [X1 Y1 X2 Y2] [--n 5] | edge REF | path REF.PAD REF.PAD|via | ground NET [NET...] [--gnd GND]   (mm; A/B = REF, REF.PAD or net:NAME; path between pads of two nets gives the straight gap only; cmd "-" reads one query per line from stdin, board loaded once; reads the saved file, zones refilled in memory; clearance, hole_clearance and edge_clearance rules of the .kicad_dru beside the board are applied, see boardgeo.py; a bare pad has a net other than KiCad's unconnected-* and nothing attached: no track, arc or via, no zone fill, no touching pad that has one)
 needs: KiCad's bundled Python with pcbnew ($PY), e.g. /Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/3.9/bin/python3; boardgeo.py beside this file"""
 import sys, json, math, shlex, argparse, collections, heapq
 import pcbnew
@@ -8,6 +8,7 @@ import boardgeo
 from boardgeo import V, nm, mm, box_of, box_gap, hit, dist, nearest, point
 
 VIA_STEP = 50000  # via site grid, nm
+TRACK_STEP = 100000  # sampling of a track's centreline in `ground`, nm
 
 
 def f3(v):
@@ -630,6 +631,7 @@ def parser():
     s = sp.add_parser("score"); s.add_argument("box", type=float, nargs="*"); s.add_argument("--n", type=int, default=5)
     s = sp.add_parser("edge"); s.add_argument("ref")
     s = sp.add_parser("path"); s.add_argument("a"); s.add_argument("b")
+    s = sp.add_parser("ground"); s.add_argument("nets", nargs="+", metavar="NET"); s.add_argument("--gnd", default="GND")
     for s in sp.choices.values():
         s.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
     return p
@@ -949,8 +951,85 @@ def path(g, a):
     return res, txt
 
 
+# ---------------------------------------------------------------- ground
+def ground(g, a):
+    """How much of each net's tracks runs with no fill or pad of the ground net on a neighbouring copper layer, along
+    the centreline; what the neighbouring layers hold there instead (another net's fill, or none); and every gap,
+    longest first: the stretches of one layer with no ground beside them whose ends meet, joined over the bends (a
+    branch that starts mid-track is a gap of its own). The plane is cut back around the net's own vias and drilled
+    pads whatever the routing: that length is not counted, and a gap goes on across it."""
+    order = [g.ln(l) for l in g.cu]
+    beside = {L: order[max(i - 1, 0):i] + order[i + 1:i + 2] for i, L in enumerate(order)}
+    fills = collections.defaultdict(list)
+    for z in g.zones:
+        fills[z.layer].append(z)
+    if g.board.FindNet(a.gnd) is None:
+        raise SystemExit("bq: no net %s" % a.gnd)
+    rows, txt = [], []
+    for name in a.nets:
+        ni = g.board.FindNet(name)
+        if ni is None:
+            raise SystemExit("bq: no net %s" % name)
+        code, total, runs = ni.GetNetCode(), 0, []
+        # Without the pair rules of the .kicad_dru: an isolation distance is no cut-back around a via, it is the layout.
+        antipad = {L: max([max(z.obj.GetLocalClearance() or 0, z.nc, g.ncclr(name), g.min_clr) for l in beside[L] for z in fills[l]
+                           if z.net == a.gnd] + [0]) + TRACK_STEP // 2 for L in order}
+        for t in g.board.GetTracks():
+            if t.GetNetCode() != code or t.GetClass() == "PCB_VIA":
+                continue
+            L, line = g.ln(t.GetLayer()), Line(t)
+            n = max(1, round(line.len / TRACK_STEP))
+            run = None
+            for i in range(n):
+                x, y = (int(v) for v in line.at((i + 0.5) / n))
+                p = point(x, y)
+                if any(o.code == code and (o.kind == "via" or o.kind == "pad" and o.obj.HasHole()) and hit(p, o.shape, antipad[L])
+                       for o in g.query(L, (x, y, x, y), antipad[L])):
+                    under = None
+                else:
+                    total += line.len / n
+                    under = {z.net for l in beside[L] for z in fills[l] if z.shape.Contains(V(x, y))}
+                    if a.gnd in under or any(o.kind == "pad" and o.net == a.gnd and hit(p, o.shape, 0)
+                                             for l in beside[L] for o in g.query(l, (x, y, x, y))):
+                        run = None
+                        continue
+                if run is None:
+                    run = dict(layer=L, over=collections.Counter(), pts=[line.at(i / n)])
+                    runs.append(run)
+                run["pts"].append(line.at((i + 1) / n))
+                if under is not None:
+                    run["over"][" + ".join(sorted(n or "copper with no net" for n in under)) or "none"] += line.len / n
+        gaps = []
+        while runs:
+            gap, rest = [runs.pop()], True
+            while rest:
+                rest = [r for r in runs if any(r["layer"] == q["layer"] and math.dist(u, v) <= TRACK_STEP
+                                               for q in gap for u in (r["pts"][0], r["pts"][-1]) for v in (q["pts"][0], q["pts"][-1]))]
+                gap += rest
+                runs = [r for r in runs if not any(r is q for q in rest)]
+            over, pts = sum((q["over"] for q in gap), collections.Counter()), [p for q in gap for p in q["pts"]]
+            if not over:
+                continue
+            gaps.append(dict(layer=gap[0]["layer"], length=f3(sum(over.values())), over={k: f3(v) for k, v in over.most_common()},
+                             box=[f3(f(p[k] for p in pts)) for f in (min, max) for k in (0, 1)]))
+        gaps.sort(key=lambda e: -e["length"])
+        over = collections.Counter()
+        for e in gaps:
+            over.update(e["over"])
+        rows.append(dict(net=name, length=f3(total), off_ground=round(sum(over.values()), 3),
+                         over={k: round(v, 3) for k, v in over.most_common()}, gaps=gaps))
+
+        def said(over):
+            return ", ".join("%s %.1f" % kv for kv in over.items())
+        r = rows[-1]
+        txt.append("ground %s: %.1f of %.1f mm not over %s%s" % (
+            name, r["off_ground"], r["length"], a.gnd, " (over %s)" % said(r["over"]) if gaps else ""))
+        txt += ["  %-7s %7.3f mm  box %.3f %.3f %.3f %.3f  over %s" % (e["layer"], e["length"], *e["box"], said(e["over"])) for e in gaps]
+    return dict(cmd="ground", gnd=a.gnd, nets=rows), txt
+
+
 CMDS = dict(near=near, clearance=clearance, via=via, corridor=corridor, labels=labels, pads=pads, net=net, zones=zones, score=score,
-            edge=edge, path=path)
+            edge=edge, path=path, ground=ground)
 
 
 def run(g, argv, js):

@@ -29,6 +29,9 @@ Routed, in addition:
 - Stitching and plane integrity: reported per pour; every outer-layer piece of a pour whose
   net has a plane is tied to it by >= 2 vias/PTH pads of its net. Pours of nets without a
   plane (switch node, class-D output, speaker line) get no stitching vias.
+- Fast nets (USB, clocks and the data clocked with them) over GND: `bq.py ground`, the length off
+  GND per net; every gap of 5 mm or more (this skill's own cut-off, not a datasheet number) is
+  rerouted or listed with what blocks it.
 - DRC errors fixed, none waived as "expected" (copper-to-edge included); no designator
   or label text in any silk_overlap / silk_over_copper / silk_edge_clearance finding.
 - A resolvable 3D model on every assembled part (schematic-library.md → Models on placed
@@ -446,7 +449,9 @@ A board with pours is not routed until these checks are measured on the saved bo
   inside, piece count and ties per piece.
 - Fast nets (USB D+/D-, clocks) stay on one layer over unbroken GND. If a pair must change
   layer, both lines change together, with a pair of GND return vias at the transition
-  (Espressif HDG; TI SPRAAR7: within 200 mil / 5 mm, closer is better).
+  (Espressif HDG; TI SPRAAR7: within 200 mil / 5 mm, closer is better). `scripts/bq.py ground NET…`
+  measures it: the length of each net with no GND copper on a neighbouring layer, and where. Another
+  net's island under the track (a +3V3 pour on a mixed inner layer) is a gap like a bare one.
 
 ## DRC errors: fix or prove, never "expected"
 
