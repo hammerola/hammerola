@@ -34,7 +34,8 @@ orphaned. Older records may have no `key`.
 
 A comment left on a DOCUMENT of the build names it by its path, `doc`, and
 hangs on a place in it: a sheet and an area of a schematic, an area of a board,
-a quoted passage of markdown (`frame` says which). It has no `key`.
+a quoted passage of markdown, a point in a frame of an assembly clip (`frame`
+says which). It has no `key`.
 
 The text of a comment IS rendered: the build page shows the project's queue in
 its rail. It reaches the DOM as text and never as markup; this module keeps the
@@ -83,8 +84,10 @@ MAX_VECTOR_LEN = 4
 
 # What `point`, `normal` and `area` are in (SPEC 7A.1): "part", the frame of the
 # solid `part` names; "sheet" and "board", the millimetres of a schematic's sheet
-# or of a board; "text", a markdown document, where the anchor is `quote`.
-FRAMES = ("part", "sheet", "board", "text")
+# or of a board; "text", a markdown document, where the anchor is `quote`; "clip",
+# the pixels of an assembly clip's picture, y down, at `moment`, where `area` is
+# the point `[x, y, 0, 0]` and `part` the path of the part under it, if any.
+FRAMES = ("part", "sheet", "board", "text", "clip")
 
 
 # -- attachments ------------------------------------------------------------
@@ -186,8 +189,8 @@ def _camera(value) -> dict | None:
 
 
 def _area(value) -> list:
-    """`[x, y, w, h]` in the document's millimetres; a width or height < 0 is
-    no area."""
+    """`[x, y, w, h]` in the document's units (`FRAMES`); a width or height < 0
+    is no area."""
     area = _numbers(value, "area", 4)
     if area[2] < 0 or area[3] < 0:
         raise CommentError(422, "`area` must have a width and height >= 0")
@@ -225,6 +228,23 @@ def _quote(value, max_text_chars: int) -> dict:
     return quote
 
 
+def _moment(value) -> dict:
+    """A moment of an assembly clip: `at`, seconds from the clip's start; `shot`,
+    the shot's number from 1; `t`, seconds within that shot."""
+    if not isinstance(value, dict):
+        raise CommentError(422, "`moment` must be an object")
+    moment = {}
+    for field in ("at", "t"):
+        moment[field] = _numbers([value.get(field)], f"moment.{field}", 1)[0]
+        if moment[field] < 0:
+            raise CommentError(422, f"`moment.{field}` must be >= 0")
+    shot = value.get("shot")
+    if isinstance(shot, bool) or not isinstance(shot, int) or shot < 1:
+        raise CommentError(422, "`moment.shot` must be an integer >= 1")
+    moment["shot"] = shot
+    return moment
+
+
 def validate_payload(raw, max_text_chars: int) -> dict:
     """The `comment` field of the form, parsed and checked. Never trusted twice."""
     if not isinstance(raw, dict):
@@ -255,6 +275,8 @@ def validate_payload(raw, max_text_chars: int) -> dict:
     payload["items"] = None if items is None else _items(items)
     quote = raw.get("quote")
     payload["quote"] = None if quote is None else _quote(quote, max_text_chars)
+    moment = raw.get("moment")
+    payload["moment"] = None if moment is None else _moment(moment)
     return payload
 
 
@@ -389,6 +411,7 @@ class CommentStore:
             "items": payload["items"],
             "layer": payload["layer"],
             "quote": payload["quote"],
+            "moment": payload["moment"],
             "text": payload["text"],
             PHOTO_KIND: None,
             SHOT_KIND: None,

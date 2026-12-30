@@ -136,6 +136,7 @@ def test_a_comment_on_a_document_stores_its_place(hub):
         "items": ["C502", "OUT_C", "R501"]}
     assert [record[k] for k in ("part", "key", "point", "view", "camera",
                                 "layer", "quote")] == [None] * 7
+    assert record["moment"] is None
     record = stored(quoted)
     assert record["layer"] == "F.Cu"
     assert record["quote"] == {"text": "the gap", "before": "", "after": "\nis"}
@@ -143,6 +144,22 @@ def test_a_comment_on_a_document_stores_its_place(hub):
     model = stored(hub.post_comment(pid, commit, comment_payload()))
     assert [model[k] for k in ("doc", "sheet", "area", "items", "layer",
                                "quote")] == [None] * 6
+
+
+ON_CLIP = dict(frame="clip", doc="demo.clip", sheet=None, items=None,
+               area=[540, 960, 0, 0], part="cover/screw",
+               moment={"at": 12.433, "shot": 2, "t": 0.433})
+
+
+def test_a_comment_on_a_clip_stores_its_moment(hub):
+    pid, commit = _publish(hub)
+    r = hub.post_comment(pid, commit, _doc_payload(**ON_CLIP))
+    assert r.status_code == 201
+    name = f"{r.json()['id']}.json"
+    record = json.loads((hub.comment_dir(pid) / name).read_text())
+    assert {k: record[k] for k in ("frame", "moment", "area", "part")} == {
+        "frame": "clip", "moment": {"at": 12.433, "shot": 2, "t": 0.433},
+        "area": [540.0, 960.0, 0.0, 0.0], "part": "cover/screw"}
 
 
 def test_a_quote_is_kept_as_sent_and_a_bad_side_named(hub):
@@ -176,6 +193,13 @@ def test_a_quote_is_kept_as_sent_and_a_bad_side_named(hub):
     {"quote": {"text": "gap", "after": ""}},
     {"quote": {"text": "gap", "before": "‮", "after": ""}},
     {"quote": "the gap"},
+    {"moment": 12.4},
+    {"moment": {"shot": 1, "t": 0}},
+    {"moment": {"at": -1, "shot": 1, "t": 0}},
+    {"moment": {"at": 1, "shot": 1, "t": float("inf")}},
+    {"moment": {"at": 1, "shot": 0, "t": 0}},
+    {"moment": {"at": 1, "shot": 1.0, "t": 0}},
+    {"moment": {"at": 1, "shot": True, "t": 0}},
 ])
 def test_a_document_place_of_the_wrong_shape_is_422(hub, bad):
     pid, commit = _publish(hub)

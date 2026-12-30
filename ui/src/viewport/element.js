@@ -37,6 +37,7 @@ import { fillElement, holdLens, paintPose, standPose } from "./pose.js";
 import { createRings } from "./rings.js";
 import { createViewCube } from "./viewcube.js";
 import { internals } from "./internals.js";
+import { pickEntity } from "./picking.js";
 import { loadMeshoptDecoder, loadViewerLibrary } from "./library.js";
 import { viewFromGlb } from "./glbview.js";
 import { fitPanSpeed, follow, measureChrome, refit, sized, throttled, treeWidth } from "./sizing.js";
@@ -1161,6 +1162,17 @@ export class HmrViewport extends HTMLElement {
    *  the frame in this task (`standPose` in pose.js). */
   setPose(pose) {
     standPose(this, pose);
+  }
+
+  /** The path of the solid seen at CSS pixels `x, y` on the canvas, or null. */
+  partAt(x, y) {
+    const g = internals(this.viewer);
+    if (!g) return null;
+    // The pick buffer is redrawn for a camera that moved, not for parts a pose
+    // moved.
+    g.picker.setDirty();
+    const entity = pickEntity(g, x, y, { windowSize: 1 });
+    return entity && entity.id;
   }
 
   /** Whether the GPU is still drawing the frame before: a player skips a moment

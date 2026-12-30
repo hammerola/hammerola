@@ -91,7 +91,10 @@ clip that does not fit its build the page says what is wrong instead.
 **The person sees the draft before the full render.** Push the commit, give them
 its address with `?d=demo.clip` after it (`?d=` takes the path with `/` written
 as `__`) and wait for their word on it: a movement or a label corrected in the
-draft costs a push, in the video another render. Then render that revision.
+draft costs a push, in the video another render. They can answer on the draft
+itself, by the page's Comment tool: a click on a spot in the frame, then the
+text. `hammerola comments` prints it with the moment, the spot and the part
+(`references/brief.md`). Then render that revision.
 
 ## Rendering
 

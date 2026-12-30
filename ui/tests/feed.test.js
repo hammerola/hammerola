@@ -912,8 +912,12 @@ describe('a comment on a document', () => {
   const MODEL = { id: 'hw__main.glb', name: 'Main, 3D', type: 'board3d', file: 'hw/main.glb' }
   const NOTE = { id: 'notes__note.md', name: 'Note', type: 'markdown', file: 'notes/note.md' }
   const QUOTE = { text: 'the gap', before: 'mind ', after: ' here' }
+  // An assembly clip and a point in one of its frames.
+  const CLIP = { id: 'demo.clip', name: 'demo.clip', type: 'clip', file: 'demo.clip' }
+  const MOMENT = { at: 12.433, shot: 2, t: 0.433 }
+  const ON_CLIP = { frame: 'clip', moment: MOMENT, area: [540, 960, 0, 0], part: 'cover/screw' }
   const listing = (c) => {
-    c.state.meta = { ...c.state.meta, documents: [SCHEMATIC, BOARD, MODEL, NOTE] }
+    c.state.meta = { ...c.state.meta, documents: [SCHEMATIC, BOARD, MODEL, NOTE, CLIP] }
     return c
   }
 
@@ -953,16 +957,24 @@ describe('a comment on a document', () => {
     const c = listing(page({ feed: [
       record({ key: null, doc: MODEL.file, frame: 'part', part: 'R5', point: [1, 2, 3], normal: [0, 0, 1] }),
       record({ id: 'c2', part: null, key: null, doc: NOTE.file, frame: 'text', quote: QUOTE }),
+      record({ id: 'c3', key: null, doc: CLIP.file, ...ON_CLIP }),
+      record({ id: 'c4', key: null, doc: CLIP.file, ...ON_CLIP, part: null }),
     ] }))
     const says = () => c.computed().threads.map((t) => t.says)
-    expect(says()).toEqual(['on R5 of Main, 3D', 'on Note'])
+    expect(says()).toEqual(['on R5 of Main, 3D', 'on Note', 'on screw at 12.4 s of demo.clip',
+      'on frame at 12.4 s of demo.clip'])
     // what each document, open, told the page it found nowhere
     c.computed().docComment.onLost(MODEL.file, ['c1'])
     c.computed().docComment.onLost(NOTE.file, ['c2'])
-    expect(says()).toEqual(['the part is not on this board', 'the text has changed'])
+    c.computed().docComment.onLost(CLIP.file, ['c3', 'c4'])
+    expect(says()).toEqual(['the part is not on this board', 'the text has changed', 'the clip is shorter now',
+      'the clip is shorter now'])
+    // its row asks the clip for the moment, though the record has an area too
+    c.computed().threads[2].onOpen({ stopPropagation() {} })
+    expect([c.state.doc, c.state.docFocus]).toEqual([CLIP.id, { doc: CLIP.file, moment: MOMENT }])
   })
 
-  it('posts a part with its point and normal, and a passage with its sides', async () => {
+  it('posts a part with its point and normal, a passage with its sides, a spot in a clip with its moment', async () => {
     const fetching = answering({ status: 201 }, served([]))
     const c = listing(page())
     c.frameBlob = vi.fn(async () => null)
@@ -975,12 +987,19 @@ describe('a comment on a document', () => {
     await send()
     c.docArea(NOTE, { frame: 'text', quote: QUOTE })
     await send()
+    // the clip's frame is asked for with the draft, which it marks
+    c.state.docTools = { frame: vi.fn(async () => null) }
+    c.docArea(CLIP, ON_CLIP)
+    expect(c.state.composer.part).toBe('screw at 12.4 s of demo.clip')
+    await send()
+    expect(c.state.docTools.frame.mock.calls[0][0]).toMatchObject({ doc: CLIP.file, moment: MOMENT })
 
     const posted = fetching.mock.calls.filter(([, init]) => init && init.body instanceof FormData)
     expect(posted.map(([, init]) => JSON.parse(init.body.get('comment')))).toEqual([
       { text: 'look here', doc: MODEL.file, frame: 'part', part: 'R5', point: [1, 2, 3], normal: [0, 0, 1],
         published: STAMP, view: null, camera: null },
       { text: 'look here', doc: NOTE.file, frame: 'text', quote: QUOTE, published: STAMP, view: null, camera: null },
+      { text: 'look here', doc: CLIP.file, ...ON_CLIP, published: STAMP, view: null, camera: null },
     ])
   })
 })

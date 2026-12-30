@@ -165,7 +165,11 @@ part at 150, 78 in KiCad is at 150, -78 there) and `layer` names the side seen
 and the layers shown; on markdown, `quote "before[text]after"` is the marked
 passage in brackets with the characters around it (`\n` a line break); a part
 of the board's 3D model is its designator, with the point and normal in that
-part's millimetres. Read the
+part's millimetres. On an assembly clip, `at 12.43 s (shot 1, 12.43 s in)
+point 540 960 px  part cover/screw` is the frame, by the clip's time and by the
+time in its shot as the `.clip` file counts it, the spot clicked in the clip's
+own pixels from the top left, and the part seen there; `comments files` saves
+that frame with the spot circled. Read the
 queue when you start and whenever a push's `published:` or `unchanged:` line
 goes on with `— open comments: N` (people comment while you work), do the work,
 resolve it with `-m` (`--note`) saying what was done; an unresolved one gets

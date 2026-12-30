@@ -862,8 +862,8 @@
   the top left (Top/Bottom, an eye per layer); the zip is downloaded from the
   strip at the bottom, as every document is
 - `ui/src/ClipView.jsx` — an assembly clip (document type `clip`), played on the
-  build's model in an `<hmr-viewport posed>` of its own, with its labels and the
-  strip under the picture
+  build's model in an `<hmr-viewport posed>` of its own, with its labels, the
+  strip under the picture and the marks of the comments on its frames
 - `ui/src/clip.js` — what a `.clip` file means, the same functions as
   `skills/hammerola/scripts/clip.py` has for the video: pure, no three, no DOM
 - `ui/src/viewport/pose.js` — a scene stood by a script: the nodes, the camera
