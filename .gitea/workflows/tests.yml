@@ -27,10 +27,10 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    # The runner is shared by every repository. The two step bounds below sum to 50 minutes
-    # (40 Python + 10 JS); the job bound must exceed the sum, because act_runner kills the
+    # The runner is shared by every repository. The two step bounds below sum to 80 minutes
+    # (70 Python + 10 JS); the job bound must exceed the sum, because act_runner kills the
     # whole job when it fires and the container cleanup steps would then never run.
-    timeout-minutes: 55
+    timeout-minutes: 85
     # Job-level, so the step that creates each test container and the step that removes it
     # cannot disagree about its name. One name per suite, so `docker ps` on the shared daemon
     # shows which one is still running. The run id makes the name unique; the `-pr-` infix
@@ -45,9 +45,10 @@ jobs:
       # No `actions/setup-python`: setup actions are not verified on this self-hosted runner,
       # and one that silently does nothing would let the gate pass having checked nothing.
       # Running the suite in a container on the same docker the build uses proves both.
-      # The suite takes most of 20 minutes by itself, and longer while other repositories'
-      # jobs load the runner.
-      timeout-minutes: 40
+      # The suite takes most of 20 minutes by itself and half an hour while other
+      # repositories' jobs load the runner. The step also builds the test image, which takes
+      # another 17 minutes on a loaded runner that no longer has its layers.
+      timeout-minutes: 70
       # This `run:` body is byte-identical to the one in image-check-publish.yml (see AGENTS.md).
       run: |
         set -e
