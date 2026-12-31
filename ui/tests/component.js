@@ -32,6 +32,7 @@
 import { vi } from 'vitest'
 
 import Header from '../src/Header.jsx'
+import { FIRST_PEN } from '../src/sketch.js'
 import { PAGE, indexTree } from '../src/hub.js'
 import { HmrViewport } from '../src/viewport/element.js'
 
@@ -149,7 +150,7 @@ const defaultState = () => ({
             files_keys: { [PAGE.slot]: FILES_KEY } },
   tree: indexTree({ id: '/model', name: 'model', children: [] }),
   error: null, viewError: null, pending: null, swapping: false,
-  view: 'assembled', tool: null, held: false,
+  view: 'assembled', tool: null, pen: FIRST_PEN, held: false,
   sel: null, selName: '', hidden: [], ghost: [], expanded: {},
   secOn: false, secOff: 0, secRange: null, secFlip: false, hatch: true,
   secFace: null, secPop: false,

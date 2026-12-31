@@ -58,7 +58,8 @@ def world(closed_hub):
     hub.publish("proj2", "def456", good_build("b"))
     posted = hub.post_comment("proj1", "abc123", comment_payload(),
                               photo=("p.jpg", JPEG_BYTES, "image/jpeg"),
-                              shot=("s.png", PNG_BYTES, "image/png"))
+                              shot=("s.png", PNG_BYTES, "image/png"),
+                              drawing=("d.png", PNG_BYTES, "image/png"))
     # What the routes that hand back a stored file have to hand back.
     hub.store.build_log_path("proj1", "abc123").write_text("built\n")
     compared = hub.store.compare_dir("proj1", "aaa111", "abc123", "assembled")
@@ -91,6 +92,7 @@ def closed_routes(world):
         ("read", "GET", f"/api/v1/comments/{world.comment}", {}, 200),
         ("read", "GET", f"/api/v1/comments/{world.comment}/photo", {}, 200),
         ("read", "GET", f"/api/v1/comments/{world.comment}/shot", {}, 200),
+        ("read", "GET", f"/api/v1/comments/{world.comment}/drawing", {}, 200),
         ("read", "GET", f"{COMPARED}/scene.json?v=assembled", {}, 200),
         ("read", "GET", f"{COMPARED}/report.json?v=assembled", {}, 200),
         ("read", "POST", "/api/v1/compare/proj1/aaa111/abc123", {}, 202),

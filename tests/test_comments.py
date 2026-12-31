@@ -51,6 +51,7 @@ def test_a_comment_without_a_photo_is_accepted(hub):
     assert record["camera"]["zoom"] == 1.25
     assert record["status"] == "open"
     assert record["photo"] is None and record["shot"] is None
+    assert record["drawing"] is None
 
 
 def test_the_face_normal_is_stored_beside_the_point(hub):
@@ -283,7 +284,8 @@ def test_a_comment_with_a_photo_and_a_shot_is_accepted(hub):
     r = hub.post_comment(
         pid, commit, comment_payload(),
         photo=("printed.jpg", JPEG_BYTES, "image/jpeg"),
-        shot=("frame.png", PNG_BYTES, "image/png"))
+        shot=("frame.png", PNG_BYTES, "image/png"),
+        drawing=("lines.webp", WEBP_BYTES, "image/webp"))
     assert r.status_code == 201
     cid = r.json()["id"]
 
@@ -292,6 +294,10 @@ def test_a_comment_with_a_photo_and_a_shot_is_accepted(hub):
     assert record["shot"] == f"{cid}.shot.png"
     assert (hub.comment_dir(pid) / record["photo"]).read_bytes() == JPEG_BYTES
     assert (hub.comment_dir(pid) / record["shot"]).read_bytes() == PNG_BYTES
+    assert record["drawing"] == f"{cid}.drawing.webp"
+    assert (hub.comment_dir(pid) / record["drawing"]).read_bytes() == WEBP_BYTES
+    served = hub.read_comments(f"/{cid}/drawing")
+    assert served.status_code == 200 and served.content == WEBP_BYTES
 
 
 def test_webp_is_accepted(hub):

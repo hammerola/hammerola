@@ -581,6 +581,12 @@ export function menuPlace(x, y, rows, area, need = 0) {
   return { left: fit(x, width, area.width), top: fit(y, height, area.height), width };
 }
 
+/** The least side of the area replayed for a drawn stroke: in CSS pixels, and in
+ *  the drawing's millimetres, over the half one the viewer refuses an area under
+ *  (`MIN_COMMENT_AREA_SIZE` in viewers/base/viewer.ts of ecad-viewer/). */
+const PLACE_MIN_PX = 8;
+const PLACE_MIN_MM = 0.6;
+
 /** The viewer's own drawings, by tag: each holds its viewer (`viewer`) and its
  *  canvas (`canvas`). */
 const DRAWINGS = new Set(['kc-schematic-viewer', 'kc-board-viewer']);
@@ -829,6 +835,22 @@ export default class KicadView extends React.Component {
     return new Promise((resolve) => drawing.canvas.toBlob(resolve, 'image/png'));
   }
 
+  /** The place of a comment drawn as a stroke: an area dragged over its `box`,
+   *  client pixels, as the reader drags one — the viewer's comment mode is
+   *  armed, and measures the area itself. A tiny box is widened, for the
+   *  viewer to take it. */
+  placeDrawn(box) {
+    const { canvas, viewer } = drawingOf(this.elements[this.side()]);
+    const least = Math.max(PLACE_MIN_PX, PLACE_MIN_MM * viewer.viewport.camera.zoom);
+    const wide = (low, high) => (high - low < least
+      ? [(low + high - least) / 2, (low + high + least) / 2] : [low, high]);
+    const [left, right] = wide(box.left, box.right);
+    const [top, bottom] = wide(box.top, box.bottom);
+    canvas.dispatchEvent(new MouseEvent('mousedown', {
+      button: 0, clientX: left, clientY: top, bubbles: true, cancelable: true }));
+    window.dispatchEvent(new MouseEvent('mouseup', { button: 0, clientX: right, clientY: bottom }));
+  }
+
   /** What the bar can do with the view on screen: a drawn one once its files
    *  are in, with Insets where the design draws both members (`insets`: the
    *  mode on or off, and `toggle`) and Measure on the board (`measure`,
@@ -850,6 +872,8 @@ export default class KicadView extends React.Component {
       this.toolSets.set(key, {
         fit: () => this.fitDrawn(),
         frame: () => this.frameDrawn(),
+        face: () => drawingOf(this.elements[this.side()]).canvas,
+        place: ({ box }) => this.placeDrawn(box),
         ...(insets === null ? {} : { insets: { on: insets, toggle: () => this.toggleInsets() } }),
         ...(measure === null ? {} : { measure: { on: measure, toggle: () => this.toggleMeasure(), hint: MEASURE_HINT } }),
       });

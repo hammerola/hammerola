@@ -6,8 +6,9 @@
  * Here are fetching it (`readFeed`), closing an item (`closeComment`), the
  * composer's draft on a document (`docDraft`) and sending a draft
  * (`sendDraft`), what a document drawn by DocumentView.jsx is handed for
- * comments (`docComment`), and the composer, the header's comments button and
- * the rail: their values (`composerView`, `railView`) and their markup
+ * comments (`docComment`), the drawing made over a view (the draft's
+ * `drawing`, DrawLayer.jsx, with its strip), and the composer, the header's
+ * comments button and the rail: their values (`composerView`, `railView`) and their markup
  * (`composerCard`, `commentsButton`, `commentRail`), plain functions so that
  * what they return is read as part of the tree that draws it — the page's, or
  * the header's for the button (Header.jsx). The rail's rows are `feedView` in
@@ -24,17 +25,20 @@ import React from 'react';
 
 import { CLIP_TYPE } from './clip.js';
 import { COMMENTABLE } from './DocumentView.jsx';
+import DrawLayer, { exportDrawing } from './DrawLayer.jsx';
 import { docPlace } from './feedview.js';
 import { askHub, HUB_UNREACHABLE, hubBody, hubTrouble, PAGE, VARIANT_SEGMENT } from './hub.js';
 import { DRAFT_MARK } from './KicadView.jsx';
-import { btn, FAINT_CLICK, FILL, HEAD_SANS, IDLE, LOCKED, META_MONO_ONE_LINE, ON_ACCENT, ROW, DIM_CLICK } from './panelstyle.js';
-// The two attachments a comment carries, made small enough to send. Imported
+import { btn, FAINT_CLICK, FILL, HEAD_SANS, IDLE, LOCKED, META_MONO_ONE_LINE, ON_ACCENT, ROW, RULE, DIM_CLICK } from './panelstyle.js';
+// A comment's attachments, made small enough to send. Imported
 // only for `sendDraft`: a frame grab itself stays lossless, because Frame
 // writes its answer to the reader's disk.
 import {
   shrink, SHOT_MAX_SIDE, SHOT_QUALITY, PHOTO_MAX_SIDE, PHOTO_QUALITY,
 } from './shrink.js';
+import { clear, DRAW_TOOLS, inkOf, INKS, undo } from './sketch.js';
 import { css, MONO, SANS } from './style.jsx';
+import { FLOAT_BAR, quietBtn, stripLayer } from './viewlist.jsx';
 
 // The same number as the hub's ceiling on comment text —
 // `comment_max_text_chars` in src/settings.py — repeated here because the page
@@ -124,8 +128,37 @@ export function docDraft(doc, place, composer) {
     ...place, doc: doc.file, part: docPlace(place, doc), docPart: place.part || null,
     partId: null, key: null, p: null, n: null, meas: null,
     text: composer ? composer.text : '', photo: composer ? composer.photo : null,
+    drawing: composer ? composer.drawing : null,
   };
 }
+
+/** The composer's width in pixels. Over a clip it is as narrow as its row of
+ *  buttons lets it be, to stand beside the upright picture and its slider with
+ *  the rail open. */
+const composerWidth = (clip) => (clip ? 336 : 400);
+/** The composer's distance from the stage's right edge. */
+const COMPOSER_RIGHT = 16;
+
+/** Is the draft about what is on screen: the document `docOpen`, or with none
+ *  the model? */
+const composerHere = (composer, docOpen) => !!composer && (composer.doc
+  ? !!docOpen && COMMENTABLE.has(docOpen.type) && docOpen.file === composer.doc : !docOpen);
+
+/** The draft's drawing if it was made on the view on screen — the document
+ *  `docOpen`, or with none the model's view `view` — and the draft is shown
+ *  over it, else null. A cleared one, which Undo brings back, is one too. */
+const drawingOn = (composer, docOpen, view) => {
+  const drawing = composerHere(composer, docOpen) && composer.drawing;
+  if (!drawing) return null;
+  return (docOpen ? drawing.doc === docOpen.file : !drawing.doc && drawing.view === view) ? drawing : null;
+};
+
+/** That drawing with strokes on it: the one on screen, over a still of the
+ *  view. */
+export const drawingHere = (composer, docOpen, view) => {
+  const drawing = drawingOn(composer, docOpen, view);
+  return drawing && drawing.items.length ? drawing : null;
+};
 
 /** The open document's frame: what its view told the page it can do
  *  (`tools`, `onTools` in DocumentView.jsx), else null. `draft`, the comment
@@ -246,7 +279,7 @@ export async function sendDraft(page, { build, token, frame, camera }) {
       frame: 'part',
       camera: camera(),
     }));
-    // The two attachments, and the only place either is shrunk (shrink.js):
+    // The attachments, and the only place any is shrunk (shrink.js):
     // upload size, not encoding (7–90 ms) or the hub (5–45 ms), dominates the
     // wait on Send.
     //
@@ -268,6 +301,11 @@ export async function sendDraft(page, { build, token, frame, camera }) {
       const shot = await shrink(grabbed,
                                 { maxSide: SHOT_MAX_SIDE, quality: SHOT_QUALITY });
       form.append('shot', shot, named('shot', shot));
+    }
+    const drawn = c.drawing && c.drawing.items.length && await exportDrawing(c.drawing);
+    if (drawn) {
+      const drawing = await shrink(drawn, { maxSide: PHOTO_MAX_SIDE, quality: PHOTO_QUALITY });
+      form.append('drawing', drawing, named('drawing', drawing));
     }
 
     // The token `askHub` sends has been required by the hub since step 0, and
@@ -344,29 +382,115 @@ export function docComment(s, { on, docArea, set, setState }) {
 }
 
 /**
- * The composer's values, which `composerCard` draws. `docOpen` is the
- * document on screen, or null over the model; `tools` what its view can do
- * (`onTools` in DocumentView.jsx); `sendComment` the page's Send.
+ * The values of the strip and the drawing layer (DrawLayer.jsx). `model` is
+ * the model as a surface, `{ frame, face, place }`, or null on a page with
+ * none; `compared` says its scene is a comparison's; `here` that the composer
+ * is shown over this view; `focusText` gives its textarea the keyboard, which it
+ * has after each act of drawing as after a click, so that what is typed is the
+ * comment and never a key of the view under the drawing.
  */
-export function composerView(s, { viewer, docOpen, tools, stop, set, setState, toast, sendComment }) {
+function drawView(s, { viewer, docOpen, tools, model, compared, here, set, setState, focusText, toast }) {
+  // What can be drawn on: a view with a frame, markdown having none.
+  const surface = docOpen
+    ? (COMMENTABLE.has(docOpen.type) && tools && tools.place ? { ...tools, doc: docOpen.file, view: null } : null)
+    : model && { ...model, doc: null, view: s.view };
+  const usable = !viewer && !!surface && !s.picture && !compared;
+  const stripOn = usable && !s.narrow && (s.tool === 'comment' || here);
+  const standing = usable ? drawingOn(s.composer, docOpen, s.view) : null;
+  const shown = usable ? drawingHere(s.composer, docOpen, s.view) : null;
+  // A comment has one drawing, over one view: while its strokes stand, there is
+  // none to begin over another.
+  const drawing = s.composer && s.composer.drawing && s.composer.drawing.items.length ? s.composer.drawing : null;
+  const elsewhere = !!drawing && !shown;
+  // Over no view at all since the build it was made over left (`leaveBuild` in
+  // HammerolaViewer.jsx): with no view to go back to, Clear takes it off here.
+  const orphan = elsewhere && !drawing.doc && !drawing.view;
+  const inHand = stripOn && DRAW_TOOLS.includes(s.pen.tool) && !elsewhere;
+  const change = (fn) => setState((now) => {
+    const before = now.composer && now.composer.drawing;
+    if (!before) return null;
+    const next = fn(before);
+    return { composer: { ...now.composer, drawing: next.past.length ? next : null } };
+  }, focusText);
+  // The first stroke. With no composer over this view, the view is asked what
+  // the stroke lies on as a click would ask it, and the draft that makes gets
+  // the drawing; where it finds nothing, the draft is tied to nothing.
+  const start = ({ drawing: first, points, box }) => {
+    const before = s.composer;
+    if (!here) surface.place({ points, box });
+    setState((now) => {
+      const loose = () => (docOpen ? docDraft(docOpen, {}, before) : {
+        part: 'model', partId: null, key: null, p: null, n: null, meas: null,
+        text: before ? before.text : '', photo: before ? before.photo : null,
+      });
+      const draft = here || now.composer !== before ? now.composer : loose();
+      return draft ? { composer: { ...draft, drawing: first } } : null;
+    }, focusText);
+    // The tool goes down as it does with any draft, through the write the
+    // viewport hears.
+    set({ tool: null });
+  };
+  return {
+    stripOn,
+    stripClip: !!docOpen && docOpen.type === CLIP_TYPE,
+    pen: elsewhere ? { ...s.pen, tool: 'point' } : s.pen,
+    pointOff: !!shown,
+    pensOff: elsewhere && (orphan ? 'This comment has a drawing over the previous build: Clear it to draw again'
+      : 'This comment already has a drawing, on another view'),
+    undoOff: !standing,
+    clearOff: !standing && !orphan,
+    focusText,
+    pickTool: (tool) => {
+      setState({ pen: { ...s.pen, tool } });
+      if (tool === 'point' && !here) set({ tool: 'comment' });
+    },
+    pickInk: (ink) => setState({ pen: { ...s.pen, ink } }),
+    penUndo: () => change(undo),
+    penClear: () => change(clear),
+    drawLayer: usable && (shown || inHand) ? {
+      z: docOpen ? 16 : 5,
+      pen: s.pen,
+      drawing: shown,
+      undoable: !!standing,
+      surface,
+      focusText,
+      onStart: start,
+      onChange: change,
+      onFail: (still) => {
+        toast('Could not take the frame');
+        setState((now) => (now.composer && now.composer.drawing && now.composer.drawing.still === still
+          ? { composer: { ...now.composer, drawing: null } } : null));
+      },
+    } : null,
+  };
+}
+
+/**
+ * The composer's values, which `composerCard` draws, with those of the drawing
+ * (`drawView`). `docOpen` is the document on screen, or null over the model;
+ * `tools` what its view can do (`onTools` in DocumentView.jsx); `box` the ref of
+ * its textarea; `sendComment` the page's Send.
+ */
+export function composerView(s, {
+  viewer, docOpen, tools, model = null, compared = false, box, stop, set, setState, toast, sendComment,
+}) {
   // The composer's Send, reached by the button and by Enter in the textarea.
   const send = () => sendComment().catch((error) => {
     console.error('comment', error);
     toast('Could not send the comment');
   });
+  const here = !viewer && composerHere(s.composer, docOpen);
+  const focusText = () => { if (box.current) box.current.focus(); };
   return {
+    ...drawView(s, { viewer, docOpen, tools, model, compared, here, set, setState, focusText, toast }),
     // Shown over what the draft is about — the model, or the document it was
     // drawn on (`docDraft`), known by its file among the documents that take a
     // comment, since a schematic's BOM is under the schematic's file
     // (kicadbom.js) — and hidden, not unmounted, over anything else:
     // the draft comes back with it, sentence and all. Over a document it
     // stands above the bar's strip, which the bar's layer (18) keeps over it.
-    // Over a clip it is as narrow as its row of buttons lets it be, to stand
-    // beside the upright picture and its slider with the rail open.
-    composerStyle: `position:absolute;right:16px;bottom:${docOpen ? 72 : 16}px;width:${docOpen && docOpen.type === CLIP_TYPE ? 336 : 400}px;background:var(--card-bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 40px var(--shadow);z-index:16;display:`
-      + (s.composer && !viewer && (s.composer.doc
-        ? !!docOpen && COMMENTABLE.has(docOpen.type) && docOpen.file === s.composer.doc : !docOpen)
-        ? 'block' : 'none'),
+    composerStyle: `position:absolute;right:${COMPOSER_RIGHT}px;bottom:${docOpen ? 72 : 16}px;width:${composerWidth(!!docOpen && docOpen.type === CLIP_TYPE)}px;background:var(--card-bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 40px var(--shadow);z-index:16;display:`
+      + (here ? 'block' : 'none'),
     nextLabel: String(s.feed.length + 1),
     composerPart: s.composer ? s.composer.part : '',
     composerText: s.composer ? s.composer.text : '',
@@ -376,6 +500,8 @@ export function composerView(s, { viewer, docOpen, tools, stop, set, setState, t
     // a markdown page has none.
     compFrameChipStyle: 'display:' + (s.composer && s.composer.doc && !tools ? 'none' : 'flex')
       + `;align-items:center;gap:5px;padding:4px 8px;background:var(--sunken-bg);border-radius:5px;font:400 10.5px ${MONO};color:var(--text-soft)`,
+    compFrameText: s.composer && s.composer.drawing && s.composer.drawing.items.length
+      ? 'frame + your drawing — attached automatically' : 'camera frame — attached automatically',
     compMeasChipStyle: 'display:' + (s.composer && s.composer.meas ? 'flex' : 'none') + `;align-items:center;gap:5px;padding:4px 8px;background:var(--warn-bg);border-radius:5px;font:500 10.5px ${MONO};color:var(--warn)`,
     compMeasText: (s.composer && s.composer.meas) || '',
     compMeasRemove: stop(() => setState({ composer: { ...s.composer, meas: null } })),
@@ -384,6 +510,9 @@ export function composerView(s, { viewer, docOpen, tools, stop, set, setState, t
       const file = e.target.files && e.target.files[0];
       setState({ composer: { ...s.composer, photo: file || null } });
     },
+    // A drawing of the rail shown large, which `composerCard` draws.
+    shownDrawing: viewer ? null : s.shownDrawing,
+    closeDrawing: () => setState({ shownDrawing: null }),
     compCancel: stop(() => set({ composer: null })),
     compSend: send,
     // Enter sends, Shift+Enter falls through to the textarea's own newline.
@@ -460,10 +589,67 @@ export function commentsButton(v) {
   );
 }
 
+const icon = (shapes) => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">{shapes}</svg>
+);
+const PEN_TOOLS = [
+  ['point', 'Point', icon(<path d="M3.5 2l9 6-4 .8-2 4.2z" />)],
+  ['pen', 'Pencil', icon(<path d="M2.5 13.5l.8-3.2 8-8 2.4 2.4-8 8zM9.8 3.8l2.4 2.4" />)],
+  ['line', 'Line', icon(<path d="M3 13L13 3" />)],
+  ['rect', 'Rectangle', icon(<rect x="2" y="3.5" width="12" height="9" />)],
+  ['oval', 'Oval', icon(<ellipse cx="8" cy="8" rx="6.2" ry="4.6" />)],
+  ['text', 'Text', icon(<path d="M3 4.5v-2h10v2M8 2.5v11M6 13.5h4" />)],
+];
+
+/** The drawing's strip, one bar above the page's (over a clip, above its time
+ *  strip too), from `drawView`'s values. Its z-index is under an open card of
+ *  the bar (17 and up), which opens upwards over the strip. It stands centred
+ *  until the composer, open or not, would cover its end, and then clear of it;
+ *  a stage too narrow for both leaves the strip its own width, `STRIP_ROOM`. */
+const STRIP_ROOM = 555;
+export function drawStrip(v) {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const beside = COMPOSER_RIGHT + composerWidth(v.stripClip) + 12;
+  return (
+    <div data-draw-strip style={css(stripLayer(16, v.stripClip ? 142 : 58))}>
+      <div style={css('flex:1')} />
+      <div onClick={v.focusText} style={css(FLOAT_BAR)}>
+        {PEN_TOOLS.map(([tool, title, mark]) => (
+          <React.Fragment key={tool}>
+            {tool !== 'point' && v.pensOff
+              ? <div title={v.pensOff} style={css(btn(false, false, false, true))}>{mark}</div>
+              : <div title={title} onClick={() => v.pickTool(tool)}
+                     style={css(btn(v.pen.tool === tool, false, tool === 'point' && v.pointOff))}>{mark}</div>}
+            {tool === 'point' ? <div style={css(RULE)} /> : null}
+          </React.Fragment>
+        ))}
+        <div style={css(RULE)} />
+        {INKS.map(({ name }) => (
+          <div key={name} title={name} onClick={() => v.pickInk(name)}
+               style={css(`width:14px;height:14px;flex:none;border-radius:7px;cursor:pointer;margin:0 3px;border:1px solid var(--line-strong);background:${inkOf(name, dark)}`
+                 + (v.pen.ink === name ? ';box-shadow:0 0 0 2px var(--accent)' : ''))} />
+        ))}
+        <div style={css(RULE)} />
+        <div title="Undo" onClick={v.penUndo} style={css(quietBtn(v.undoOff))}>
+          {icon(<path d="M5.5 3L2.5 6l3 3M2.5 6h7a4 4 0 010 8H7" />)}
+        </div>
+        <div onClick={v.penClear} style={css(quietBtn(v.clearOff))}>Clear</div>
+      </div>
+      <div style={css(`flex:1;min-width:min(${beside}px,calc(100% - ${STRIP_ROOM}px))`)} />
+    </div>
+  );
+}
+
 /** The composer, from `composerView`'s values; `box` is the ref its textarea
- *  is focused through. The frame rides along by itself, the photo does not. */
+ *  is focused through. The frame rides along by itself, the photo does not.
+ *  Beside it, over the same stage: the drawing layer and its strip, and a
+ *  drawing of the rail shown large. */
 export function composerCard(v, box) {
   return (
+    <>
+    {v.drawLayer ? <DrawLayer {...v.drawLayer} /> : null}
+    {v.stripOn ? drawStrip(v) : null}
+    {v.shownDrawing ? <DrawingView src={v.shownDrawing} onClose={v.closeDrawing} /> : null}
     <div onClick={(e) => e.stopPropagation()} style={css(v.composerStyle)}>
       <div style={css('display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line-soft)')}>
         <span style={css(`flex:none;width:20px;height:20px;border-radius:10px 10px 10px 3px;background:var(--accent);color:var(--text-on-accent);display:flex;align-items:center;justify-content:center;font:600 10.5px ${MONO}`)}>{v.nextLabel}</span>
@@ -489,7 +675,7 @@ export function composerCard(v, box) {
       <div style={css('display:flex;align-items:center;gap:6px;padding:0 12px 10px;flex-wrap:wrap')}>
         <span style={css(v.compFrameChipStyle)}>
           <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="1.5" y="4" width="13" height="9.5" rx="1.5" /><circle cx="8" cy="8.7" r="2.6" /></svg>
-          camera frame &mdash; attached automatically
+          {v.compFrameText}
         </span>
         <span style={css(v.compMeasChipStyle)}>&#8596; {v.compMeasText} <span onClick={v.compMeasRemove} style={css(DIM_CLICK)}>&#10005;</span></span>
         <label style={css(`padding:4px 8px;border:1px dashed var(--line-strong);border-radius:5px;font:400 10.5px ${MONO};color:var(--text-muted);cursor:pointer`)}>
@@ -500,6 +686,31 @@ export function composerCard(v, box) {
         <span style={css(FILL)} />
         <span onClick={v.compSend} style={css(v.compSendStyle)}>{v.compSendLabel}</span>
       </div>
+    </div>
+    </>
+  );
+}
+
+/** A comment's drawing large over the stage, under the toast. ✕, a click
+ *  beside it or Escape closes it; the Escape is the picture's alone
+ *  (`escapeTaken`). */
+export function DrawingView({ src, onClose }) {
+  React.useEffect(() => {
+    const onKey = (event) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
+  return (
+    <div data-escape onClick={(e) => { e.stopPropagation(); onClose(); }}
+         style={css('position:absolute;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;background:var(--shadow)')}>
+      <img src={src} alt="drawing" onClick={(e) => e.stopPropagation()}
+           style={css('max-width:92%;max-height:92%;background:var(--paper-bg);border:1px solid var(--line);box-shadow:0 12px 40px var(--shadow)')} />
+      <span title="Close" style={css(`position:absolute;top:10px;right:14px;padding:4px 9px;border-radius:6px;background:var(--card-bg);${FAINT_CLICK}`)}>&#10005;</span>
     </div>
   );
 }
@@ -529,6 +740,10 @@ export function commentRail(v) {
               <span style={css(`flex:none;white-space:nowrap;font:400 10.5px ${MONO};color:var(--text-muted)`)}>{c.time}</span>
             </div>
             <div style={css(`font:400 12px/1.5 ${SANS};color:var(--text);margin:7px 0 8px`)}>{c.text}</div>
+            {c.drawing ? (
+              <img src={c.drawing} alt="drawing" loading="lazy" onClick={c.onDrawing}
+                   style={css('display:block;width:100%;max-height:120px;box-sizing:border-box;object-fit:contain;background:var(--paper-bg);border:1px solid var(--line);border-radius:5px;margin-bottom:8px')} />
+            ) : null}
             <div style={css(c.saysStyle)}>{c.says}</div>
             <div style={css('display:flex;align-items:center;gap:10px;margin-top:8px')}>
               <span onClick={c.onResolve} title={c.resolveTitle || undefined}

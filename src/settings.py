@@ -144,17 +144,17 @@ class Settings(BaseSettings):
     # standoff on the left", far short of a novel.
     comment_max_text_chars: int = Field(default=4000, ge=1)
 
-    # One attachment: the uploaded photo, or the viewer's own render of the
-    # frame. A build has no size ceiling and this one does, on purpose — a
-    # build is geometry that goes through the archive rules and into a build
-    # directory; this is a phone photo that the hub stores as it arrived and
-    # hands back on the same origin.
+    # One attachment: the uploaded photo, the viewer's own render of the
+    # frame, or the drawing over it. A build has no size ceiling and this one
+    # does, on purpose — a build is geometry that goes through the archive rules
+    # and into a build directory; this is a phone photo that the hub stores as it
+    # arrived and hands back on the same origin.
     comment_max_photo_bytes: int = Field(default=8 * 1024 * 1024, ge=1)
 
-    # The whole multipart body. Must leave room for a photo AND a render AND the
-    # JSON field AND multipart framing, so it is not simply the photo ceiling:
-    # it is checked against Content-Length BEFORE a byte is read, which is what
-    # makes it the ceiling that actually saves the work.
+    # The whole multipart body. Must leave room for a photo AND a render AND a
+    # drawing AND the JSON field AND multipart framing, so it is not simply the
+    # photo ceiling: it is checked against Content-Length BEFORE a byte is read,
+    # which is what makes it the ceiling that actually saves the work.
     comment_max_body_bytes: int = Field(default=20 * 1024 * 1024, ge=1)
 
     # Ceiling on the body of a stored proposal (`POST /api/v1/proposals/<pid>`).

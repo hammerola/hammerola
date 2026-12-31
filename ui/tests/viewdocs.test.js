@@ -25,6 +25,7 @@ vi.mock('../src/hub.js', async (importOriginal) => ({
 }))
 
 import ClipView from '../src/ClipView.jsx'
+import { drawingHere } from '../src/comments.jsx'
 import CopyLink from '../src/copylink.jsx'
 import DocumentView, { COMMENTABLE, DocumentLayers } from '../src/DocumentView.jsx'
 import HammerolaViewer from '../src/HammerolaViewer.jsx'
@@ -485,6 +486,14 @@ describe('another revision with a document open', () => {
     expect(held.render()[0].props.style).toEqual({ ...css(c.computed().docLayerStyle), visibility: 'hidden' })
     c.state.meta = { ...meta([...DOCS, ...KICAD]), commit: 'def5678' }
     expect(layered()).toEqual([])
+  })
+
+  it('sends the drawing of a draft with it, over no view of that revision', () => {
+    const drawing = { view: 'assembled', doc: null, items: [{}], past: [[]] }
+    const c = component({ composer: { text: 'wider', part: 'lid', drawing } })
+    const { composer } = c.leaveBuild(true, meta()).state
+    expect(composer).toMatchObject({ text: 'wider', part: '', drawing: { items: [{}], view: null, doc: null } })
+    expect(drawingHere(composer, null, 'assembled')).toBeNull()
   })
 
   it('keeps it where that revision lists it, and forgets it where it does not', () => {

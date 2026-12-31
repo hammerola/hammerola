@@ -219,6 +219,17 @@ describe('which branch a click takes', () => {
   })
 })
 
+describe('a comment stroke', () => {
+  it('reports the place of the first of its points with a part under it, as a click does', () => {
+    pickEntity.mockReturnValueOnce(null)
+      .mockReturnValue({ id: '/model/plate', name: 'plate', point: [1, 2, 3] })
+    const vp = toolViewport()
+    vp.placeStroke([[100, 100], [120, 100], [140, 100]])
+    expect(details(vp, EVENT_PLACE)).toEqual([{ id: '/model/plate', name: 'plate', p: [1, 2, 3], n: null }])
+    expect(pickEntity).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('a comment tool click', () => {
   // The camera looks down -Z (`orthoCamera`), so a normal with +Z in it faces
   // the reader. No zero components, so a flip is exact negation and no -0

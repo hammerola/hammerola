@@ -421,7 +421,7 @@ describe('a design the page keeps while another document is on screen', () => {
     // shown again: the bar told afresh what the board can do
     keep(view, true)
     expect(view.props.onTools).toHaveBeenCalledTimes(told + 1)
-    expect(Object.keys(view.props.onTools.mock.lastCall[0])).toEqual(['fit', 'frame', 'insets', 'measure'])
+    expect(Object.keys(view.props.onTools.mock.lastCall[0])).toEqual(['fit', 'frame', 'face', 'place', 'insets', 'measure'])
   })
 
   it('links its two elements as each other\'s inset peer once the viewer is loaded, and unlinks them when it goes', async () => {
@@ -1214,10 +1214,10 @@ describe('what the page\'s bar can do with the view on screen', () => {
     view.setState({ ready: true })
     view.componentDidUpdate()
     const [, tools] = told(view)
-    expect(Object.keys(tools)).toEqual(['fit', 'frame', 'insets'])
+    expect(Object.keys(tools)).toEqual(['fit', 'frame', 'face', 'place', 'insets'])
     // the board on screen: Fit and Frame act on it, and it has Measure too
     show(view, DOCS[1])
-    expect(Object.keys(told(view).at(-1))).toEqual(['fit', 'frame', 'insets', 'measure'])
+    expect(Object.keys(told(view).at(-1))).toEqual(['fit', 'frame', 'face', 'place', 'insets', 'measure'])
     tools.fit()
     expect(drawings[PCB].viewer.zoom_fit_top_item).toHaveBeenCalledTimes(1)
     expect(drawings[SCH].viewer.zoom_fit_top_item).not.toHaveBeenCalled()
@@ -1244,7 +1244,7 @@ describe('what the page\'s bar can do with the view on screen', () => {
     view.componentDidUpdate()
     expect(told(view).at(-1)).toBe(three)
     show(view, DOCS[1])
-    expect(Object.keys(told(view).at(-1))).toEqual(['fit', 'frame', 'insets', 'measure'])
+    expect(Object.keys(told(view).at(-1))).toEqual(['fit', 'frame', 'face', 'place', 'insets', 'measure'])
   })
 
   it('has Insets where the design draws both: the mode flipped on the view on screen, lit as the elements report it', () => {
@@ -1265,7 +1265,7 @@ describe('what the page\'s bar can do with the view on screen', () => {
     const lone = mounted(DOCS[4]).view
     lone.setState({ ready: true })
     lone.componentDidUpdate()
-    expect(Object.keys(told(lone).at(-1))).toEqual(['fit', 'frame', 'measure'])
+    expect(Object.keys(told(lone).at(-1))).toEqual(['fit', 'frame', 'face', 'place', 'measure'])
   })
 
   it('has Measure on the board alone: the board\'s measure mode flipped, lit as its element reports it', () => {
@@ -1284,7 +1284,7 @@ describe('what the page\'s bar can do with the view on screen', () => {
     expect(elements[PCB].setMeasureMode.mock.calls).toEqual([[true], [false]])
     // the schematic has none
     show(view, DOCS[0])
-    expect(Object.keys(told(view).at(-1))).toEqual(['fit', 'frame', 'insets'])
+    expect(Object.keys(told(view).at(-1))).toEqual(['fit', 'frame', 'face', 'place', 'insets'])
   })
 
   it('takes an Escape the board\'s measure took, before the insets and the selection', () => {

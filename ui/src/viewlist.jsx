@@ -165,6 +165,9 @@ const CUT_NAME = `${ELLIPSIS};min-width:0`;
 export const FLOAT_BAR = 'pointer-events:auto;display:flex;align-items:center;gap:8px;padding:4px;min-width:0;max-width:calc(100% - 24px);background:var(--float-bg);contain:layout;border:1px solid var(--line);border-radius:9px;box-shadow:0 4px 16px var(--shadow-soft)';
 // Its layer, centred on the bottom edge, the z-index appended by the page.
 export const BAR_LAYER = 'position:absolute;left:0;right:0;bottom:12px;display:flex;justify-content:center;pointer-events:none;z-index:';
+/** The layer of a strip standing over the bar: the bar's, `bottom` pixels up,
+ *  one bar higher unless a view's own strip is under it. */
+export const stripLayer = (z, bottom = 58) => `${BAR_LAYER}${z};bottom:${bottom}px`;
 // A document, over the whole of the page's area down to its bottom edge, under
 // the bar. The bottom padding is the bar's strip: the last lines of a page and
 // the end of a PDF's frame stop above the button rather than under it.

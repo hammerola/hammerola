@@ -88,28 +88,28 @@ def test_the_attachment_kinds_are_the_hubs():
 
     Both spellings travel, and each of the two is the same string in two
     places: the kind is the KEY a comment record carries the stored file name
-    under (`comments.CommentStore`, which writes `photo` and `shot`), and it is
-    the last segment of the URL those bytes are served at (`app._serve_comments`
-    routes `<id>/<kind>` for exactly those two). `queue.PHOTO_KIND` is the first
-    member of `ATTACHMENTS` by construction, so comparing the kinds this tool
-    knows against the hub's two covers it as well.
+    under (`comments.CommentStore`), and it is the last segment of the URL those
+    bytes are served at (`app._serve_comments` routes `<id>/<kind>` for exactly
+    `ATTACHMENT_KINDS`). `queue.PHOTO_KIND` is the first member of
+    `ATTACHMENTS` by construction, so comparing the kinds this tool knows
+    against the hub's covers it as well.
 
     `tests/client/test_queue.py` already pins the EXTENSIONS such a file is
     stored under and says nothing about the kinds.
 
     Drift is silent in both halves. A kind the record does not carry reads as
-    "this comment has no such attachment" — `files` prints "no photo or frame"
+    "this comment has no such attachment" — `files` prints "no photo, frame or
+    drawing"
     and exits 0, on a comment whose photo the build page is showing — and a kind
     the hub does not serve is a 404 fetching bytes the hub has.
     """
-    from src.comments import PHOTO_KIND as hub_photo
-    from src.comments import SHOT_KIND as hub_shot
+    from src.comments import ATTACHMENT_KINDS
 
     from hammerola.queue import ATTACHMENTS
 
-    assert {kind for kind, _label in ATTACHMENTS} == {hub_photo, hub_shot}, (
+    assert {kind for kind, _label in ATTACHMENTS} == set(ATTACHMENT_KINDS), (
         f"this tool fetches {sorted(kind for kind, _ in ATTACHMENTS)} and the "
-        f"hub stores and serves {sorted((hub_photo, hub_shot))} — `hammerola "
+        f"hub stores and serves {sorted(ATTACHMENT_KINDS)} — `hammerola "
         f"comments files` would report no attachment on a comment that has "
         f"one, or ask for bytes at a URL this hub does not answer")
 

@@ -831,7 +831,8 @@ class Hub:
         return self._payload(code, raw)
 
     def comment_attachment(self, cid: str, kind: str) -> bytes:
-        """The bytes of one attachment — the photo, or the viewer's frame.
+        """The bytes of one attachment — the photo, the viewer's frame or the
+        drawing.
 
         Not via `fetch_path`, which is for paths the hub named; this one is
         built locally and quoted like every other route.

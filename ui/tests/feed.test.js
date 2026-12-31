@@ -23,6 +23,7 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { PLACE, STATE } from '../src/events.js'
+import { commentRail, composerCard, DrawingView } from '../src/comments.jsx'
 import HammerolaViewer from '../src/HammerolaViewer.jsx'
 import { indexTree } from '../src/hub.js'
 import { emptyProposal } from '../src/proposal.js'
@@ -1029,5 +1030,53 @@ describe('closing a comment as a read account', () => {
     expect(open.thread.resolveLocked).toBe(false)
     const closed = row(true, { status: 'resolved' })
     expect(closed.thread.resolveLocked).toBe(false)
+  })
+})
+
+// -- a comment's drawing -------------------------------------------------------
+
+describe('a comment with a drawing', () => {
+  const draft = (over = {}) => ({
+    part: 'plate(2)', partId: '/model/plate', key: 'plate', p: null, text: 'too thin', photo: null, ...over,
+  })
+
+  it('is rendered and posted beside the frame, and no field where the draft has none', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      new Proxy({}, { get: () => () => {} }))
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(
+      (done) => done(new Blob(['lines'], { type: 'image/png' })))
+    onTestFinished(() => vi.restoreAllMocks())
+    const stroke = { kind: 'text', ink: '#111111', at: [1, 1], text: 'x' }
+    const still = { rect: { left: 0, top: 0, width: 10, height: 10 }, grounds: [], ready: Promise.resolve({}) }
+    const fetching = answering({ status: 201 }, served([]), { status: 201 }, served([]))
+    const c = page({ composer: draft({ drawing: { size: [20, 10], still, items: [stroke], past: [[]] } }) })
+
+    await c.sendComment()
+    expect(fetching.mock.calls[0][1].body.get('drawing').name).toBe('drawing.png')
+    expect(shrink).toHaveBeenCalledWith(expect.anything(), { maxSide: PHOTO_MAX_SIDE, quality: PHOTO_QUALITY })
+
+    // a cleared drawing, kept for its undo, is none
+    c.state.composer = draft({ drawing: { size: [20, 10], still, items: [], past: [[], [stroke]] } })
+    await c.sendComment()
+    expect(fetching.mock.calls[2][1].body.has('drawing')).toBe(false)
+  })
+
+  it('shows its picture in its row, which opens large over the stage and not the row', () => {
+    const c = page({ feed: [record({ drawing: 'c1.drawing.webp' }), record({ id: 'c2' })] })
+    const rows = c.computed().threads
+    expect(rows.map((row) => row.drawing)).toEqual(['/api/v1/comments/c1/drawing', null])
+    const pictures = (tree) => collect(tree, (el) => (el.type === 'img' ? el : undefined))
+    const [picture, none] = pictures(commentRail(c.computed()))
+    expect([picture.props.src, picture.props.loading, none]).toEqual(['/api/v1/comments/c1/drawing', 'lazy', undefined])
+
+    const stopPropagation = vi.fn()
+    picture.props.onClick({ stopPropagation })
+    expect(stopPropagation).toHaveBeenCalled()
+    expect(c.state.activePin).toBeNull()
+
+    const large = () => collect(composerCard(c.computed(), c.compBox), (el) => (el.type === DrawingView ? el : undefined))
+    expect(large().map((el) => el.props.src)).toEqual(['/api/v1/comments/c1/drawing'])
+    large()[0].props.onClose()
+    expect(large()).toEqual([])
   })
 })

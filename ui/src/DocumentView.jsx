@@ -48,9 +48,14 @@
 // `frame()` answers a promise of a PNG blob — and the page greys what it holds
 // none of. For a comment's picture the page calls `frame(draft)`; a clip shows
 // the draft's frame with its point marked (ClipView.jsx), the rest what is on
-// screen. The Gerbers, the board and the schematic, and the board's 3D
-// model can do both; a clip, whose camera is its own, only `frame`; a markdown
-// page, a text file, an image and a file in a frame neither. The view
+// screen. A view a comment can be drawn over (DrawLayer.jsx) hands two more:
+// `face()`, the element that frame fills on screen, and
+// `place({ points, box })`, a stroke's client points and their bounding box,
+// which takes a comment's place under it as a click or a drag there would
+// (`onArea`), and may take none. A view that moves by itself adds `hold()`,
+// which stops it. The Gerbers, the board and the schematic, and the board's 3D
+// model can do all but `hold`; a clip, whose camera is its own, has no `fit`; a
+// markdown page, a text file, an image and a file in a frame have none. The view
 // on screen of a KiCad design says it again for each member, and again when it
 // is shown after being kept hidden (KicadView.jsx); this component says null as
 // it comes and as it goes, so a document starts grey whatever was on screen

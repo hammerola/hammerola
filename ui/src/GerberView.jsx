@@ -49,7 +49,8 @@
 //   url      the zip, fetched on mount
 //   bytes    its size in bytes, what the bar under `Loading…` fills to
 //            (loadbar.jsx)
-//   onTools  told `{ fit, frame }` once the layers are drawn (DocumentView.jsx)
+//   onTools  told `{ fit, frame, face, place }` once the layers are drawn
+//            (DocumentView.jsx)
 //   onReady  told once the zip has come in or failed to (DocumentView.jsx)
 //   doc      the document the zip is, which a comment's place names
 //   comment  the page's comments, as above, or none
@@ -371,7 +372,12 @@ export default class GerberView extends React.Component {
     };
     this.toggle = () => this.setState({ open: !this.state.open });
     // What the page's bar does with this view (`onTools` in DocumentView.jsx).
-    this.tools = { fit: () => this.stage.fit(), frame: () => this.frame() };
+    this.tools = {
+      fit: () => this.stage.fit(),
+      frame: () => this.frame(),
+      face: () => this.stage.canvas,
+      place: ({ box }) => this.place(box),
+    };
     // What the stage tells this view (`Stage`): the marks follow each frame.
     this.handlers = {
       onBand: (band) => this.setState({ band }),
@@ -424,6 +430,15 @@ export default class GerberView extends React.Component {
       pen.stroke();
     }
     return new Promise((resolve) => out.toBlob(resolve, 'image/png'));
+  }
+
+  /** The place of a comment drawn as a stroke: the area of its `box`, client
+   *  pixels, as an area dragged over it is. */
+  place(box) {
+    const { stage } = this;
+    const at = stage.canvas.getBoundingClientRect();
+    this.area(boardArea(stage.view, [box.left - at.left, box.top - at.top], [box.right - at.left, box.bottom - at.top],
+      stage.width, stage.height, flipOf(stage.side)));
   }
 
   /** An area drawn in comment mode, handed to the page with what was on

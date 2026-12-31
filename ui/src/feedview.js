@@ -112,12 +112,16 @@ export function feedView(s, deps) {
       doc: !target ? 'the document is not in this build'
         : (lost && LOST[record.frame]) || `on ${docPlace(record, target)}${near}`,
     }[anchor.state];
+    const drawing = record.drawing ? `/api/v1/comments/${encodeURIComponent(record.id)}/drawing` : null;
     return {
       key: record.id,
       label: String(i + 1),
       part: (node && node.name) || record.key || '',
       time: stamp(record.created),
       text: record.text,
+      drawing,
+      // Large over the stage (`composerCard`); the row under it does not open.
+      onDrawing: stop(() => set({ shownDrawing: drawing })),
       says,
       style: 'padding:10px 12px;background:var(--card-bg);border:1px solid ' + (s.activePin === record.id ? 'var(--accent-line)' : 'var(--line)') + ';border-radius:8px;cursor:pointer;' + (resolved ? 'opacity:.62' : ''),
       // Only the rail draws a resolved badge: the canvas draws no pin for a

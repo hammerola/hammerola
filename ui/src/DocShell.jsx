@@ -57,9 +57,12 @@ import { dropStaleFocus, feedView } from './feedview.js';
 import { filesOn, primitivesOn } from './features.js';
 import { buildKey, buildPath, PAGE, pageVariant } from './hub.js';
 import { BOM_TYPE } from './kicadbom.js';
+import { CLIP_TYPE } from './clip.js';
 import { btn, TOAST_MS, toastStyle } from './panelstyle.js';
+import { FIRST_PEN } from './sketch.js';
 import { css, FONTS, NARROW, PAGE_BG, PAGE_FG, SANS } from './style.jsx';
 import { BAR_LAYER, DOC_LAYER, documentRows, quietBtn, savePng, toolBar } from './viewlist.jsx';
+import { escapeTaken } from './viewport/holdkey.js';
 
 /** What a build with no model says it is, in meta.json's `kind`. The hub
  *  spells it `render.DOCUMENTS_KIND` (tests/test_documents.py compares). */
@@ -104,13 +107,14 @@ const BAR = `${BAR_LAYER}18`;
  * service over a KiCad schematic or board whose view hands `tools.insets`
  * (KicadView.jsx) and lit while its mode is on. `split` and `onSplit` are
  * Split's, BuildPage's: lit while the second view is open, out of service with
- * no door. A narrow window keeps the list, Fit, Split and Settings. AR, which only the model's page has, is not drawn
+ * no door. While the draft's drawing is on screen (`drawn`), Fit, Measure,
+ * Insets and Comment are out of service. A narrow window keeps the list, Fit, Split and Settings. AR, which only the model's page has, is not drawn
  * here. `onRename(doc)`, with the token, puts a pencil
  * before each row's name (`documentRows`). Pure.
  */
 export function docBar({
   meta, doc, base, onPick, viewsOpen, onToggle, narrow, viewer, readOnly, tools, tool, onComment, onMeasure, onRename,
-  split, onSplit,
+  split, onSplit, drawn,
 }) {
   const measure = (tools && tools.measure) || null;
   return {
@@ -119,11 +123,11 @@ export function docBar({
     docHref: doc.type === BOM_TYPE ? null : docUrl(base, doc),
     showTools: !narrow,
     tMeasure: measure ? onMeasure : undefined,
-    measureBtnStyle: btn(Boolean(measure && measure.on), false, !measure),
+    measureBtnStyle: btn(Boolean(measure && measure.on), false, !measure || drawn),
     tInsets: tools && tools.insets ? tools.insets.toggle : undefined,
-    insetsBtnStyle: btn(Boolean(tools && tools.insets && tools.insets.on), false, !(tools && tools.insets)),
+    insetsBtnStyle: btn(Boolean(tools && tools.insets && tools.insets.on), false, !(tools && tools.insets) || drawn),
     tComment: readOnly ? undefined : onComment,
-    commentBtnStyle: btn(tool === 'comment', viewer, !readOnly && !COMMENTABLE.has(doc.type), readOnly),
+    commentBtnStyle: btn(tool === 'comment', viewer, !readOnly && (drawn || !COMMENTABLE.has(doc.type)), readOnly),
     commentTitle: readOnly ? READ_ONLY : 'Comment',
     proposalBtnStyle: btn(false, viewer || !primitivesOn(), true),
     settingsBtnStyle: btn(false, false, true),
@@ -131,7 +135,7 @@ export function docBar({
     splitBtnStyle: btn(!!split, false, !onSplit),
     splitTitle: split ? 'two views side by side — click for one' : 'open a second view beside this one',
     fitView: tools && tools.fit ? () => tools.fit() : undefined,
-    fitBtnStyle: quietBtn(!(tools && tools.fit)),
+    fitBtnStyle: quietBtn(drawn || !(tools && tools.fit)),
     // No toast for it: a frame that is not there saves nothing.
     grabFrame: tools ? () => tools.frame().then((blob) => blob && savePng(blob, meta))
       .catch((error) => console.warn('frame', error)) : undefined,
@@ -163,7 +167,8 @@ export function DocPage({
   const doc = pickDocument(meta.documents, active);
   const renameDoc = onRename && ((one) => onRename({ kind: 'document', id: one.id, name: one.name }));
   const bar = docBar({ meta, doc, base, onPick, viewsOpen, onToggle, narrow, viewer, readOnly, tools, tool, onComment, onMeasure,
-    onRename: renameDoc, split, onSplit });
+    onRename: renameDoc, split, onSplit, drawn: !!(comments && comments.drawLayer && comments.drawLayer.drawing) });
+  const strip = !!(comments && comments.stripOn);
   return (
     <div onClick={onClose} style={{ ...css(SHELL), ...FONTS }}>
       <div style={css(BODY)}>
@@ -176,7 +181,7 @@ export function DocPage({
           <div style={css(BAR)}>
             {toolBar(bar)}
           </div>
-          <div style={css(toastStyle(!!toast))}>{toast}</div>
+          <div style={css(toastStyle(!!toast, doc.type === CLIP_TYPE, strip))}>{toast}</div>
         </div>
         {comments && commentRail(comments)}
       </div>
@@ -205,7 +210,7 @@ export default class DocShell extends React.Component {
       // found no place for (`docFocus`, `docLost`, feedview.js); and what the
       // toast says.
       feed: [], activePin: null, composer: null, sending: false, rail: false, tool: null,
-      docFocus: null, docLost: {}, toast: null,
+      docFocus: null, docLost: {}, toast: null, shownDrawing: null, pen: FIRST_PEN,
     };
     // The composer's textarea, focused when the composer opens.
     this.compBox = React.createRef();
@@ -330,7 +335,7 @@ export default class DocShell extends React.Component {
    *  header's menus with the click reaching the page (`onClose`). */
   toggleComment() {
     const arming = this.state.tool !== 'comment';
-    this.setState({ tool: arming ? 'comment' : null, viewsOpen: false });
+    this.setState({ tool: arming ? 'comment' : null, viewsOpen: false, pen: FIRST_PEN });
     if (arming) this.toast(COMMENTABLE.get(this.docOnScreen().type));
   }
 
@@ -352,7 +357,7 @@ export default class DocShell extends React.Component {
    *  on the document on screen, as the model's page takes an Escape that
    *  closed something, so the design under it keeps its selection. */
   key(event) {
-    if (event.key !== 'Escape' || this.state.tool === null) return;
+    if (event.key !== 'Escape' || this.state.tool === null || escapeTaken()) return;
     if (COMMENTABLE.has(this.docOnScreen().type)) event.preventDefault();
     this.setState({ tool: null });
   }
@@ -366,7 +371,7 @@ export default class DocShell extends React.Component {
     const s = this.state;
     const stop = (fn) => (e) => { e.stopPropagation(); fn(e); };
     const set = (patch) => this.set(patch);
-    const setState = (patch) => this.setState(patch);
+    const setState = (patch, done) => this.setState(patch, done);
     const { threads, openCount } = feedView(s, {
       meta: this.props.meta, catalogue: null, stop, node: () => null, set,
       resolveComment: (id) => this.resolveComment(id), readOnly: !!this.props.readOnly,
@@ -382,7 +387,7 @@ export default class DocShell extends React.Component {
         set, setState,
       }),
       ...composerView(s, {
-        viewer: this.viewer(), docOpen: this.docOnScreen(), tools: s.tools, stop, set, setState,
+        viewer: this.viewer(), docOpen: this.docOnScreen(), tools: s.tools, box: this.compBox, stop, set, setState,
         toast: (said) => this.toast(said),
         sendComment: () => this.sendComment(),
       }),

@@ -18,13 +18,14 @@
  * every panel shares. `tab` comes from ui/src/panelstyle.js.
  */
 import { format, fresh, viewParam } from './address.js';
-import { railView } from './comments.jsx';
+import { drawingHere, railView } from './comments.jsx';
 import { COMMENTABLE, docUrl } from './DocumentView.jsx';
 import { PAGE, buildPath, mb, shortId, viewBytes } from './hub.js';
 import { primitivesOn } from './features.js';
 import { GUEST_OFF_HINT, READ_ONLY } from './access.js';
 import { BOM_TYPE } from './kicadbom.js';
 import { BLANK_BOX, ELLIPSIS, INK, ON_ACCENT, btn, menuRow, tab } from './panelstyle.js';
+import { FIRST_PEN } from './sketch.js';
 import { writeHoverHighlight, writePerspective, writeRetina, writeStudio } from './store.js';
 import { MONO, SANS } from './style.jsx';
 import { BAR_LAYER, DOC_LAYER, documentRows, quietBtn, settingsView } from './viewlist.jsx';
@@ -61,7 +62,7 @@ export function chromeView(s, props, deps) {
   const armed = toolsOff() && s.tool !== 'cut' ? null : s.tool;
 
   const setTool = (t) => () => {
-    set({ tool: s.tool === t ? null : t, viewsOpen: false, menu: null });
+    set({ tool: s.tool === t ? null : t, viewsOpen: false, menu: null, ...(t === 'comment' && { pen: FIRST_PEN }) });
     shutHeader();
     if (t === 'comment' && s.tool !== 'comment') {
       toast(docCommentable ? COMMENTABLE.get(docOpen.type) : 'Click a spot on the model to pin the task');
@@ -139,6 +140,10 @@ export function chromeView(s, props, deps) {
   // The model's canvas is covered, by a document or by the Render button's
   // picture of it: what acts on it is out of service.
   const covered = !!docOpen || s.picture;
+  // The draft's drawing is on screen, a still over the view: what would act on
+  // the view under it is out of service, as under the picture. Over a
+  // comparison's scene there is no drawing.
+  const drawn = !toolsOff() && !!drawingHere(s.composer, docOpen, s.view);
   // Why a model view on screen cannot be rendered, for the button's title. The
   // tracer draws with WebGPU and cuts nothing, so a section would be gone from
   // the picture.
@@ -387,14 +392,14 @@ export function chromeView(s, props, deps) {
     // exclusion that row sits inside.
     // Over a KiCad board, the board's own measure mode (`docMeasure`).
     tMeasure: docMeasure ? measureDoc : setTool('measure'),
-    measureBtnStyle: docOpen ? btn(!!docMeasure && docMeasure.on, false, !docMeasure)
-      : btn(s.tool === 'measure', false, toolsOff() || s.picture),
+    measureBtnStyle: docOpen ? btn(!!docMeasure && docMeasure.on, false, !docMeasure || drawn)
+      : btn(s.tool === 'measure', false, toolsOff() || s.picture || drawn),
     // Not one of `s.tool` either: the design's own inset mode, which its `I`
     // flips as well, lit while it is on (`docInsets`).
     tInsets: docInsets ? docInsets.toggle : undefined,
-    insetsBtnStyle: btn(!!docInsets && docInsets.on, false, !docInsets),
+    insetsBtnStyle: btn(!!docInsets && docInsets.on, false, !docInsets || drawn),
     tComment: readOnly ? undefined : setTool('comment'),
-    commentBtnStyle: btn(s.tool === 'comment', viewer, !readOnly && (toolsOff() || s.picture || (!!docOpen && !docCommentable)), readOnly),
+    commentBtnStyle: btn(s.tool === 'comment', viewer, !readOnly && (toolsOff() || s.picture || drawn || (!!docOpen && !docCommentable)), readOnly),
     commentTitle: readOnly ? READ_ONLY : 'Comment',
     // Not one of `s.tool`: the two buttons above arm a canvas gesture, this
     // one drops a menu of primitives and arms nothing. The bodies it adds can be
@@ -427,7 +432,7 @@ export function chromeView(s, props, deps) {
       setState({ opsOpen: !s.opsOpen, viewsOpen: false, settingsOpen: false, menu: null });
       shutHeader();
     }),
-    proposalBtnStyle: btn(s.opsOpen, viewer || !primitivesOn(), !readOnly && covered, readOnly),
+    proposalBtnStyle: btn(s.opsOpen, viewer || !primitivesOn(), !readOnly && (covered || drawn), readOnly),
     proposalTitle: readOnly ? READ_ONLY : 'Add primitive',
     // The card, drawn like the view switcher's: upwards from the button, no
     // `z-index` (the toolbar is its own stacking context), and no sheet on a
@@ -502,13 +507,13 @@ export function chromeView(s, props, deps) {
     // not (`docBar` in DocShell.jsx). Under the picture of Render there is
     // nothing of either to act on.
     fitView: docFit ? () => s.docTools.fit() : docOpen ? undefined : () => fitView(),
-    fitBtnStyle: quietBtn(s.picture || (!!docOpen && !docFit)),
+    fitBtnStyle: quietBtn(s.picture || drawn || (!!docOpen && !docFit)),
     grabFrame: docOpen ? (s.docTools ? () => saveFrame(s.docTools.frame()) : undefined) : () => saveFrame(),
     frameBtnStyle: quietBtn(s.picture || (!!docOpen && !s.docTools)),
     // RENDER, a picture of the model laid over it (RenderPicture.jsx): lit
     // while the picture is there, when a press takes it away again.
     tRender: s.picture ? () => setState({ picture: false }) : renderWhy ? undefined : () => openPicture(),
-    renderBtnStyle: btn(s.picture, false, !studioReady, !!renderWhy),
+    renderBtnStyle: btn(s.picture, false, !studioReady || drawn, !!renderWhy),
     renderTitle: renderWhy,
     // OFF `armed` AND NOT OFF `s.tool`, so the strip stops instructing the
     // reader to click a model that will not answer: a tool armed before a

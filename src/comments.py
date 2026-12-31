@@ -7,6 +7,7 @@ reads over the HTTP API under the same role. Layout (SPEC 7A.3):
     <data>/comments/<pid>/<id>.json          the comment
     <data>/comments/<pid>/<id>.<ext>         the photo, if one came with it
     <data>/comments/<pid>/<id>.shot.<ext>    the viewer's own render of the frame
+    <data>/comments/<pid>/<id>.drawing.<ext> what the person drew over that frame
 
 Deliberately outside the build directory (SPEC 7A.3): build directories are
 public while guest view is on and cached `immutable`, while this queue is not public (SPEC 7A.2); and a
@@ -65,6 +66,8 @@ COMMENT_ID = re.compile(r"\A[0-9a-f]{32}\Z")
 # Attachment kinds and the URL suffix each is served under.
 PHOTO_KIND = "photo"
 SHOT_KIND = "shot"
+DRAWING_KIND = "drawing"
+ATTACHMENT_KINDS = (PHOTO_KIND, SHOT_KIND, DRAWING_KIND)
 
 # Magic bytes -> extension. The three formats a browser can produce from a file
 # picker and a canvas, and nothing else. Checked in this order; WebP needs the
@@ -86,7 +89,8 @@ MAX_VECTOR_LEN = 4
 # solid `part` names; "sheet" and "board", the millimetres of a schematic's sheet
 # or of a board; "text", a markdown document, where the anchor is `quote`; "clip",
 # the pixels of an assembly clip's picture, y down, at `moment`, where `area` is
-# the point `[x, y, 0, 0]` and `part` the path of the part under it, if any.
+# the point `[x, y, 0, 0]`, absent for a drawing beside the picture, and `part`
+# the path of the part under it, if any.
 FRAMES = ("part", "sheet", "board", "text", "clip")
 
 
@@ -336,7 +340,7 @@ class CommentStore:
         return None if path is None else _read_record(path)
 
     def attachment(self, cid: str, kind: str) -> Path | None:
-        """The path the record NAMES for this comment's photo or render.
+        """The path the record NAMES for this comment's attachment of `kind`.
 
         A name, not a verdict about the file: the caller opens it with
         O_NOFOLLOW and fstats the handle (`app._serve_attachment`), which checks
@@ -413,8 +417,7 @@ class CommentStore:
             "quote": payload["quote"],
             "moment": payload["moment"],
             "text": payload["text"],
-            PHOTO_KIND: None,
-            SHOT_KIND: None,
+            **dict.fromkeys(ATTACHMENT_KINDS),
             "status": "open",
             "created": utcnow_iso(),
             "resolved": None,
@@ -504,7 +507,7 @@ class CommentStore:
 
 
 def _attachment_name(cid: str, kind: str, extension: str) -> str:
-    """`<id>.jpg` for the photo, `<id>.shot.png` for the viewer's render."""
+    """`<id>.jpg` for the photo, `<id>.<kind>.<ext>` for the other kinds."""
     if kind == PHOTO_KIND:
         return f"{cid}.{extension}"
     return f"{cid}.{kind}.{extension}"
@@ -517,7 +520,7 @@ def _safe_attachment_name(name: str, cid: str) -> bool:
     head, _, extension = name.rpartition(".")
     if extension not in {"jpg", "png", "webp"}:
         return False
-    return head in (cid, f"{cid}.{SHOT_KIND}")
+    return head == cid or head in {f"{cid}.{kind}" for kind in ATTACHMENT_KINDS}
 
 
 def _read_record(path: Path) -> dict | None:

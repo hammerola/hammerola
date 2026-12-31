@@ -310,7 +310,7 @@ class Hub:
 
     # -- comments (SPEC 7A) ------------------------------------------------
     def post_comment(self, pid, commit, payload=NOTHING, photo=None, shot=None,
-                     headers=None, body=None, content_type=None, token=TOKEN):
+                     drawing=None, headers=None, body=None, content_type=None, token=TOKEN):
         """POST a comment. The token goes with it (SPEC 7A.2, step 0).
 
         `token=None` omits the header, which is what the tests about the door
@@ -329,6 +329,8 @@ class Hub:
                 files["photo"] = photo
             if shot is not None:
                 files["shot"] = shot
+            if drawing is not None:
+                files["drawing"] = drawing
             body, content_type = multipart_body(fields, files)
         sent = {"Content-Type": content_type} if content_type else {}
         if token is not None:

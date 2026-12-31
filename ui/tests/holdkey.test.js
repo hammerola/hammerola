@@ -141,6 +141,16 @@ describe('installHoldKey', () => {
     expect(hold).not.toHaveBeenCalled()
   })
 
+  it('leaves an Escape to a text or a picture that closes itself on it', () => {
+    const open = document.body.appendChild(document.createElement('input'))
+    open.setAttribute('data-escape', '')
+    key('keydown', { code: 'Escape', key: 'Escape' })
+    expect(escape).not.toHaveBeenCalled()
+    open.remove()
+    key('keydown', { code: 'Escape', key: 'Escape' })
+    expect(escape).toHaveBeenCalledTimes(1)
+  })
+
   it('treats auto-repeat as the same press, not as a second one', () => {
     key('keydown')
     key('keydown', { repeat: true })
