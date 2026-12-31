@@ -869,7 +869,7 @@
   build's model in an `<hmr-viewport posed>` of its own, with its labels, the
   strip under the picture and the marks of the comments on its frames
 - `ui/src/clipvideo.js` — that clip as an MP4, saved by the «Video» button of its
-  strip: the frames the page draws at the clip's own size and the reader's music,
+  strip: the frames the page draws at the clip's own size and the clip's music,
   encoded by the browser (WebCodecs) and put in the file by `mediabunny`; a vite
   build of its own (`ui/vite.apart.config.mjs`) into
   `static/_v/hammerola-clipvideo.js`

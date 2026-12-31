@@ -94,6 +94,7 @@ def test_an_empty_clip_takes_the_defaults():
     read = clip.read_clip(json.dumps({"shots": [{"seconds": 2, "camera": [key()],
                                                  "labels": [{"part": "board", "text": "PCB"}]}]}))
     assert (read["view"], read["size"], read["fps"]) == ("assembled", (1080, 1920), 30)
+    assert read["music"] is None
     assert read["shots"][0]["blur"] == 0
     assert read["shots"][0]["labels"][0]["at"] == (0, 2)
 

@@ -46,9 +46,8 @@
 // of it at the clip's own size, as an MP4 the browser encodes (clipvideo.js). A
 // browser that cannot encode one has no button.
 //
-// THE MUSIC is a file of the reader's own, read by the browser and sent nowhere:
-// it plays with the clip from its first second, goes into the video, and is gone
-// with the page. Its button is there where the video can carry sound.
+// THE MUSIC is the file of the build the clip names, listed in `documents` beside
+// it: it plays from the clip's first second to its last and goes into the video.
 
 import React from 'react';
 
@@ -57,7 +56,7 @@ import {
   readScene, rounded, standing, timesOf, viewOfClip,
 } from './clip.js';
 import { ERROR, MODEL, PROGRESS, UP_EVENTS, VIEWPORT_TAG } from './events.js';
-import { DRAFT_MARK } from './KicadView.jsx';
+import { DRAFT_MARK, fileUrl } from './KicadView.jsx';
 import { fetchBody, loadBar } from './loadbar.jsx';
 import { OFF } from './panelstyle.js';
 import { css, MONO } from './style.jsx';
@@ -130,21 +129,14 @@ const point = (at, size, active) => `${centred(at, size, POINT_PX)};pointer-even
 const time = (characters) => `flex:none;width:${characters}ch;text-align:right;white-space:nowrap;`
   + `font:400 11.5px ${MONO}`;
 
-const BUTTONS = 'display:flex;gap:14px;margin-left:auto;min-width:0';
-const BUTTON = `flex:none;display:flex;align-items:center;gap:5px;padding:8px 0;cursor:pointer;font:400 11.5px ${MONO}`;
 // As wide with the per cent as with the word: the slider beside it stays put.
-const SAVE = `${BUTTON};width:58px`;
-// A long name is cut before the buttons need a line of their own on a phone.
-const MUSIC = `${BUTTON};max-width:min(180px,100cqw - 260px)`;
-const CUT_SHORT = 'min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+const SAVE = 'flex:none;display:flex;align-items:center;gap:5px;width:58px;margin-left:auto;padding:8px 0;'
+  + `cursor:pointer;font:400 11.5px ${MONO}`;
 
-const icon = (path) => (
-  <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style={css('flex:none')}><path d={path} /></svg>
-);
+const icon = (path) => <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d={path} /></svg>;
 const PLAY_ICON = icon('M4 2l10 6-10 6z');
 const PAUSE_ICON = icon('M3.5 2h3v12h-3zM9.5 2h3v12h-3z');
 const SAVE_ICON = icon('M7 1.5h2v6.2l2.6-2.6L13 6.5l-5 5-5-5 1.4-1.4L7 7.7zM2 13h12v1.5H2z');
-const MUSIC_ICON = icon('M6 2.5L14 1v9.6a2.4 2.1 0 1 1-1.5-1.95V4.6L7.5 5.55v6.85A2.4 2.1 0 1 1 6 10.45z');
 const STOP_ICON = icon('M4.4 3L8 6.6 11.6 3 13 4.4 9.4 8l3.6 3.6-1.4 1.4L8 9.4 4.4 13 3 11.6 6.6 8 3 4.4z');
 
 // The face Blender draws the labels in, then the ones other systems have in its
@@ -207,17 +199,13 @@ export default class ClipView extends React.Component {
     // `clip`: the file, read, once its view is found; `load`: what the viewport
     // has told of the model's file, null once the model stands; `at`: the
     // moment under the slider, in seconds of the clip; `savable`: this browser
-    // can make a video, `sounding`: with sound; `saving`: the share of the video
-    // made, null without one; `music`: `{ name, buffer }`, the file's name and
-    // its sound, undefined while it is read and null where the browser cannot.
+    // can make a video; `saving`: the share of the video made, null without one.
     this.state = {
-      clip: null, error: '', load: null, ready: false, at: 0, playing: false, savable: false, sounding: false,
-      saving: null, music: null,
+      clip: null, error: '', load: null, ready: false, at: 0, playing: false, savable: false, saving: null,
     };
     this.shell = React.createRef();
     this.host = React.createRef();
     this.sheet = React.createRef();
-    this.picker = React.createRef();
     // The model as clip.js reads it, once it stands, the nodes any shot moves,
     // and the height of the ground in each shot: under the lowest point of it.
     this.scene = null;
@@ -232,7 +220,9 @@ export default class ClipView extends React.Component {
     // Whether the video being made is to go on: Stop clears it. That one is being
     // made at all is `state.saving`.
     this.making = false;
-    // What the music plays through, and the node playing it, null in silence.
+    // The clip's music, an AudioBuffer, null of a clip without one; what it plays
+    // through, and the node playing it, null in silence.
+    this.music = null;
     this.audio = null;
     this.tune = null;
     // The page's focus last put on screen, and the ids last told lost.
@@ -245,20 +235,6 @@ export default class ClipView extends React.Component {
     this.toggleSave = () => {
       if (this.state.saving === null) this.save();
       else this.making = false;
-    };
-    this.toggleMusic = () => {
-      if (!this.state.music) {
-        this.picker.current.click();
-        return;
-      }
-      this.hush();
-      this.setState({ music: null });
-    };
-    this.onPicked = (event) => {
-      const [file] = event.target.files;
-      // Or the same file picked again would be no change.
-      event.target.value = '';
-      if (file) this.loadMusic(file);
     };
     this.onSlider = (event) => this.seek(Number(event.target.value));
     // The viewport's events stop here: the page listens for its own on the window.
@@ -314,10 +290,21 @@ export default class ClipView extends React.Component {
     try {
       const clip = readClip(text);
       viewOfClip(clip, views || []);
-      this.setState({ clip });
+      if (clip.music) this.music = await this.readMusic(clip.music);
+      if (!this.gone) this.setState({ clip });
     } catch (error) {
       this.refuse(`${doc.file}: ${error.message}`);
     }
+  }
+
+  /** The sound of `file`, a path of the build as the clip names it. */
+  async readMusic(file) {
+    const sound = await fetchBody(fileUrl(this.props.base, file), () => {})
+      .catch((error) => { throw new Error(`the music '${file}' did not load: ${error.message}`); });
+    // A context of its own to decode in: the one that plays is made at a press of
+    // Play, before which a browser lets no page sound.
+    return new OfflineAudioContext(1, 1, 48000).decodeAudioData(sound)
+      .catch(() => { throw new Error(`the browser cannot read the music '${file}'`); });
   }
 
   /** `error` in place of the picture, for good: the viewport goes with it. */
@@ -348,9 +335,8 @@ export default class ClipView extends React.Component {
     this.props.onTools({ frame: (draft) => this.picture(draft) });
     this.props.onReady();
     this.video = await import('./clipvideo.js');
-    const savable = await this.video.canMakeVideo(clip.size);
-    const sounding = savable && await this.video.canMakeSound();
-    if (!this.gone) this.setState({ savable, sounding });
+    const savable = await this.video.canMakeVideo(clip.size, this.music !== null);
+    if (!this.gone) this.setState({ savable });
   }
 
   /** The frame of the moment under the slider, drawn: the model and its labels. */
@@ -437,8 +423,7 @@ export default class ClipView extends React.Component {
     this.setState({ saving: 0 });
     this.host.current.setState({ density: VIDEO_DENSITY });
     try {
-      const { music } = this.state;
-      const video = await this.video.makeVideo(context.canvas, fps, moments.length, music && music.buffer, (frame) => {
+      const video = await this.video.makeVideo(context.canvas, fps, moments.length, this.music, (frame) => {
         if (this.gone || !this.making) return false;
         this.go(moments[frame]);
         this.draw();
@@ -455,27 +440,15 @@ export default class ClipView extends React.Component {
     }
   }
 
-  /** `file` as the clip's music, heard at once while the clip plays. */
-  async loadMusic(file) {
-    this.audio = this.audio || new AudioContext();
-    const picked = { name: file.name, buffer: undefined };
-    this.setState({ music: picked });
-    const buffer = await file.arrayBuffer().then((bytes) => this.audio.decodeAudioData(bytes)).catch(() => null);
-    // Removed meanwhile.
-    if (this.gone || this.state.music !== picked) return;
-    this.setState({ music: { ...picked, buffer } }, () => {
-      if (this.started !== null) this.sound();
-    });
-  }
-
   /** The music on from the moment under the slider, to the clip's end at most. */
   sound() {
     this.hush();
-    const { music } = this.state;
-    if (!music || !music.buffer) return;
+    if (!this.music) return;
+    this.audio = this.audio || new AudioContext();
+    // Safari on a phone interrupts it when the reader leaves the page, and leaves it so.
     this.audio.resume();
     this.tune = this.audio.createBufferSource();
-    this.tune.buffer = music.buffer;
+    this.tune.buffer = this.music;
     this.tune.connect(this.audio.destination);
     this.tune.start(0, this.at, this.end() - this.at);
   }
@@ -618,7 +591,7 @@ export default class ClipView extends React.Component {
     );
   }
 
-  player({ clip, load, ready, at, playing, savable, sounding, saving, music }) {
+  player({ clip, load, ready, at, playing, savable, saving }) {
     const times = timesOf(clip);
     const end = times.at(-1);
     const total = end.toFixed(1);
@@ -630,8 +603,6 @@ export default class ClipView extends React.Component {
       const [its, when] = frameAt(clip, one.moment.at);
       return its === shot && when === t;
     });
-    // Out of service while a video is made.
-    const still = (style) => css(saving === null ? style : `${style};${OFF}`);
     return (
       <>
         <style>{STRIP_CSS}</style>
@@ -657,7 +628,8 @@ export default class ClipView extends React.Component {
           </div>
         </div>
         <div style={css(ready ? STRIP : `${STRIP};${OFF}`)}>
-          <div onClick={this.togglePlay} title={playing ? 'Pause' : 'Play'} style={still(PLAY)}>
+          <div onClick={this.togglePlay} title={playing ? 'Pause' : 'Play'}
+               style={css(saving === null ? PLAY : `${PLAY};${OFF}`)}>
             {playing ? PAUSE_ICON : PLAY_ICON}
           </div>
           <div className={TRACK_CLASS}>
@@ -674,26 +646,13 @@ export default class ClipView extends React.Component {
             ))}
           </div>
           <div style={css(time(2 * total.length + 5))}>{`${at.toFixed(1)} / ${total} s`}</div>
-          <div style={css(BUTTONS)}>
-            {sounding && (
-              <div onClick={this.toggleMusic} style={still(MUSIC)}
-                   title={music ? `Remove the music, ${music.name}` : 'Add music, a file from this computer'}>
-                {music ? STOP_ICON : MUSIC_ICON}
-                {music && music.buffer === null
-                  ? <span style={css(`${CUT_SHORT};color:var(--danger)`)}>Cannot read {music.name}</span>
-                  : <span style={css(CUT_SHORT)}>{music ? music.name : 'Music'}</span>}
-                <input ref={this.picker} type="file" accept="audio/*" onChange={this.onPicked}
-                       onClick={(event) => event.stopPropagation()} style={css('display:none')} />
-              </div>
-            )}
-            {savable && (
-              <div onClick={this.toggleSave} style={css(music && music.buffer === undefined ? `${SAVE};${OFF}` : SAVE)}
-                   title={saving === null ? `Download the video, MP4 ${clip.size.join('×')}` : 'Stop'}>
-                {saving === null ? SAVE_ICON : STOP_ICON}
-                {saving === null ? 'Video' : `${Math.floor(100 * saving)} %`}
-              </div>
-            )}
-          </div>
+          {savable && (
+            <div onClick={this.toggleSave} style={css(SAVE)}
+                 title={saving === null ? `Download the video, MP4 ${clip.size.join('×')}` : 'Stop'}>
+              {saving === null ? SAVE_ICON : STOP_ICON}
+              {saving === null ? 'Video' : `${Math.floor(100 * saving)} %`}
+            </div>
+          )}
         </div>
       </>
     );

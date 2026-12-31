@@ -1,5 +1,5 @@
 // The MP4 of an assembly clip, made by the browser itself: WebCodecs encodes the
-// frames ClipView.jsx paints and the reader's music, mediabunny puts them in the
+// frames ClipView.jsx paints and the clip's music, mediabunny puts them in the
 // file.
 
 import {
@@ -19,12 +19,12 @@ const encoding = () => ({ codec: CODEC, quality: new Quality('high') });
 const soundCodec = () => getFirstEncodableAudioCodec(SOUND_CODECS,
   { numberOfChannels: CHANNELS, sampleRate: RATE, quality: new Quality('high') });
 
-/** Whether this browser can make the file at `size`: WebCodecs is there on https
- *  and on localhost alone, and a browser may have no H.264 encoder. */
-export const canMakeVideo = ([width, height]) => canEncodeVideo(CODEC, { width, height, quality: encoding().quality });
-
-/** Whether the file can carry sound: a browser may have no audio encoder. */
-export const canMakeSound = async () => await soundCodec() !== null;
+/** Whether this browser can make the file at `size`, with sound where `music` is
+ *  one: WebCodecs is there on https and on localhost alone, and a browser may have
+ *  no H.264 encoder, or none for sound. */
+export const canMakeVideo = async ([width, height], music) => (
+  await canEncodeVideo(CODEC, { width, height, quality: encoding().quality })
+  && (!music || await soundCodec() !== null));
 
 /** The first `seconds` of `music`, an AudioBuffer of any rate and any channels, as
  *  the encoder takes it; silence past its end. */
