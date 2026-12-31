@@ -57,6 +57,7 @@
 
 import React from 'react';
 
+import { isNarrow } from './address.js';
 import { CLICK_SLOP } from './BoardView3D.jsx';
 import {
   boardArea, canvasBox, centredOn, fitView, HOLE_RING, layerNote, layersOf, loadGerberRenderer, panBy, readZip,
@@ -68,7 +69,7 @@ import {
   ELLIPSIS, eyeDot, eyeOuter, FILL, LAYER_LIST, LAYER_NAME, LAYER_PANEL, LAYER_PANEL_BODY,
   LAYER_PANEL_HEAD, LAYER_PILL, LAYER_PILLS, layerRow, SLOT_24, SWATCH, TAB_ON,
 } from './panelstyle.js';
-import { css, MONO } from './style.jsx';
+import { css, MONO, NARROW } from './style.jsx';
 
 // The canvas goes into HOLDER, which React renders empty and so never touches.
 const SHELL = 'position:relative;width:100%;height:100%;overflow:hidden;background:var(--gerber-bg)';
@@ -361,7 +362,7 @@ export default class GerberView extends React.Component {
     // layers being read.
     // `band`: the two canvas points of the area being drawn in comment mode.
     this.state = {
-      layers: null, failed: {}, shown: {}, side: 'top', open: true, error: '', received: 0, got: false, band: null,
+      layers: null, failed: {}, shown: {}, side: 'top', open: !isNarrow(NARROW), error: '', received: 0, got: false, band: null,
     };
     this.host = null;
     this.stage = null;

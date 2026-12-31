@@ -41,12 +41,13 @@
 
 import React from 'react';
 
+import { isNarrow } from './address.js';
 import { SELECTION_EVENT } from './KicadView.jsx';
 import {
   ELLIPSIS, eyeDot, eyeOuter, FILL, LAYER_LIST, LAYER_NAME, LAYER_PANEL, LAYER_PANEL_BODY, LAYER_PANEL_HEAD,
   LAYER_PILL, LAYER_PILLS, layerRow, SLOT_24, SWATCH,
 } from './panelstyle.js';
-import { css, MONO } from './style.jsx';
+import { css, MONO, NARROW } from './style.jsx';
 
 /** What an element reports after each `setPcb…` and `applyPcbLayerPreset`. */
 export const VIEW_STATE_EVENT = 'ecad-viewer:view-state-change';
@@ -115,7 +116,7 @@ export const CHEVRON = (open) => (
 export default class PcbPanel extends React.Component {
   constructor(props) {
     super(props);
-    this.state = { open: true, layers: [], zones: ZONE_OPACITY, net: null };
+    this.state = { open: !isNarrow(NARROW), layers: [], zones: ZONE_OPACITY, net: null };
     this.element = null;
     this.read = () => this.readBack();
     this.onSelect = (event) => this.light(selectedNet(event.detail));
