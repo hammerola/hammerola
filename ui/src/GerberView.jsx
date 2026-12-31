@@ -49,7 +49,7 @@
 //   url      the zip, fetched on mount
 //   bytes    its size in bytes, what the bar under `Loading…` fills to
 //            (loadbar.jsx)
-//   onTools  told `{ fit, frame, face, place }` once the layers are drawn
+//   onTools  told `{ fit, frame, face, areas }` once the layers are drawn
 //            (DocumentView.jsx)
 //   onReady  told once the zip has come in or failed to (DocumentView.jsx)
 //   doc      the document the zip is, which a comment's place names
@@ -378,7 +378,7 @@ export default class GerberView extends React.Component {
       fit: () => this.stage.fit(),
       frame: () => this.frame(),
       face: () => this.stage.canvas,
-      place: ({ box }) => this.place(box),
+      areas: () => this.areas(),
     };
     // What the stage tells this view (`Stage`). The marks are moved inside the
     // animation frame that drew the canvas: left to React's scheduler they move
@@ -436,21 +436,26 @@ export default class GerberView extends React.Component {
     return new Promise((resolve) => out.toBlob(resolve, 'image/png'));
   }
 
-  /** The place of a comment drawn as a stroke: the area of its `box`, client
-   *  pixels, as an area dragged over it is. */
-  place(box) {
-    const { stage } = this;
-    const at = stage.canvas.getBoundingClientRect();
-    this.area(boardArea(stage.view, [box.left - at.left, box.top - at.top], [box.right - at.left, box.bottom - at.top],
-      stage.width, stage.height, flipOf(stage.side)));
+  /** What turns a box on the canvas, CSS pixels, into the place of a comment on
+   *  the board as it stands now, whatever moves it afterwards. */
+  areas() {
+    const { view, width, height, side } = this.stage;
+    const place = this.placeOn();
+    return ({ left, top, right, bottom }) => (
+      place(boardArea(view, [left, top], [right, bottom], width, height, flipOf(side))));
   }
 
-  /** An area drawn in comment mode, handed to the page with what was on
-   *  screen. */
+  /** What makes an area the place of a comment: with it, what is on screen now. */
+  placeOn() {
+    const { layers, shown, failed, side } = this.state;
+    const layer = layerNote(layers || [], shown, failed, side);
+    return (area) => ({ frame: 'board', area, layer });
+  }
+
+  /** An area drawn in comment mode, handed to the page. */
   area(area) {
     const { comment, doc } = this.props;
-    const { layers, shown, failed, side } = this.state;
-    if (comment && doc) comment.onArea(doc, { frame: 'board', area, layer: layerNote(layers || [], shown, failed, side) });
+    if (comment && doc) comment.onArea(doc, this.placeOn()(area));
   }
 
   /** The stage in line with `comment`: comment mode and its cursor while the

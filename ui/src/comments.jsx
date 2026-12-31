@@ -37,7 +37,7 @@ import { btn, FAINT_CLICK, FILL, HEAD_SANS, IDLE, LOCKED, META_MONO_ONE_LINE, ON
 import {
   shrink, SHOT_MAX_SIDE, SHOT_QUALITY, PHOTO_MAX_SIDE, PHOTO_QUALITY,
 } from './shrink.js';
-import { clear, DRAW_TOOLS, FIRST_PEN, inkOf, INKS, undo } from './sketch.js';
+import { clear, DRAW_TOOLS, drawnBox, FIRST_PEN, inkOf, INKS, undo } from './sketch.js';
 import { css, MONO, SANS } from './style.jsx';
 import { FLOAT_BAR, quietBtn, stripLayer } from './viewlist.jsx';
 
@@ -131,6 +131,48 @@ export function docDraft(doc, place, composer) {
     text: composer ? composer.text : '', photo: composer ? composer.photo : null,
     drawing: composer ? composer.drawing : null,
   };
+}
+
+/** Is the Comment mode on: its tool in hand, or a draft standing that was begun
+ *  in it. The tool is down while a draft stands, so that a click on the view under
+ *  it stays the view's; the draft says it is to be taken up again (`again`), and
+ *  closing it does that (`draftClosed`). */
+export const commenting = (s) => s.tool === 'comment' || (!s.tool && !!s.composer && !!s.composer.again);
+
+/** Is the mode on over what is on screen, the document `docOpen` or the model: a
+ *  draft standing on another view leaves the bar's Comment to be pressed here. */
+export const commentingHere = (s, docOpen) => s.tool === 'comment'
+  || (commenting(s) && composerHere(s.composer, docOpen));
+
+/** The state with the mode off; a draft standing stays. */
+export const modeOff = (s) => ({ tool: null, composer: s.composer && { ...s.composer, again: false } });
+
+/** The state with the draft sent or dropped: in the mode, ready for the next. */
+const draftClosed = (s) => ({ composer: null, tool: commenting(s) ? 'comment' : s.tool });
+
+/**
+ * `draft` hung on what is drawn. On a flat view (`areaOf` of the still) that is
+ * the area round every stroke, and round the area taken by hand before the first
+ * (`from`, on the same sheet); with every stroke taken back it is that area again.
+ * Elsewhere, and where the drawing is over another document or a build that has
+ * left, it hangs where it did. `drawn` says the area is the strokes'.
+ */
+function hungOnDrawing(draft, doc) {
+  const { still, items, from } = draft.drawing;
+  if (!still.areaOf || draft.drawing.doc !== draft.doc) return draft;
+  if (!items.length) return from ? { ...draft, ...from, drawn: false } : draft;
+  const box = drawnBox(items);
+  const { left, top } = still.rect;
+  const place = still.areaOf({ left: box.left - left, top: box.top - top,
+    right: box.right - left, bottom: box.bottom - top });
+  if (!place) return draft;
+  if (from && from.sheet === place.sheet) {
+    const [[x1, y1, w1, h1], [x2, y2, w2, h2]] = [from.area, place.area];
+    const [x, y] = [Math.min(x1, x2), Math.min(y1, y2)];
+    place.area = [x, y, Math.max(x1 + w1, x2 + w2) - x, Math.max(y1 + h1, y2 + h2) - y];
+    if (place.items) place.items = [...new Set([...(from.items || []), ...place.items])];
+  }
+  return { ...docDraft(doc, place, draft), again: draft.again, drawn: true };
 }
 
 /** The pencil and the ink as Comment is pressed: on a touch screen the pencil is
@@ -361,7 +403,7 @@ export async function sendDraft(page, { build, token, frame, camera }) {
     // The queue is refetched rather than guessed at, so the rail shows the
     // record the hub stored, with the id, stamp and status the agent sees.
     // Not on a narrow window, where the rail would cover the view.
-    page.set(page.state.narrow ? { composer: null } : { composer: null, rail: true });
+    page.set({ ...draftClosed(page.state), ...(!page.state.narrow && { rail: true }) });
     page.toast('Sent to the agent — a rebuild will follow');
     await page.loadFeed(true);
   } finally {
@@ -419,7 +461,7 @@ export function docComment(s, { on, docArea, set, setState }) {
 function drawView(s, { viewer, docOpen, tools, model, compared, here, set, setState, focusText, toast }) {
   // What can be drawn on: a view with a frame, markdown having none.
   const surface = docOpen
-    ? (COMMENTABLE.has(docOpen.type) && tools && tools.place ? { ...tools, doc: docOpen.file, view: null } : null)
+    ? (COMMENTABLE.has(docOpen.type) && tools && tools.face ? { ...tools, doc: docOpen.file, view: null } : null)
     : model && { ...model, doc: null, view: s.view };
   const usable = !viewer && !!surface && !s.picture && !compared;
   const stripOn = usable && (s.tool === 'comment' || here);
@@ -437,21 +479,24 @@ function drawView(s, { viewer, docOpen, tools, model, compared, here, set, setSt
     const before = now.composer && now.composer.drawing;
     if (!before) return null;
     const next = fn(before);
-    return { composer: { ...now.composer, drawing: next.past.length ? next : null } };
+    const draft = hungOnDrawing({ ...now.composer, drawing: next }, docOpen);
+    return { composer: next.past.length ? draft : { ...draft, drawing: null } };
   }, focusText);
-  // The first stroke. With no composer over this view, the view is asked what
-  // the stroke lies on as a click would ask it, and the draft that makes gets
-  // the drawing; where it finds nothing, the draft is tied to nothing.
-  const start = ({ drawing: first, points, box }) => {
+  // The first stroke. With no composer over this view, a view that is not flat is
+  // asked what the stroke lies on as a click would ask it, and the draft that
+  // makes gets the drawing; where it finds nothing, the draft is tied to nothing.
+  const start = ({ drawing: first, points }) => {
     const before = s.composer;
-    if (!here) surface.place({ points, box });
+    if (!here && surface.place) surface.place({ points });
     setState((now) => {
       const loose = () => (docOpen ? docDraft(docOpen, {}, before) : {
         part: 'model', partId: null, key: null, p: null, n: null, meas: null,
         text: before ? before.text : '', photo: before ? before.photo : null,
       });
       const draft = here || now.composer !== before ? now.composer : loose();
-      return draft ? { composer: { ...draft, drawing: first } } : null;
+      if (!draft) return null;
+      const from = draft.area && !draft.drawn ? { area: draft.area, sheet: draft.sheet, items: draft.items } : null;
+      return { composer: hungOnDrawing({ ...draft, again: commenting(s), drawing: { ...first, from } }, docOpen) };
     }, focusText);
     // The tool goes down as it does with any draft, through the write the
     // viewport hears.
@@ -471,7 +516,7 @@ function drawView(s, { viewer, docOpen, tools, model, compared, here, set, setSt
     focusText,
     pickTool: (tool) => {
       setState({ pen: { ...s.pen, tool } });
-      if (tool === 'point' && !here) set({ tool: 'comment' });
+      if (tool === 'point') set({ tool: 'comment' });
     },
     pickInk: (ink) => setState({ pen: { ...s.pen, ink } }),
     penUndo: () => change(undo),
@@ -553,7 +598,7 @@ export function composerView(s, {
     // A drawing of the rail shown large, which `composerCard` draws.
     shownDrawing: viewer ? null : s.shownDrawing,
     closeDrawing: () => setState({ shownDrawing: null }),
-    compCancel: stop(() => set({ composer: null })),
+    compCancel: stop(() => set(draftClosed(s))),
     compSend: send,
     // Enter sends, Shift+Enter falls through to the textarea's own newline.
     compKey: (e) => {

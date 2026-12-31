@@ -738,8 +738,8 @@
   the first of them; it also paints the picture Send posts as `drawing`.
   One finger draws, two are passed to the view as a touchpad's wheel events.
   The strokes, undo and Clear are `ui/src/sketch.js`, without the DOM; what a
-  view does for it is `face`, `place` and `hold` beside `frame` (`onTools` in
-  `ui/src/DocumentView.jsx`)
+  view does for it is `face`, `areas` or `place`, and `hold` beside `frame`
+  (`onTools` in `ui/src/DocumentView.jsx`)
 - `ui/src/viewlist.jsx` — the bar at the bottom of both pages and the list of
   views in it: `toolBar` (the views, then Measure, Comment, Add primitive, Fit,
   on the model's page in a browser with AR Quick Look or WebXR AR (Chrome on

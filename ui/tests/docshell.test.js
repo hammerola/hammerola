@@ -898,8 +898,12 @@ describe('comments on the page of a build with no model', () => {
     commentTool(shell).props.onClick()
     expect([shell.state.tool, shell.state.toast, values(shell).docComment.on])
       .toEqual(['comment', 'Drag an area on the drawing to pin the task', true])
+    // over a draft its button is still lit, and turns it off without taking the draft
+    shell.docArea(SCHEMATIC, { frame: 'sheet', sheet: 'hw/amp.kicad_sch', area: [1, 2, 3, 4], items: [] })
+    expect([shell.state.tool, values(shell).docComment.on]).toEqual([null, false])
     commentTool(shell).props.onClick()
-    expect(values(shell).docComment.on).toBe(false)
+    values(shell).compCancel({ stopPropagation() {} })
+    expect([shell.state.composer, shell.state.tool, values(shell).docComment.on]).toEqual([null, null, false])
     expect(commentTool(opened({ search: '?d=ds__ne555.pdf' })).props.style.pointerEvents).toBe('none')
     // over markdown it takes a mouse: on a narrow window an armed Comment does nothing there
     const note = opened({ search: '?d=list.md' })
@@ -941,7 +945,7 @@ describe('comments on the page of a build with no model', () => {
     expect(shown({ ...SCHEMATIC, id: `${SCHEMATIC.id}~bom`, type: 'bom' })).toBe('none')
   })
 
-  it('takes a place on the document into the composer, puts the tool down, and posts it with the document\'s frame', async () => {
+  it('takes a place on the document into the composer, posts it with the document\'s frame and is ready for the next', async () => {
     const shell = opened({ answer: (url, init) => (init && init.method === 'POST' ? [201, { id: 'c1' }]
       : [200, { comments: [stored()] }]) })
     shell.state.tool = 'comment'
@@ -963,17 +967,18 @@ describe('comments on the page of a build with no model', () => {
     expect(init.body.get('shot').name).toBe('shot.png')
     // read back off the hub, the rail open on it
     expect([shell.state.composer, shell.state.rail, shell.state.feed]).toEqual([null, true, [stored()]])
+    expect([shell.state.tool, values(shell).docComment.on]).toEqual(['comment', true])
   })
 
   it('gives the composer the keyboard after every stroke of a drawing', () => {
     const shell = opened()
     shell.compBox.current = { focus: vi.fn() }
-    shell.onTools({ fit() {}, frame() {}, face() {}, place() {} })
+    shell.onTools({ fit() {}, frame() {}, face() {}, areas() {} })
     shell.state.tool = 'comment'
     shell.state.pen = { tool: 'pen', ink: 'red' }
-    const drawing = { view: null, doc: SCHEMATIC.file, items: [{}], past: [[]] }
-    values(shell).drawLayer.onStart({ drawing, points: [], box: {} })
-    expect([shell.state.composer.drawing, shell.compBox.current.focus.mock.calls.length]).toEqual([drawing, 1])
+    const drawing = { view: null, doc: SCHEMATIC.file, still: {}, items: [{}], past: [[]] }
+    values(shell).drawLayer.onStart({ drawing, points: [] })
+    expect([shell.state.composer.drawing, shell.compBox.current.focus.mock.calls.length]).toEqual([{ ...drawing, from: null }, 1])
     values(shell).drawLayer.onChange((now) => now)
     expect(shell.compBox.current.focus).toHaveBeenCalledTimes(2)
   })
@@ -1215,7 +1220,7 @@ describe('comments on the page of a build with no model', () => {
 
 describe('the document bar for a read account', () => {
   const bar = (readOnly) => docBar({
-    meta: META, doc: META.documents[2], onPick: () => {}, onComment: vi.fn(), tool: null, readOnly,
+    meta: META, doc: META.documents[2], onPick: () => {}, onComment: vi.fn(), commentOn: false, readOnly,
   })
 
   it('keeps Comment where it is, grey with the reason, and arms nothing', () => {

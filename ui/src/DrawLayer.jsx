@@ -9,8 +9,9 @@
 // `{ view, doc, size, still, items, past }` (sketch.js): `size` the layer's when
 // it was begun, which it keeps under a resized window or a phone turned, shown
 // smaller where the layer has no room for it (`fit`), and `still` the frame's
-// `rect`, the `grounds` seen through it, and `ready`, a promise of its picture,
-// or of null if it did not come.
+// `rect`, the `grounds` seen through it, `ready`, a promise of its picture, or of
+// null if it did not come, and on a flat view `areaOf`, which turns a box on the
+// frame into the comment's place (`areas` in DocumentView.jsx).
 //
 // A finger draws. Two move and zoom the view, as they do with no pencil in hand,
 // while there is no drawing: what they do is passed to it as the wheel events of
@@ -19,7 +20,7 @@
 import React from 'react';
 
 import {
-  add, boxOf, DRAW_TOOLS, inkOf, LINE_WIDTH, RIM_WIDTH, rimOf, strokePoints, TEXT_SIZE, undo,
+  add, DRAW_TOOLS, inkOf, LINE_WIDTH, ovalOf, RIM_WIDTH, rimOf, strokePoints, TEXT_SIZE, undo,
 } from './sketch.js';
 import { css } from './style.jsx';
 import { typingTarget } from './viewport/holdkey.js';
@@ -45,7 +46,8 @@ function trace(context, item) {
   } else if (item.kind === 'rect') {
     context.rect(x0, y0, x1 - x0, y1 - y0);
   } else {
-    context.ellipse((x0 + x1) / 2, (y0 + y1) / 2, Math.abs(x1 - x0) / 2, Math.abs(y1 - y0) / 2, 0, 0, 2 * Math.PI);
+    const { x, y, rx, ry } = ovalOf(item);
+    context.ellipse(x, y, rx, ry, 0, 0, 2 * Math.PI);
   }
 }
 
@@ -147,10 +149,9 @@ function deepestAt(x, y) {
  * Props: `z`, the layer's z-index; `pen`, `{ tool, ink }`; `drawing`, the
  * draft's drawing made on this view, or null; `undoable`, whether there is a
  * step of it to take back, as there is of a cleared one, whose `drawing` is
- * null; `surface`, the view under the layer, `{ view, doc, hold, frame, face }`;
- * `onStart({ drawing, points, box })`, the first stroke, with its points and
- * their box in client pixels; `onChange(fn)`, the drawing replaced with `fn` of
- * it; `onFail(still)`, the frame of `still` did not come; `focusText`, the
+ * null; `surface`, the view under the layer, `{ view, doc, hold, frame, face, areas }`;
+ * `onStart({ drawing, points })`, the first stroke, with its points in client
+ * pixels; `onChange(fn)`, the drawing replaced with `fn` of it; `onFail(still)`, the frame of `still` did not come; `focusText`, the
  * keyboard given back to the composer where neither of the first two does it.
  */
 export default class DrawLayer extends React.Component {
@@ -266,6 +267,7 @@ export default class DrawLayer extends React.Component {
       rect: { left: box.left - at.left, top: box.top - at.top, width: box.width, height: box.height },
       grounds: groundsOf(face),
       ready,
+      areaOf: surface.areas && surface.areas(),
     };
     this.begun = { view: surface.view, doc: surface.doc, size: [layer.clientWidth, layer.clientHeight],
       still, items: [], past: [] };
@@ -297,7 +299,7 @@ export default class DrawLayer extends React.Component {
     const at = this.layer.current.getBoundingClientRect();
     const points = strokePoints(item).map(([x, y]) => [x + at.left, y + at.top]);
     this.drop();
-    onStart({ drawing: first, points, box: boxOf(points) });
+    onStart({ drawing: first, points });
   }
 
   /** The event's point on the drawing, clamped to it: a layer grown since the
@@ -424,10 +426,19 @@ export default class DrawLayer extends React.Component {
     this.typing = null;
     this.setState({ typing: null });
     if (keep && text.value.trim()) {
-      this.finish({ kind: 'text', ink: text.ink, at: text.at, text: text.value.trim() });
+      const words = text.value.trim();
+      this.finish({ kind: 'text', ink: text.ink, at: text.at, text: words, width: this.widthOf(words) });
     } else if (!this.props.drawing) {
       this.drop();
     }
+  }
+
+  /** How wide `words` stand on the paper. */
+  widthOf(words) {
+    const context = this.sheet.current.getContext('2d');
+    if (!context) return 0;
+    context.font = FONT;
+    return context.measureText(words).width;
   }
 
   /** Enter puts the text being written; its default is a line break in the

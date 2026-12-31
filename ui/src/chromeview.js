@@ -18,7 +18,7 @@
  * every panel shares. `tab` comes from ui/src/panelstyle.js.
  */
 import { format, fresh, viewParam } from './address.js';
-import { armable, armHint, drawingHere, firstPen, railView } from './comments.jsx';
+import { armable, armHint, commentingHere, drawingHere, firstPen, modeOff, railView } from './comments.jsx';
 import { COMMENTABLE, docUrl } from './DocumentView.jsx';
 import { PAGE, buildPath, mb, shortId, viewBytes } from './hub.js';
 import { primitivesOn } from './features.js';
@@ -55,19 +55,21 @@ export function chromeView(s, props, deps) {
   // The tool really in force, which is not always `s.tool`: opening a
   // comparison does not disarm one (the three handlers guard themselves via
   // `toolsOff`), so the field can name a tool that cannot fire. Only the hint
-  // below reads this; the buttons are drawn from `s.tool === t` so the armed
+  // below reads this; the buttons are drawn from `s.tool` so the armed
   // one still shows as armed while out of service and comes back when the
   // panel closes. `cut` is not one of the three: the hold key sections a
   // comparison's scene like any other.
   const armed = toolsOff() && s.tool !== 'cut' ? null : s.tool;
 
   const setTool = (t) => () => {
-    set({ tool: s.tool === t ? null : t, viewsOpen: false, menu: null, ...(t === 'comment' && { pen: firstPen() }) });
+    const arming = t === 'comment' ? !commentingHere(s, docOpen) : s.tool !== t;
+    set({ ...modeOff(s), ...(arming && { tool: t, ...(t === 'comment' && { pen: firstPen() }) }),
+      viewsOpen: false, menu: null });
     shutHeader();
-    if (t === 'comment' && s.tool !== 'comment') {
+    if (t === 'comment' && arming) {
       toast(armHint(docCommentable ? docOpen : null));
     }
-    if (t === 'measure' && s.tool !== 'measure') toast(PART_MEASURE_HINT);
+    if (t === 'measure' && arming) toast(PART_MEASURE_HINT);
   };
 
   const railOpen = s.rail === null ? props.commentsOpen : s.rail;
@@ -101,7 +103,7 @@ export function chromeView(s, props, deps) {
   const docMeasure = (docOpen && s.docTools && s.docTools.measure) || null;
   const measureDoc = () => {
     if (!docMeasure.on) {
-      set({ tool: null, viewsOpen: false, menu: null });
+      set({ ...modeOff(s), viewsOpen: false, menu: null });
       toast(docMeasure.hint);
     }
     shutHeader();
@@ -400,7 +402,7 @@ export function chromeView(s, props, deps) {
     tInsets: docInsets ? docInsets.toggle : undefined,
     insetsBtnStyle: btn(!!docInsets && docInsets.on, false, !docInsets || drawn),
     tComment: readOnly ? undefined : setTool('comment'),
-    commentBtnStyle: btn(s.tool === 'comment', viewer, !readOnly && (toolsOff() || s.picture || drawn || (!!docOpen && !armable(docOpen, narrow))), readOnly),
+    commentBtnStyle: btn(commentingHere(s, docOpen), viewer, !readOnly && (toolsOff() || s.picture || (!!docOpen && !armable(docOpen, narrow))), readOnly),
     commentTitle: readOnly ? READ_ONLY : 'Comment',
     // Not one of `s.tool`: the two buttons above arm a canvas gesture, this
     // one drops a menu of primitives and arms nothing. The bodies it adds can be

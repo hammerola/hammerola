@@ -157,7 +157,7 @@ import { FIRST_PEN } from './sketch.js';
 // them, and the composer, the values of the header's comments button and the
 // rail.
 import {
-  armable, closeComment, commentRail, composerCard, composerView, docComment, docDraft,
+  armable, closeComment, commenting, commentRail, composerCard, composerView, docComment, docDraft,
   docFrame, railView, readFeed, sendDraft, typeInto,
 } from './comments.jsx';
 import { comparePanel } from './compareview.js';
@@ -1303,6 +1303,7 @@ export default class HammerolaViewer extends React.Component {
         // is what the reader can find in the tree. They stay distinct by the
         // pin on the model and by the posted `partId`, the copy's own path.
         const row = this.node(d.id);
+        const before = this.state.composer;
         // The point and the face normal at it, turned towards the reader (the
         // direction the comment's arrow stands out along), in the frame of the
         // solid clicked, as the comment stores them: taken out of the world now,
@@ -1315,7 +1316,8 @@ export default class HammerolaViewer extends React.Component {
           partId: d.id || null, key: (row && row.key) || null,
           p: local ? local.p : null,
           n: local ? local.n : null,
-          text: '', photo: null,
+          text: before ? before.text : '', photo: before ? before.photo : null,
+          drawing: before ? before.drawing : null,
           meas: this.state.measure ? this.state.measure.full : null,
         });
       },
@@ -1610,12 +1612,13 @@ export default class HammerolaViewer extends React.Component {
    * A fresh draft in the composer, which takes the keyboard (`typeInto`) so the
    * reader types without clicking into it first. The two doors are the measurement's
    * `add to comment` and a point placed on the model — the second also over a
-   * draft already standing, which it replaces. Only here: a draft carried
+   * draft already standing, whose text it keeps. The tool goes down until the
+   * draft closes (`commenting`). Only here: a draft carried
    * across a revision swap must not pull focus from wherever the reader moved
    * it.
    */
   openComposer(composer) {
-    this.setState({ composer, tool: null }, () => {
+    this.setState({ composer: { ...composer, again: commenting(this.state) }, tool: null }, () => {
       this.sync();
       typeInto(this.compBox, this.state.pen);
     });
