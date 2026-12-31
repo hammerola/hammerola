@@ -12,7 +12,7 @@
 // a KiCad design's menu (KicadView.jsx) opens the other member through the
 // same door a row does (`onPick`) — what the bar's Fit and Frame can do with it
 // (`tools`), and whether the window is narrow, which takes the bar down to the
-// list, Fit and Settings as on the model's page.
+// list, Comment, Fit, Split and Settings as on the model's page.
 //
 // The document on screen is `?d=<id>` in the address, as a model's view is
 // `?v=<id>`; the default document — the first one not listed `hidden` — needs
@@ -49,8 +49,8 @@ import React from 'react';
 import { READ_ONLY } from './access.js';
 import { format, fresh, isNarrow, navigate, parse, respell, subscribe, unsubscribe, watchNarrow } from './address.js';
 import {
-  closeComment, commentRail, composerCard, composerView, docComment, docDraft,
-  docFrame, railView, readFeed, sendDraft,
+  armable, armHint, closeComment, commentRail, composerCard, composerView, docComment, docDraft,
+  docFrame, firstPen, railView, readFeed, sendDraft, typeInto,
 } from './comments.jsx';
 import { COMMENTABLE, DocumentLayers, docUrl } from './DocumentView.jsx';
 import { dropStaleFocus, feedView } from './feedview.js';
@@ -108,7 +108,8 @@ const BAR = `${BAR_LAYER}18`;
  * (KicadView.jsx) and lit while its mode is on. `split` and `onSplit` are
  * Split's, BuildPage's: lit while the second view is open, out of service with
  * no door. While the draft's drawing is on screen (`drawn`), Fit, Measure,
- * Insets and Comment are out of service. A narrow window keeps the list, Fit, Split and Settings. AR, which only the model's page has, is not drawn
+ * Insets and Comment are out of service. A narrow window keeps the list,
+ * Comment, Fit, Split and Settings. AR, which only the model's page has, is not drawn
  * here. `onRename(doc)`, with the token, puts a pencil
  * before each row's name (`documentRows`). Pure.
  */
@@ -127,7 +128,7 @@ export function docBar({
     tInsets: tools && tools.insets ? tools.insets.toggle : undefined,
     insetsBtnStyle: btn(Boolean(tools && tools.insets && tools.insets.on), false, !(tools && tools.insets) || drawn),
     tComment: readOnly ? undefined : onComment,
-    commentBtnStyle: btn(tool === 'comment', viewer, !readOnly && (drawn || !COMMENTABLE.has(doc.type)), readOnly),
+    commentBtnStyle: btn(tool === 'comment', viewer, !readOnly && (drawn || !armable(doc, narrow)), readOnly),
     commentTitle: readOnly ? READ_ONLY : 'Comment',
     proposalBtnStyle: btn(false, viewer || !primitivesOn(), true),
     settingsBtnStyle: btn(false, false, true),
@@ -168,7 +169,6 @@ export function DocPage({
   const renameDoc = onRename && ((one) => onRename({ kind: 'document', id: one.id, name: one.name }));
   const bar = docBar({ meta, doc, base, onPick, viewsOpen, onToggle, narrow, viewer, readOnly, tools, tool, onComment, onMeasure,
     onRename: renameDoc, split, onSplit, drawn: !!(comments && comments.drawLayer && comments.drawLayer.drawing) });
-  const strip = !!(comments && comments.stripOn);
   return (
     <div onClick={onClose} style={{ ...css(SHELL), ...FONTS }}>
       <div style={css(BODY)}>
@@ -181,7 +181,7 @@ export function DocPage({
           <div style={css(BAR)}>
             {toolBar(bar)}
           </div>
-          <div style={css(toastStyle(!!toast, doc.type === CLIP_TYPE, strip))}>{toast}</div>
+          <div style={css(toastStyle(!!toast, doc.type === CLIP_TYPE, comments ? comments.stripRoom : 0))}>{toast}</div>
         </div>
         {comments && commentRail(comments)}
       </div>
@@ -217,10 +217,7 @@ export default class DocShell extends React.Component {
     this.tt = undefined;
     this.onTools = (tools) => this.setState({ tools });
     this.unwatchNarrow = null;
-    // Narrowing puts an armed tool down, as on the model's page: its button
-    // leaves the bar, and a phone has no Escape to put it down with.
-    this.onNarrow = (narrow) => this.setState(narrow
-      ? { narrow: true, tool: null } : { narrow: false });
+    this.onNarrow = (narrow) => this.setState({ narrow });
     // Back and Forward through the documents picked (`pick`): the entry's
     // document, read as the constructor reads it.
     this.onPop = (at) => this.set({ active: this.addressDoc(at) });
@@ -299,12 +296,10 @@ export default class DocShell extends React.Component {
     return readFeed(this, this.props.token, quiet);
   }
 
-  /** A fresh draft in the composer, which takes the keyboard; the tool goes
-   *  down, as on the model's page. */
+  /** A fresh draft in the composer, which takes the keyboard (`typeInto`); the
+   *  tool goes down, as on the model's page. */
   openComposer(composer) {
-    this.setState({ composer, tool: null }, () => {
-      if (this.compBox.current) this.compBox.current.focus();
-    });
+    this.setState({ composer, tool: null }, () => typeInto(this.compBox, this.state.pen));
   }
 
   /** A place taken on document `doc` with the Comment tool: the composer's
@@ -331,12 +326,12 @@ export default class DocShell extends React.Component {
   }
 
   /** The bar's Comment: the tool armed, saying how to take a place on the
-   *  document on screen (`COMMENTABLE`), or put down; the list shuts, and the
+   *  document on screen (`armHint`), or put down; the list shuts, and the
    *  header's menus with the click reaching the page (`onClose`). */
   toggleComment() {
     const arming = this.state.tool !== 'comment';
-    this.setState({ tool: arming ? 'comment' : null, viewsOpen: false, pen: FIRST_PEN });
-    if (arming) this.toast(COMMENTABLE.get(this.docOnScreen().type));
+    this.setState({ tool: arming ? 'comment' : null, viewsOpen: false, pen: firstPen() });
+    if (arming) this.toast(armHint(this.docOnScreen()));
   }
 
   /** The bar's Measure over a KiCad board: its measure mode flipped
@@ -382,7 +377,7 @@ export default class DocShell extends React.Component {
     });
     return {
       docComment: docComment(s, {
-        on: s.tool === 'comment' && !this.viewer(),
+        on: s.tool === 'comment' && !this.viewer() && armable(this.docOnScreen(), s.narrow),
         docArea: (doc, place) => this.docArea(doc, place),
         set, setState,
       }),

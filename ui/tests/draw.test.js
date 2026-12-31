@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 vi.mock('/_v/ecad-viewer.js', () => ({}))
 
-import { composerView, drawingHere } from '../src/comments.jsx'
+import { armHint, composerView, drawingHere, firstPen, typeInto } from '../src/comments.jsx'
 import DrawLayer from '../src/DrawLayer.jsx'
 import GerberView from '../src/GerberView.jsx'
 import KicadView from '../src/KicadView.jsx'
@@ -62,6 +62,9 @@ function page(state = {}, { docOpen = null, tools = null, compared = false, view
 
 const on = (v) => [v.stripOn, !!v.drawLayer]
 
+/** A phone: a finger is what the reader points with. */
+const byFinger = () => vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(pointer: coarse)' }))
+
 describe('the strip and the layer', () => {
   it('stand while the tool is armed or the composer is shown, the layer with a drawing tool in hand', () => {
     expect(on(page().values())).toEqual([true, true])
@@ -70,7 +73,7 @@ describe('the strip and the layer', () => {
     expect(on(page({ pen: FIRST_PEN }).values())).toEqual([true, false])
   })
 
-  it('are not there over markdown, the picture of Render, a comparison, a narrow window or without the token', () => {
+  it('are not there over markdown, the picture of Render, a comparison or without the token', () => {
     const tools = { frame() {}, face() {}, place() {} }
     expect(on(page({}, { docOpen: BOARD, tools }).values())).toEqual([true, true])
     // a view that hands no frame yet, and markdown, whose view hands none ever
@@ -78,7 +81,6 @@ describe('the strip and the layer', () => {
     expect(on(page({}, { docOpen: NOTES }).values())).toEqual([false, false])
     expect(on(page({ picture: true }).values())).toEqual([false, false])
     expect(on(page({}, { compared: true }).values())).toEqual([false, false])
-    expect(on(page({ narrow: true }).values())).toEqual([false, false])
     expect(on(page({}, { viewer: true }).values())).toEqual([false, false])
   })
 
@@ -146,6 +148,28 @@ describe('the first stroke', () => {
     expect(c.focus).toHaveBeenCalled()
   })
 
+  it('leaves the keyboard of a touch screen down, a pin raising it', () => {
+    byFinger()
+    const c = page({ pen: firstPen() })
+    c.values().drawLayer.onStart(stroke())
+    c.values().focusText()
+    expect(c.focus).not.toHaveBeenCalled()
+    const box = { current: { focus: vi.fn() } }
+    typeInto(box, firstPen())
+    expect(box.current.focus).not.toHaveBeenCalled()
+    typeInto(box, FIRST_PEN)
+    expect(box.current.focus).toHaveBeenCalledTimes(1)
+  })
+
+  it('is offered to a finger where the view takes one, and markdown keeps its passage', () => {
+    const hints = () => [null, BOARD, { type: 'clip' }, { type: 'markdown' }].map(armHint)
+    const byMouse = hints()
+    byFinger()
+    expect(hints()).toEqual(['Draw with a finger, two fingers move the view',
+      'Draw with a finger, two fingers move the view', 'Draw with a finger', byMouse[3]])
+    expect(byMouse.filter((said) => said.startsWith('Draw'))).toEqual([])
+  })
+
   it('leaves a draft already shown where it hangs', () => {
     const composer = { part: 'lid', partId: '/model/lid', text: 'wider' }
     const c = page({ composer })
@@ -171,6 +195,7 @@ describe('the first stroke', () => {
 /** A mounted layer over a surface, with a window listener in the page's place. */
 async function mounted(props = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
   const host = document.createElement('div')
   document.body.appendChild(host)
@@ -202,10 +227,14 @@ async function mounted(props = {}) {
   const pointer = (type, x, y, button = 0) => act(async () => {
     layer.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button }))
   })
+  const finger = (type, id, x, y) => act(async () => {
+    layer.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y,
+      pointerId: id, pointerType: 'touch', isPrimary: id === 1 }))
+  })
   const key = (init) => act(async () => {
     layer.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }))
   })
-  return { layer, surface, paged, pointer, key, draw, ...doors }
+  return { layer, face, surface, paged, pointer, finger, key, draw, ...doors }
 }
 
 /** A drawing the page hands the layer, its frame still to come. */
@@ -291,6 +320,39 @@ describe('the drawing layer', () => {
     await c.pointer('pointerup', 700, 500)
     const [[change]] = c.onChange.mock.calls
     expect(change(EMPTY).items).toEqual([{ kind: 'line', ink: '#1f6fe0', from: [30, 40], to: [400, 300] }])
+  })
+
+  it('takes a stroke where it is seen when the layer has shrunk since the drawing was begun', async () => {
+    const c = await mounted({ drawing: { ...standing(), size: [1600, 600] } })
+    await c.pointer('pointerdown', 30, 40)
+    await c.pointer('pointermove', 400, 100)
+    await c.pointer('pointerup', 400, 100)
+    const [[change]] = c.onChange.mock.calls
+    expect(change(EMPTY).items).toEqual([{ kind: 'line', ink: '#1f6fe0', from: [60, 80], to: [800, 200] }])
+  })
+
+  it('gives two fingers to the view under it as a touchpad\'s, the stroke of the first dropped', async () => {
+    const c = await mounted()
+    const wheels = []
+    document.elementFromPoint = () => c.face
+    onTestFinished(() => { delete document.elementFromPoint })
+    c.face.addEventListener('wheel', (e) => wheels.push([e.ctrlKey, e.deltaX, e.deltaY, e.clientX, e.fingers]))
+    await c.finger('pointerdown', 1, 100, 100)
+    await c.finger('pointermove', 1, 110, 100)
+    await c.finger('pointerdown', 2, 210, 100)
+    await c.finger('pointermove', 2, 310, 100)
+    // twice as far apart, about the point between them, which went 50px right
+    expect(wheels).toEqual([
+      [true, 0, expect.closeTo(-100 * Math.log(2), 9), 160, true], [false, -50, 0, 160, true]])
+    await c.finger('pointerup', 1, 110, 100)
+    await c.finger('pointermove', 2, 320, 120)
+    await c.finger('pointerup', 2, 320, 120)
+    expect([wheels.length, c.onStart.mock.calls.length]).toEqual([2, 0])
+    // and one finger draws again
+    await c.finger('pointerdown', 1, 100, 100)
+    await c.finger('pointermove', 1, 150, 100)
+    await c.finger('pointerup', 1, 150, 100)
+    expect(c.onStart).toHaveBeenCalledTimes(1)
   })
 
   it('leaves the chord to the page with no drawing', async () => {

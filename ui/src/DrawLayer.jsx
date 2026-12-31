@@ -7,9 +7,14 @@
 // where that element stands and the strokes over it, so what is sent is what was
 // seen, whatever happens to the view underneath. The drawing is
 // `{ view, doc, size, still, items, past }` (sketch.js): `size` the layer's when
-// it was begun, which it keeps under a resized window, and `still` the frame's
+// it was begun, which it keeps under a resized window or a phone turned, shown
+// smaller where the layer has no room for it (`fit`), and `still` the frame's
 // `rect`, the `grounds` seen through it, and `ready`, a promise of its picture,
 // or of null if it did not come.
+//
+// A finger draws. Two move and zoom the view, as they do with no pencil in hand,
+// while there is no drawing: what they do is passed to it as the wheel events of
+// a touchpad, which every view zooms and pans by.
 
 import React from 'react';
 
@@ -18,6 +23,7 @@ import {
 } from './sketch.js';
 import { css } from './style.jsx';
 import { typingTarget } from './viewport/holdkey.js';
+import { PINCH_DELTA_PER_E_FOLD } from './viewport/options.js';
 
 /** The font of a text on the paper, on screen and in the picture sent. */
 const FONT = `bold ${TEXT_SIZE}px system-ui, sans-serif`;
@@ -156,9 +162,13 @@ export default class DrawLayer extends React.Component {
     this.state = { begun: null, live: null, typing: null, loaded: null };
     this.layer = React.createRef();
     this.sheet = React.createRef();
+    // What holds the sheet and the text being written, shrunk as one.
+    this.desk = React.createRef();
     // The pointer drawing `live`, and both as they stand ahead of a render.
     this.pointer = null;
     this.live = null;
+    // The fingers on the layer: by pointer id, the client point of each.
+    this.fingers = new Map();
     this.typing = null;
     this.begun = null;
     // Whether the drawing has changed since a text was typed in the composer:
@@ -174,6 +184,8 @@ export default class DrawLayer extends React.Component {
     window.addEventListener('input', this.onInput, true);
     // Not React's `onWheel`, which is passive and cannot keep the page from zooming.
     this.layer.current.addEventListener('wheel', this.onWheel, { passive: false });
+    this.sized = new ResizeObserver(() => this.paint());
+    this.sized.observe(this.layer.current);
     this.watch();
     this.paint();
   }
@@ -186,6 +198,7 @@ export default class DrawLayer extends React.Component {
 
   componentWillUnmount() {
     this.gone = true;
+    this.sized.disconnect();
     window.removeEventListener('keydown', this.onKey, true);
     window.removeEventListener('input', this.onInput, true);
     this.layer.current.removeEventListener('wheel', this.onWheel);
@@ -207,7 +220,16 @@ export default class DrawLayer extends React.Component {
     });
   }
 
+  /** The scale the drawing is shown at: whole on the layer, never enlarged. */
+  fit() {
+    const drawing = this.drawing();
+    if (!drawing) return 1;
+    const { clientWidth, clientHeight } = this.layer.current;
+    return Math.min(1, clientWidth / drawing.size[0], clientHeight / drawing.size[1]) || 1;
+  }
+
   paint() {
+    this.desk.current.style.transform = `scale(${this.fit()})`;
     const canvas = this.sheet.current;
     const context = canvas && canvas.getContext('2d');
     if (!context) return;
@@ -283,12 +305,23 @@ export default class DrawLayer extends React.Component {
   point(event) {
     const at = this.layer.current.getBoundingClientRect();
     const [width, height] = this.drawing().size;
-    const clamp = (value, side) => Math.min(side, Math.max(0, value));
+    const scale = this.fit();
+    const clamp = (value, side) => Math.min(side, Math.max(0, value / scale));
     return [clamp(event.clientX - at.left, width), clamp(event.clientY - at.top, height)];
   }
 
   down(event) {
     const { tool, ink } = this.props.pen;
+    if (event.pointerType === 'touch') {
+      // The first finger down: none whose release was missed is still there.
+      if (event.isPrimary) this.fingers.clear();
+      this.fingers.set(event.pointerId, [event.clientX, event.clientY]);
+      if (this.fingers.size > 1) {
+        // A pinch, and the stroke its first finger began is not one.
+        this.release();
+        return;
+      }
+    }
     // A text takes its place on the click (`click`): the press alone moves the
     // keyboard to the layer, which blurs, and so puts, a text already open.
     if (event.button !== 0 || tool === 'text' || !DRAW_TOOLS.includes(tool)) return;
@@ -305,6 +338,11 @@ export default class DrawLayer extends React.Component {
   }
 
   move(event) {
+    if (this.fingers.has(event.pointerId)) {
+      const was = this.span();
+      this.fingers.set(event.pointerId, [event.clientX, event.clientY]);
+      if (was) this.pinch(was, this.span());
+    }
     if (event.pointerId !== this.pointer) return;
     const at = this.point(event);
     this.live = this.live.kind === 'pen' ? { ...this.live, points: [...this.live.points, at] }
@@ -315,6 +353,7 @@ export default class DrawLayer extends React.Component {
   /** The stroke released: a press without movement is a dot of the pencil and
    *  nothing of a shape. */
   up(event) {
+    this.fingers.delete(event.pointerId);
     if (event.pointerId !== this.pointer) return;
     const item = this.live;
     this.pointer = null;
@@ -329,11 +368,38 @@ export default class DrawLayer extends React.Component {
   }
 
   cancel(event) {
+    this.fingers.delete(event.pointerId);
     if (event.pointerId !== this.pointer) return;
+    this.release();
+  }
+
+  /** The stroke under the pointer let go, and the drawing it began. */
+  release() {
+    if (this.pointer === null) return;
     this.pointer = null;
     this.live = null;
     this.setState({ live: null });
     if (!this.props.drawing) this.drop();
+  }
+
+  /** The point between two fingers and how far apart they are, or null with one. */
+  span() {
+    if (this.fingers.size < 2) return null;
+    const [[x0, y0], [x1, y1]] = this.fingers.values();
+    return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, apart: Math.hypot(x1 - x0, y1 - y0) };
+  }
+
+  /** Two fingers gone from the span `was` to `now`: the view zooms about the
+   *  point between them by how far apart they went, and follows that point. */
+  pinch(was, now) {
+    // `buttons`, as fingers press: a view does not light what is under them.
+    const wheel = (fields) => this.pass(Object.assign(new WheelEvent('wheel', {
+      buttons: 1, clientX: was.x, clientY: was.y, bubbles: true, cancelable: true, composed: true, ...fields,
+    }), { fingers: true }));
+    if (was.apart && now.apart) {
+      wheel({ ctrlKey: true, deltaY: -Math.log(now.apart / was.apart) * PINCH_DELTA_PER_E_FOLD });
+    }
+    wheel({ deltaX: was.x - now.x, deltaY: was.y - now.y });
   }
 
   click(event) {
@@ -392,36 +458,45 @@ export default class DrawLayer extends React.Component {
     event.stopPropagation();
   }
 
-  /** With no drawing yet, a wheel goes to what is under the layer, so the view
-   *  zooms and pans with the pencil in hand; over a drawing it does nothing. */
   wheel(event) {
     event.preventDefault();
     event.stopPropagation();
+    this.pass(new WheelEvent(event.type, event));
+  }
+
+  /** With no drawing yet, a wheel goes to what is under the layer, so the view
+   *  zooms and pans with the pencil in hand; over a drawing it does nothing. */
+  pass(event) {
     if (this.drawing()) return;
     const layer = this.layer.current;
     layer.style.pointerEvents = 'none';
     const under = deepestAt(event.clientX, event.clientY);
     layer.style.pointerEvents = '';
-    if (under) under.dispatchEvent(new WheelEvent(event.type, event));
+    if (under) under.dispatchEvent(event);
   }
 
   render() {
     const { z, pen } = this.props;
-    const { typing } = this.state;
+    const { typing, loaded } = this.state;
+    const drawing = this.drawing();
+    // Under the still nothing of the view shows past its edges.
+    const covered = drawing && loaded && loaded.still === drawing.still && loaded.picture;
     return (
       <div ref={this.layer} data-draw-layer tabIndex={-1}
            onPointerDown={(e) => this.down(e)} onPointerMove={(e) => this.move(e)} onPointerUp={(e) => this.up(e)}
            onPointerCancel={(e) => this.cancel(e)} onClick={(e) => this.click(e)}
-           style={css(`position:absolute;inset:0;z-index:${z};overflow:hidden;touch-action:none;outline:none;cursor:${pen.tool === 'text' ? 'text' : 'crosshair'}`)}>
-        <canvas ref={this.sheet} style={{ position: 'absolute', left: 0, top: 0 }} />
-        {typing && (
-          <input autoFocus data-draw-text data-escape value={typing.value} onChange={(e) => this.type(e.target.value)}
-                 onBlur={() => this.endText(true)}
-                 onKeyDown={(e) => this.enter(e)}
-                 style={{ ...css('position:absolute;margin:0;padding:0;border:none;outline:none;background:transparent'),
-                   left: typing.at[0], top: typing.at[1], font: FONT, lineHeight: 1, color: typing.ink, paintOrder: 'stroke fill',
-                   WebkitTextStroke: `${2 * RIM_WIDTH}px ${rimOf(typing.ink)}` }} />
-        )}
+           style={css(`position:absolute;inset:0;z-index:${z};overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;outline:none;cursor:${pen.tool === 'text' ? 'text' : 'crosshair'}${covered ? ';background:var(--page-bg)' : ''}`)}>
+        <div ref={this.desk} style={css('position:absolute;left:0;top:0;transform-origin:0 0')}>
+          <canvas ref={this.sheet} style={{ position: 'absolute', left: 0, top: 0 }} />
+          {typing && (
+            <input autoFocus data-draw-text data-escape value={typing.value} onChange={(e) => this.type(e.target.value)}
+                   onBlur={() => this.endText(true)}
+                   onKeyDown={(e) => this.enter(e)}
+                   style={{ ...css('position:absolute;margin:0;padding:0;border:none;outline:none;background:transparent;user-select:text;-webkit-user-select:text'),
+                     left: typing.at[0], top: typing.at[1], font: FONT, lineHeight: 1, color: typing.ink, paintOrder: 'stroke fill',
+                     WebkitTextStroke: `${2 * RIM_WIDTH}px ${rimOf(typing.ink)}` }} />
+          )}
+        </div>
       </div>
     );
   }

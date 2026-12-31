@@ -222,6 +222,16 @@ describe('a comment that was just filed', () => {
     expect(sent.part).toBe('/model/plate')
   })
 
+  it('opens the rail on it, but not over the view of a narrow window', async () => {
+    const composer = { part: 'plate', partId: '/model/plate', key: 'plate', p: null, text: 'too thin', photo: null }
+    for (const narrow of [false, true]) {
+      answering({ status: 201 }, served([]))
+      const c = page({ composer, narrow, rail: false })
+      await c.sendComment()
+      expect([c.state.composer, c.state.rail]).toEqual([null, !narrow])
+    }
+  })
+
   it('posts the face normal beside the point, both in the part\'s frame', async () => {
     // What the comment's arrow stands out along once the queue comes back; the
     // hub keeps it next to `point`, and `frame` says whose coordinates they are.

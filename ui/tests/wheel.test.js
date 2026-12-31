@@ -19,17 +19,17 @@ afterEach(() => {
 })
 
 /** A trackpad viewport, and the swipe: the capture listener the container got. */
-function swiping(camera) {
+function swiping(camera, trackpad = true) {
   const viewer = fakeViewer({ camera, rect: RECT })
   const box = {
     on: null,
     addEventListener(type, fn, options) { if (options && options.capture) box.on = fn },
     removeEventListener() {},
   }
-  const vp = { ...fakeViewport(viewer), box, trackpad: true, zoomPoint: null }
+  const vp = { ...fakeViewport(viewer), box, trackpad, zoomPoint: null }
   removals.push(installWheel(vp))
-  return (deltaX, deltaY, { ctrlKey = false, clientX = 400, clientY = 300 } = {}) => box.on({
-    target: viewer.canvas, deltaX, deltaY, deltaMode: 0, ctrlKey, clientX, clientY,
+  return (deltaX, deltaY, { ctrlKey = false, clientX = 400, clientY = 300, fingers } = {}) => box.on({
+    target: viewer.canvas, deltaX, deltaY, deltaMode: 0, ctrlKey, clientX, clientY, fingers,
     preventDefault: vi.fn(), stopPropagation: vi.fn(),
   })
 }
@@ -78,6 +78,16 @@ describe('the swipe', () => {
     expect(after[0]).toBeCloseTo(before[0], 9)
     expect(after[1]).toBeCloseTo(before[1], 9)
     expect(camera.eye[2]).toBeLessThan(50)
+  })
+
+  it('is a touch screen\'s two fingers too, where the wheel is a mouse\'s', () => {
+    const camera = orthoCamera({ eye: [4, 3, 50] })
+    const swipe = swiping(camera, false)
+    const [x0] = pixel(camera, [9, 1, -10])
+    swipe(30, 0)
+    expect(pixel(camera, [9, 1, -10])[0]).toBe(x0)
+    swipe(30, 0, { fingers: true })
+    expect(pixel(camera, [9, 1, -10])[0] - x0).toBeCloseTo(-30, 9)
   })
 
   it('moves every depth with the fingers alike under the orthographic camera', () => {

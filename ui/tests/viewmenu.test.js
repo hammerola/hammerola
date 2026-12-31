@@ -90,6 +90,11 @@ describe('how many views it takes to fold the strip into a menu', () => {
     expect(drawnWith(c, viewMenuStyle(false))).toHaveLength(0)
   })
 
+  it('folds two views on a narrow window, whose pills would cut each other\'s names', () => {
+    expect(component({ views: someViews(2), narrow: true }).computed().viewMenu).toBe(true)
+    expect(component({ views: someViews(1), narrow: true }).computed().viewMenu).toBe(false)
+  })
+
   it('folds into one button the moment there is a view past the threshold', () => {
     const c = component({ views: someViews(VIEW_TABS_MAX + 1) })
     const v = c.computed()
@@ -232,7 +237,7 @@ describe('the menu itself', () => {
     const v = c.computed()
     const layer = (style) => Number(css(style).zIndex)
 
-    for (const under of [v.viewErrorStyle, v.secPopStyle, v.composerStyle]) {
+    for (const under of [v.viewErrorStyle, v.secPopStyle, v.composerColumn]) {
       expect(layer(v.toolbarStyle)).toBeGreaterThan(layer(under))
     }
     for (const over of [v.railStyle, headerOn(c).view().headerStyle]) {
@@ -246,8 +251,8 @@ describe('the menu itself', () => {
     // descendants as well as `absolute` ones (CSS Containment 1, §3.2), so a
     // sheet would clamp itself to the TOOLBAR's box rather than the window and
     // come up over the button that opened it. No clamp is needed anyway: the
-    // toolbar is centred on the bottom edge and narrow leaves this button and
-    // Fit in it, so 260px from the button's left edge is inside the window.
+    // toolbar is centred on the bottom edge and holds more than this button, so
+    // 260px from the button's left edge is inside the window.
     const card = css(viewMenuStyle(true, false))
     expect(drawnWith(component({ views: someViews(9), narrow: true }), viewMenuStyle(false, false))).toHaveLength(1)
     expect(card.position).toBe('absolute')
@@ -332,7 +337,7 @@ describe('View in AR, in a browser with AR Quick Look', () => {
     const [button] = arButtons(c)
     expect(texts(button)).toContain('AR')
     expect(typeof button.props.onClick).toBe('function')
-    // A phone's window is narrow, where the bar keeps the views, Fit, AR and Settings.
+    // A phone's window is narrow, where the bar keeps the views, Comment, Fit, AR and Settings.
     expect(arButtons(arPage({ narrow: true }))).toHaveLength(1)
   })
 

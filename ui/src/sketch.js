@@ -22,7 +22,8 @@ export const INKS = [
   { name: 'blue', light: '#1f6fe0', dark: '#1f6fe0' },
   { name: 'black', light: '#111111', dark: '#ffffff' },
 ];
-/** How the pencil and the ink stand when Comment is pressed. */
+/** How the pencil and the ink stand when Comment is pressed with a mouse
+ *  (`firstPen` in comments.jsx). */
 export const FIRST_PEN = { tool: 'point', ink: 'red' };
 
 export const inkOf = (name, dark) => INKS.find((ink) => ink.name === name)[dark ? 'dark' : 'light'];

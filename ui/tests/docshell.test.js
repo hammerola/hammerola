@@ -32,7 +32,7 @@ import { clearToken } from '../src/store.js'
 import { DOORS, headerOn, makeComponent } from './component.js'
 import { collect, texts, titles } from './eltree.js'
 import { css } from '../src/style.jsx'
-import { DocFile, FILE_SPACER, FLOAT_BAR, viewMenuStyle } from '../src/viewlist.jsx'
+import { barStyle, DocFile, FILE_SPACER, viewMenuStyle } from '../src/viewlist.jsx'
 import { guardSubscribers } from './addressguard.js'
 
 guardSubscribers()
@@ -550,8 +550,8 @@ describe('the page of a build with no model', () => {
     const TOOLS = ['Measure', 'Insets', 'Comment', 'Add primitive', 'Fit', 'Frame', 'Render', 'Settings']
     const drawn = (extra) => texts(page('list.md', extra)).filter((word) => TOOLS.includes(word))
     expect(drawn({})).toEqual(TOOLS)
-    // a narrow window keeps the list, Fit and Settings, as the model's page does
-    expect(drawn({ narrow: true })).toEqual(['Fit', 'Settings'])
+    // a narrow window keeps the list, Comment, Fit and Settings, as the model's page does
+    expect(drawn({ narrow: true })).toEqual(['Comment', 'Fit', 'Settings'])
     // over a schematic's BOM, which has no file of its own: no Download, no Copy link
     const bom = { id: 'b.kicad_sch~bom', type: 'bom', name: 'b · BOM', file: 'b.kicad_sch', bytes: 1 }
     expect(docBar({ meta: META, doc: bom, base: '/b/', onPick: () => {} }).docHref).toBeNull()
@@ -615,13 +615,13 @@ describe('the page of a build with no model', () => {
       // the strip's layer, in order: the file's buttons, the bar, the spacer that keeps the bar centred
       const strip = collect(tree, (el) => {
         if (el.type === DocFile) return ['file', el.props.href]
-        if (el.props.style === css(FLOAT_BAR)) return ['bar']
+        if (el.props.style === barStyle(!extra.narrow)) return ['bar']
         if (el.props.style === css(FILE_SPACER)) return ['spacer']
         return undefined
       })
       expect(strip).toEqual([['file', href], ['bar'], ['spacer']])
       // and nothing in the bar downloads or copies
-      const bar = collect(tree, (el) => (el.props.style === css(FLOAT_BAR) ? el : undefined))[0]
+      const bar = collect(tree, (el) => (el.props.style === barStyle(!extra.narrow) ? el : undefined))[0]
       expect([ofType(bar, 'a'), ofType(bar, CopyLink)]).toEqual([[], []])
     }
   })
@@ -759,11 +759,10 @@ describe('the shell', () => {
       shell.componentDidMount()
       listeners.forEach((fn) => fn({ matches: false }))
       expect(shell.render().props.narrow).toBe(false)
-      // narrowing puts an armed Comment down: its button leaves the bar, and a
-      // phone has no Escape to put it down with
+      // a phone turned keeps an armed Comment, which is in the bar at every width
       shell.state.tool = 'comment'
       listeners.forEach((fn) => fn({ matches: true }))
-      expect([shell.state.narrow, shell.state.tool]).toEqual([true, null])
+      expect([shell.state.narrow, shell.state.tool]).toEqual([true, 'comment'])
       const tools = { fit() {}, frame() {} }
       shell.render().props.onTools(tools)
       expect(shell.render().props.tools).toBe(tools)
@@ -902,6 +901,12 @@ describe('comments on the page of a build with no model', () => {
     commentTool(shell).props.onClick()
     expect(values(shell).docComment.on).toBe(false)
     expect(commentTool(opened({ search: '?d=ds__ne555.pdf' })).props.style.pointerEvents).toBe('none')
+    // over markdown it takes a mouse: on a narrow window an armed Comment does nothing there
+    const note = opened({ search: '?d=list.md' })
+    commentTool(note).props.onClick()
+    expect(values(note).docComment.on).toBe(true)
+    note.state.narrow = true
+    expect([values(note).docComment.on, commentTool(note).props.style.pointerEvents]).toEqual([false, 'none'])
     // and hidden from a reader without the token, who has no comments button
     const reader = opened({ token: null })
     expect(commentTool(reader).props.style.display).toBe('none')

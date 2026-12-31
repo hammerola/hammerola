@@ -249,7 +249,7 @@ describe('which layout the page comes up in', () => {
     expect(c.state.narrow).toBe(false)
   })
 
-  it('disarms the tool on the way in, since nothing narrow can disarm it', () => {
+  it('disarms a tool on the way in that nothing narrow can disarm, and keeps Comment', () => {
     // A tool is armed from the toolbar — or, for Move, from an object's row
     // menu — and put away from the toolbar buttons or from Escape. The narrow
     // branch takes those buttons away and the row menu with them, while a phone
@@ -257,8 +257,12 @@ describe('which layout the page comes up in', () => {
     // a rotation into a measurement point; Move would drag a part where an orbit
     // was meant.
     const { change } = fakeMatchMedia(false)
-    const c = mounted({ tool: 'measure' })
+    const c = mounted({ tool: 'comment' })
+    change(true)
+    expect(c.state.tool).toBe('comment')
+    change(false)
 
+    c.state.tool = 'measure'
     change(true)
     expect(c.state.tool).toBe(null)
     // AND THE VIEWPORT IS TOLD, which is the half a plain `setState` would
@@ -588,9 +592,9 @@ describe('the toolbar on a narrow window', () => {
     const narrow = texts(component({ narrow: true }).render())
 
     // The view tabs are the model's own views, and Fit is how a reader who has
-    // orbited into nowhere gets back. Settings is about this browser, and a
-    // phone has no other way to it.
-    for (const kept of ['assembled', 'Fit', 'Settings']) {
+    // orbited into nowhere gets back. A comment is drawn with a finger. Settings
+    // is about this browser, and a phone has no other way to it.
+    for (const kept of ['assembled', 'Comment', 'Fit', 'Settings']) {
       expect(wide).toContain(kept)
       expect(narrow).toContain(kept)
     }
@@ -609,7 +613,7 @@ describe('the toolbar on a narrow window', () => {
     // MOVE IS NOT ON THIS LIST because it is not on this strip: it is a row of
     // each object's own menu, and the width takes it away there instead — the
     // group below is where that half is asserted.
-    for (const gone of ['Measure', 'Comment', 'Frame', 'Add primitive']) {
+    for (const gone of ['Measure', 'Frame', 'Add primitive']) {
       expect(wide).toContain(gone)
       expect(narrow).not.toContain(gone)
     }
@@ -754,7 +758,7 @@ describe('the popovers that become a sheet on a narrow page', () => {
   // Containment 1, §3.2) — so a sheet there would clamp itself to the
   // toolbar's box and come up over the button that opened it. They need no clamp
   // either: the toolbar is centred on the bottom edge and on a narrow window
-  // holds the view button, Fit, AR and Settings and nothing else — `Add
+  // holds the view button, Comment, Fit, AR and Settings and nothing else — `Add
   // primitive` is one of the ones `showTools` takes away — so 260px from the
   // view button's left edge is inside the window, and so is the Settings card,
   // which hangs 190px leftwards from the bar's right end. `viewmenu.test.js`
@@ -980,7 +984,7 @@ describe('the bar short of room', () => {
     const box = layer.firstElementChild
     // the tools' wrappers leave their buttons the bar's flex items
     expect([...box.querySelectorAll(':scope > .hmr-tool')].map((el) => getComputedStyle(el).display))
-      .toEqual(['contents', 'contents'])
+      .toEqual(['contents', 'contents', 'contents'])
     expect(watched).toEqual([box, layer])
     // hidden: the element or one of its ancestors in the bar is not displayed
     const hidden = (el) => {
