@@ -56,6 +56,7 @@
 //   comment  the page's comments, as above, or none
 
 import React from 'react';
+import { flushSync } from 'react-dom';
 
 import { isNarrow } from './address.js';
 import { CLICK_SLOP } from './BoardView3D.jsx';
@@ -379,12 +380,14 @@ export default class GerberView extends React.Component {
       face: () => this.stage.canvas,
       place: ({ box }) => this.place(box),
     };
-    // What the stage tells this view (`Stage`): the marks follow each frame.
+    // What the stage tells this view (`Stage`). The marks are moved inside the
+    // animation frame that drew the canvas: left to React's scheduler they move
+    // after it is on screen, and trail the board by a frame.
     this.handlers = {
       onBand: (band) => this.setState({ band }),
       onArea: (area) => this.area(area),
       onDraw: () => {
-        if (this.marks().length) this.forceUpdate();
+        if (this.marks().length) flushSync(() => this.forceUpdate());
       },
     };
   }
