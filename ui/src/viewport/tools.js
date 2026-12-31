@@ -508,7 +508,7 @@ export function installTools(vp) {
    *
    * Measure and move need a point on a real surface, which a synthetic cap
    * quad is not, so they ask the picker directly; the comment tool asks the cap
-   * itself, for its point on the plane (`onUp`). A selection is only an
+   * itself, for its point on the plane (`placeComment`). A selection is only an
    * identity (`onPick` reads `id` and `name`) and a menu is about a part, so
    * the cap answers both fully.
    */
@@ -546,6 +546,49 @@ export function installTools(vp) {
     });
   }
 
+  /** A comment's place under the client point of `event`, at canvas pixels
+   *  `x, y`, reported where there is one. -> whether there was.
+   *
+   *  A cut face takes the comment: on the part it belongs to, at its point on
+   *  the plane, with the arrow standing out along the plane's normal. The
+   *  picker would answer the surface behind the cap, where the arrow,
+   *  depth-tested, stays hidden by the cap the reader pointed at.
+   */
+  function placeComment(g, event, x, y) {
+    const ndc = ndcAt(g.canvas, event);
+    const cap = ndc ? capOwnerAt(vp, g, ndc) : null;
+    if (cap) {
+      // The normal through `distanceToPoint`, the method `internals()`
+      // guarantees, whatever form `plane.normal` takes (`planePointAt`).
+      const d = (q) => g.plane.distanceToPoint(vec3(q));
+      const d0 = d([0, 0, 0]);
+      emit(vp, EVENT_PLACE, {
+        id: cap.id, name: cap.name, p: cap.point,
+        n: towardsReader(g, [d([1, 0, 0]) - d0, d([0, 1, 0]) - d0, d([0, 0, 1]) - d0],
+                         cap.point),
+      });
+      return true;
+    }
+    const entity = pickEntity(g, x, y);
+    if (!entity) return false;
+    emit(vp, EVENT_PLACE, {
+      id: entity.id, name: entity.name, p: entity.point,
+      n: facingNormalAt(g, entity, event, x, y),
+    });
+    return true;
+  }
+
+  /** The place of a comment drawn as a stroke: the first of its client
+   *  `points` with a cut face or a part under it, as a click there would be. */
+  vp.placeStroke = (points) => {
+    const g = internals(vp.viewer);
+    if (!g) return;
+    points.some(([clientX, clientY]) => {
+      const at = canvasXY(g.canvas, { clientX, clientY });
+      return !!at && placeComment(g, { clientX, clientY }, at[0], at[1]);
+    });
+  };
+
   function onUp(event) {
     const p = press;
     finish();
@@ -578,31 +621,7 @@ export function installTools(vp) {
       return;
     }
     if (p.tool === "comment") {
-      // A click on a cut face comments on the cut face: on the part it
-      // belongs to, at its point on the plane, with the arrow standing out
-      // along the plane's normal. The picker would answer the surface behind
-      // the cap, where the arrow, depth-tested, stays hidden by the cap the
-      // reader clicked.
-      const ndc = ndcAt(g.canvas, event);
-      const cap = ndc ? capOwnerAt(vp, g, ndc) : null;
-      if (cap) {
-        // The normal through `distanceToPoint`, the method `internals()`
-        // guarantees, whatever form `plane.normal` takes (`planePointAt`).
-        const d = (q) => g.plane.distanceToPoint(vec3(q));
-        const d0 = d([0, 0, 0]);
-        emit(vp, EVENT_PLACE, {
-          id: cap.id, name: cap.name, p: cap.point,
-          n: towardsReader(g, [d([1, 0, 0]) - d0, d([0, 1, 0]) - d0, d([0, 0, 1]) - d0],
-                           cap.point),
-        });
-        return;
-      }
-      const entity = pickEntity(g, x, y);
-      if (!entity) return;
-      emit(vp, EVENT_PLACE, {
-        id: entity.id, name: entity.name, p: entity.point,
-        n: facingNormalAt(g, entity, event, x, y),
-      });
+      placeComment(g, event, x, y);
       return;
     }
     // No tool: a plain selection; the background deselects.

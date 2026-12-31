@@ -23,7 +23,8 @@
 //   doc, url    the document and where its file is served from
 //   base, views the build's directory and its views, none of a build of
 //               documents alone
-//   onTools     told `{ frame }` once the model stands: the frame on screen at the
+//   onTools     told `{ frame, hold, face, place }` once the model stands
+//               (DocumentView.jsx). `frame`: the frame on screen at the
 //               clip's own size, labels included; `frame(draft)`, the draft of a
 //               comment on this clip given, is the frame of the draft's moment
 //               with its point marked. No `fit`: the camera is the clip's
@@ -37,8 +38,9 @@
 // `shot`, from 1; `t`, seconds within the shot; all of the frame drawn), the
 // point as `area` `[x, y, 0, 0]` in the pixels of the clip's size, y down, and
 // the tree path of the `part` under it, none on the background. With the Comment
-// tool armed the clip is paused and a click on the picture takes one. Each
-// comment on this file is a dot on the time strip, and a ring in the picture
+// tool armed the clip is paused and a click on the picture takes one; one drawn
+// beside the picture (DrawLayer.jsx) has a moment and no point. Each comment on
+// this file is a dot on the time strip, and at its point a ring in the picture
 // while paused on its very frame; one whose moment is past the clip's end has
 // neither and is told lost (`onLost`).
 //
@@ -336,7 +338,12 @@ export default class ClipView extends React.Component {
     this.grounds = new Map(clip.shots.map((shot) => [shot, extent(scene, shot, clip.fps)[0][2]]));
     this.draw();
     this.setState({ load: null, ready: true });
-    this.props.onTools({ frame: (draft) => this.picture(draft) });
+    this.props.onTools({
+      frame: (draft) => this.picture(draft),
+      hold: () => { if (this.state.playing) this.play(false); },
+      face: () => this.sheet.current.parentElement,
+      place: ({ points }) => this.placeStroke(points),
+    });
     this.props.onReady();
     this.video = await import('./clipvideo.js');
     const savable = await this.video.canMakeVideo(clip.size, this.music !== null);
@@ -379,7 +386,8 @@ export default class ClipView extends React.Component {
 
   /** The frame on screen as a PNG of the clip's own size. With `draft`, a
    *  comment's on this clip, the clip is paused on the draft's moment, which the
-   *  reader may have left while writing, and its point is marked. */
+   *  reader may have left while writing, and its point, if it has one, is
+   *  marked. */
   picture(draft) {
     if (draft) {
       this.seek(draft.moment.at);
@@ -389,7 +397,7 @@ export default class ClipView extends React.Component {
     const context = this.sized();
     const { canvas } = context;
     this.paint(context);
-    if (draft) {
+    if (draft && draft.area) {
       const style = getComputedStyle(this.shell.current);
       const ink = (name) => style.getPropertyValue(name).trim();
       const scale = size[0] / this.sheet.current.parentElement.clientWidth;
@@ -525,7 +533,7 @@ export default class ClipView extends React.Component {
   marks() {
     const { comment, doc } = this.props;
     return ((comment && comment.marks) || [])
-      .filter((one) => one.doc === doc.file && one.moment && Array.isArray(one.area));
+      .filter((one) => one.doc === doc.file && one.moment);
   }
 
   /** The player in line with `comment`, `prev` being the props before: paused
@@ -558,21 +566,36 @@ export default class ClipView extends React.Component {
       this.play(false);
       return;
     }
+    this.placeAt(event.currentTarget.getBoundingClientRect(), [event.clientX, event.clientY]);
+  }
+
+  /** The place of a comment drawn as a stroke: its first client point inside
+   *  the picture; a stroke all beside it is on the frame and at no point. */
+  placeStroke(points) {
+    const rect = this.sheet.current.parentElement.getBoundingClientRect();
+    this.placeAt(rect, points.find(([x, y]) => (
+      x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom)));
+  }
+
+  /** The place of a comment on the frame drawn, handed to the page: the client
+   *  point `spot` of the picture at `rect`, if there is one, with the part seen
+   *  there. */
+  placeAt(rect, spot) {
     const { clip } = this.state;
     const { doc, comment } = this.props;
-    const rect = event.currentTarget.getBoundingClientRect();
-    const [left, top] = [event.clientX - rect.left, event.clientY - rect.top];
+    const [left, top] = spot ? [spot[0] - rect.left, spot[1] - rect.top] : [];
     const pixel = (share, side) => Math.min(side - 1, Math.max(0, Math.floor(share * side)));
     const [shot, t] = this.drawn;
     const index = clip.shots.indexOf(shot);
     const at = timesOf(clip)[index] + t;
-    const id = this.host.current.partAt(left, top);
+    const id = spot ? this.host.current.partAt(left, top) : null;
     const found = id && [...this.scene.paths].find(([, node]) => this.scene.nodes[node].id === id);
     this.go(at);
     comment.onArea(doc, {
       frame: 'clip',
       moment: { at, shot: index + 1, t },
-      area: [pixel(left / rect.width, clip.size[0]), pixel(top / rect.height, clip.size[1]), 0, 0],
+      area: spot
+        ? [pixel(left / rect.width, clip.size[0]), pixel(top / rect.height, clip.size[1]), 0, 0] : undefined,
       part: found ? found[0] : undefined,
     });
   }
@@ -605,11 +628,11 @@ export default class ClipView extends React.Component {
     const total = end.toFixed(1);
     const { comment } = this.props;
     const marks = ready ? this.marks().filter((one) => one.moment.at <= end) : [];
-    // The ones on the very frame shown, while it stands.
+    // The ones at a point of the very frame shown, while it stands.
     const [shot, t] = frameAt(clip, at);
     const here = playing ? [] : marks.filter((one) => {
       const [its, when] = frameAt(clip, one.moment.at);
-      return its === shot && when === t;
+      return one.area && its === shot && when === t;
     });
     return (
       <>

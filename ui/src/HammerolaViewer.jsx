@@ -151,6 +151,7 @@ import { downloadsView, fileHref, fileList, filesKeyFor, plateFiles } from './do
 import BambuLink from './bambu.jsx';
 import CopyLink from './copylink.jsx';
 import { dropStaleFocus, feedView, openComments } from './feedview.js';
+import { FIRST_PEN } from './sketch.js';
 // And the comments the page of a build with no model holds too: the queue
 // fetched and written, a draft on a document, what a document is handed for
 // them, and the composer, the values of the header's comments button and the
@@ -933,7 +934,7 @@ export default class HammerolaViewer extends React.Component {
       // `doc`: the document laid over the model, or null (`docOpen`).
       // `docTools`: what the bar's Fit and Frame do with it, `{ fit, frame }`
       // once its view says it can (`onTools` in DocumentView.jsx), else null.
-      view: null, doc: null, docTools: null, tool: null, held: false, sel: null, selName: '',
+      view: null, doc: null, docTools: null, tool: null, pen: FIRST_PEN, held: false, sel: null, selName: '',
       hidden: [], ghost: [], expanded: {},
       secOn: false, secOff: 0, secRange: null, secFlip: false, hatch: true,
       secFace: null, secPop: false,
@@ -1013,6 +1014,7 @@ export default class HammerolaViewer extends React.Component {
       // `docLost`: by a document's file, the ids of the comments on it that
       // it, open, found no place for, as it last said (`onLost`).
       feed: [], activePin: null, composer: null, docFocus: null, docLost: {},
+      shownDrawing: null,
       // A comment is on the wire. The same idea as `swapping` above and for the
       // same two reasons: `sendComment` refuses on it, and `compSendStyle`
       // draws it, so the button that has stopped taking clicks stops looking
@@ -2165,6 +2167,11 @@ export default class HammerolaViewer extends React.Component {
             part: '', partId: null, key: null, p: null, n: null, meas: null,
             doc: null, frame: null, sheet: null, area: null, items: null,
             layer: null, quote: null, moment: null, docPart: null, point: null, normal: null,
+            // The drawing is the reader's own as the sentence is, and is sent
+            // with it, but it lies over a frame of the build that has left, so
+            // it is over no view of this one.
+            ...(this.state.composer.drawing
+              && { drawing: { ...this.state.composer.drawing, view: null, doc: null } }),
           }
           : null,
         // The toast that `clearTimeout(this._tt)` above disarmed.
@@ -5477,7 +5484,12 @@ export default class HammerolaViewer extends React.Component {
 
     // The composer, over the model or the document its draft is on.
     const composer = composerView(s, {
-      viewer, docOpen: chrome.docOpen, tools: s.docTools, stop,
+      viewer, docOpen: chrome.docOpen, tools: s.docTools, box: this.compBox, stop, compared: this.toolsOff(),
+      model: {
+        frame: () => this.frameBlob(),
+        face: () => this.el().face(),
+        place: ({ points }) => this.el().place(points),
+      },
       set: this.set.bind(this),
       setState: this.setState.bind(this),
       toast: this.toast.bind(this),
@@ -5800,7 +5812,7 @@ export default class HammerolaViewer extends React.Component {
         this.setState({ notePop: null });
       }),
 
-      toastStyle: toastStyle(!!s.toast, !!chrome.docOpen && chrome.docOpen.type === CLIP_TYPE),
+      toastStyle: toastStyle(!!s.toast, !!chrome.docOpen && chrome.docOpen.type === CLIP_TYPE, composer.stripOn),
       toastText: s.toast || '',
     };
   }

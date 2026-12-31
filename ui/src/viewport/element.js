@@ -1337,6 +1337,18 @@ export class HmrViewport extends HTMLElement {
     return throughPart(this, path, point, normal, true);
   }
 
+  /** A comment's place under a stroke of client `points` (`placeStroke` in
+   *  tools.js), reported as a click's is. */
+  place(points) {
+    if (this.placeStroke) this.placeStroke(points);
+  }
+
+  /** The element the frame (`snapshot`) fills on screen: the canvas. */
+  face() {
+    const g = internals(this.viewer);
+    return g ? g.canvas : this;
+  }
+
   /** This frame as a PNG blob, for the snapshot a comment carries. */
   snapshot(label) {
     return snapshot(this, label);

@@ -22,6 +22,7 @@ import DocumentView, {
   docBase, docHint, DocumentLayers, documentBody, docUrl, FILE_TYPE, TEXT_TYPE,
 } from '../src/DocumentView.jsx'
 import { DRAFT_MARK } from '../src/KicadView.jsx'
+import { FIRST_PEN } from '../src/sketch.js'
 import {
   findQuote, markdownElements, offsetOf, quoteOf, rangeOf, resolveHref, textIndex,
 } from '../src/docmd.js'
@@ -686,7 +687,7 @@ describe('the page of a build with no model', () => {
 // The comments' fields of a shell nobody has commented on.
 const AT_REST = {
   feed: [], activePin: null, composer: null, sending: false, rail: false, tool: null,
-  docFocus: null, docLost: {}, toast: null,
+  docFocus: null, docLost: {}, toast: null, shownDrawing: null, pen: FIRST_PEN,
 }
 
 describe('the shell', () => {
@@ -957,6 +958,19 @@ describe('comments on the page of a build with no model', () => {
     expect(init.body.get('shot').name).toBe('shot.png')
     // read back off the hub, the rail open on it
     expect([shell.state.composer, shell.state.rail, shell.state.feed]).toEqual([null, true, [stored()]])
+  })
+
+  it('gives the composer the keyboard after every stroke of a drawing', () => {
+    const shell = opened()
+    shell.compBox.current = { focus: vi.fn() }
+    shell.onTools({ fit() {}, frame() {}, face() {}, place() {} })
+    shell.state.tool = 'comment'
+    shell.state.pen = { tool: 'pen', ink: 'red' }
+    const drawing = { view: null, doc: SCHEMATIC.file, items: [{}], past: [[]] }
+    values(shell).drawLayer.onStart({ drawing, points: [], box: {} })
+    expect([shell.state.composer.drawing, shell.compBox.current.focus.mock.calls.length]).toEqual([drawing, 1])
+    values(shell).drawLayer.onChange((now) => now)
+    expect(shell.compBox.current.focus).toHaveBeenCalledTimes(2)
   })
 
   it('loads the queue on arrival with the token, counts the open ones on the header\'s button and lists them all in the rail', async () => {

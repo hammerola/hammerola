@@ -9,11 +9,9 @@
 
 import React from 'react';
 import { css, MONO } from './style.jsx';
-import { BAR_LAYER, FLOAT_BAR, quietBtn } from './viewlist.jsx';
+import { FLOAT_BAR, quietBtn, stripLayer } from './viewlist.jsx';
 
 const LAYER = 'position:absolute;inset:0;z-index:5';
-/** The strip's own layer: the bar's, one bar higher. */
-const STRIP_LAYER = `${BAR_LAYER}1;bottom:58px`;
 /** As wide as `100%`, whatever the number. */
 const PERCENT = `width:4ch;padding:0 6px;text-align:right;font:500 12px ${MONO};color:var(--text-soft)`;
 
@@ -60,7 +58,7 @@ export function RenderPicture({ model, onSave, onClose, onFail }) {
   return (
     <div style={css(LAYER)}>
       <div ref={host} style={{ position: 'absolute', visibility: shown ? 'visible' : 'hidden', ...inset }} />
-      <div style={css(STRIP_LAYER)}>
+      <div style={css(stripLayer(1))}>
         <div style={css(FLOAT_BAR)}>
           {percent !== 100 && <span style={css(PERCENT)}>{percent || 0}%</span>}
           <div onClick={shown ? () => onSave(picture.current.save()) : undefined} style={css(quietBtn(!shown))}>Save</div>

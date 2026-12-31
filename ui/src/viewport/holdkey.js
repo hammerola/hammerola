@@ -53,6 +53,13 @@ export function typingTarget() {
   return !NOT_TEXT_INPUT.has(String(el.type || "text").toLowerCase());
 }
 
+/** True while Escape belongs to something opened over the page that closes
+ * itself: a text being written on a drawing (DrawLayer.jsx) or a drawing shown
+ * large (comments.jsx), marked `data-escape`. They listen on the window in the
+ * capture phase, as this module does, so none of them can keep the key from
+ * another listener there: whoever puts a tool down on Escape asks here. */
+export const escapeTaken = () => !!document.querySelector("[data-escape]");
+
 /**
  * Wire the hold key up to `onHold` / `onRelease`. Returns a teardown function.
  *
@@ -72,7 +79,7 @@ export function installHoldKey({ onHold, onRelease, onEscape }) {
   const onKeyDown = (e) => {
     if (e.key === "Escape") {
       release();
-      if (onEscape) onEscape();
+      if (onEscape && !escapeTaken()) onEscape();
       return;
     }
     // A keyup for an ordinary key is NOT delivered while Command is down on

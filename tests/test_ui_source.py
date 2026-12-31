@@ -1037,18 +1037,20 @@ def test_the_build_page_spends_the_palette_and_writes_no_colour_of_its_own():
     shade tempts a hex that would break the theme for one element; the answer is
     a role in tokens.css. Comments are stripped.
 
-    Three exemptions, `proposalgeom.js`, `hub.js` and `clip.js`: their hexes colour
+    Four exemptions. `proposalgeom.js`, `hub.js` and `clip.js`: their hexes colour
     model parts (proposed bodies, and the comparison's published colours), like
-    the colours a view file carries, or the picture of an assembly clip. The tree
-    swatch is `node.color`, from the model.
+    the colours a view file carries, or the picture of an assembly clip.
+    `sketch.js`: the inks of a comment's drawing are its content, the same in the
+    picture sent whatever the theme. The tree swatch is `node.color`, from the
+    model.
     """
     # The whole page via `page_draws_with`: panels and shared rules
     # (`panelstyle.js`) live in modules of their own.
     # The exemptions colour the payload, not the interface: `proposalgeom.js`
     # builds proposed bodies, `DIFF_COLOURS` in `hub.js` is the comparison's
     # published palette the legend must match, `clip.js` gives a clip the colours
-    # its video has. Each module names this check.
-    excused = {"proposalgeom.js", "hub.js", "clip.js"}
+    # its video has; `sketch.js` holds the inks a person draws with.
+    excused = {"proposalgeom.js", "hub.js", "clip.js", "sketch.js"}
     sources = page_draws_with()
     whole = ""
     for path in sources:

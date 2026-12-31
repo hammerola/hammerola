@@ -19,7 +19,7 @@
 //   onSelect  a click: the designator of the part under the pointer, or null
 //   onMenu    a right click on a part, which selects it as a click does: its
 //             designator and the pointer's page point (`clientX`, `clientY`)
-//   onTools   told `{ fit, frame, measure }` once the model is drawn, and
+//   onTools   told `{ fit, frame, face, place, measure }` once the model is drawn, and
 //             again as measuring comes on or goes off: what the page's bar
 //             does with this view (DocumentView.jsx); `measure` is `{ on,
 //             toggle, hint }`, `hint` what the page toasts as it comes on
@@ -326,8 +326,7 @@ class Stage {
           return;
         }
         if (this.handlers.commenting()) {
-          const place = hit && partPlace(THREE, hit, this.root, this.raycaster.ray.direction);
-          if (place) this.handlers.onPoint(place);
+          this.commentOn(hit);
           return;
         }
       }
@@ -543,6 +542,23 @@ class Stage {
     }
     camera.updateMatrixWorld();
     this.request();
+  }
+
+  /** The comment's place on `hit`, handed to the handler; whether it was on a
+   *  part. */
+  commentOn(hit) {
+    const place = hit && partPlace(this.THREE, hit, this.root, this.raycaster.ray.direction);
+    if (place) this.handlers.onPoint(place);
+    return Boolean(place);
+  }
+
+  /** The place of a comment drawn as a stroke: the first of its client
+   *  `points` on a part, as a click there with the tool armed. */
+  place(points) {
+    points.some(([clientX, clientY]) => {
+      this.aim({ clientX, clientY });
+      return this.commentOn(this.hits([this.root])[0]);
+    });
   }
 
   /** The raycaster through the point of a pointer event. */
@@ -925,6 +941,8 @@ export default class BoardView3D extends React.Component {
     this.toolSets = [false, true].map((on) => ({
       fit: () => this.stage.fit(),
       frame: () => this.stage.snapshot(),
+      face: () => this.stage.renderer.domElement,
+      place: ({ points }) => this.stage.place(points),
       measure: { on, toggle: () => this.setMeasuring(!this.stage.measuring), hint: MEASURE_HINT },
     }));
     // The board's insets' 3D view (see the header), and what its subscribers
