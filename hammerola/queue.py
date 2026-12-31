@@ -25,9 +25,9 @@ HINT = ("close one with: hammerola comments resolve <id> -m "
         "\"what was done about it\"")
 
 # (record key, label): `shot` is the viewer's render of what the person was
-# looking at, shown as "frame".
+# looking at, shown as "frame"; `drawing` is what they drew over it.
 PHOTO_KIND = "photo"
-ATTACHMENTS = ((PHOTO_KIND, "photo"), ("shot", "frame"))
+ATTACHMENTS = ((PHOTO_KIND, "photo"), ("shot", "frame"), ("drawing", "drawing"))
 
 # The extensions the hub stores an attachment under; a copy pinned to the hub's
 # by `test_the_client_takes_exactly_the_extensions_the_hub_stores`.
@@ -109,7 +109,7 @@ def files(args) -> int:
               for kind, label in ATTACHMENTS if record.get(kind)]
     if not wanted:
         # A success: most comments carry no photo.
-        print(f"no photo or frame on {cid}")
+        print(f"no photo, frame or drawing on {cid}")
         return 0
 
     dest = _destination(args)
@@ -122,7 +122,7 @@ def files(args) -> int:
             target.write_bytes(body)
         except OSError as error:
             raise ClientError(f"cannot write {target}: {error}") from error
-        print(f"  {label:<6} {name}  {len(body) / 1e3:.1f} kB")
+        print(f"  {label:<7} {name}  {len(body) / 1e3:.1f} kB")
     return 0
 
 

@@ -143,13 +143,16 @@ statement only: needed ≤ available. (A dimension went 170 → 139 → 112 → 
 
 ```sh
 hammerola comments                       # the open queue for this project
-hammerola comments files <id>            # its photo and camera frame, into .hammerola/
+hammerola comments files <id>            # its photo, camera frame and drawing, into .hammerola/
 hammerola comments resolve <id> -m "..." # close it, saying what was done
 ```
 
 A comment is a note a **person** left on a build in the browser: a point on the
 model, their camera angle, usually a photo of the printed part — the strongest
-evidence you get. In its place line, `at x y z (part coords)` and `facing` are
+evidence you get. A comment may also carry a drawing: the person's lines over
+one frame of the build, sometimes a sketch beside the part. It shows the shape
+asked for, so open it first.
+In the comment's place line, `at x y z (part coords)` and `facing` are
 the clicked point and the face's outward normal in the part's own coordinates:
 its solid as `parts()` returns it, unmoved by any view (a location the solid
 carries itself is not applied either), so they hold in every view of that build —

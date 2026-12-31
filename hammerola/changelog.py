@@ -147,6 +147,10 @@ ENTRIES = {
         "clip: the second, the point in the frame and the part under it; "
         "`comments files` saves that frame with the point marked.",
     ),
+    "0.9.3": (
+        "`hammerola comments` lists a `drawing`: what the person drew over the "
+        "frame, `comments files` saves it — look at it before starting.",
+    ),
 }
 
 

@@ -212,7 +212,7 @@ def test_a_comment_of_several_lines_stays_one_comment(hub, model, capsys):
 
 # -- fetching the attachments ------------------------------------------------
 def with_attachments(hub, model, pid="demo0001"):
-    """One comment carrying both a photo and the viewer's frame. -> its id.
+    """One comment carrying a photo, the viewer's frame and a drawing. -> its id.
 
     TWO FORMATS AND NOT ONE, because each attachment keeps the extension its own
     bytes earned: a phone photograph arrives as JPEG and the viewer's frame is
@@ -222,7 +222,8 @@ def with_attachments(hub, model, pid="demo0001"):
     publish_dev(hub, model)
     reply = hub.post_comment(pid, "dev", payload=comment_payload(),
                              photo=("part.jpg", JPEG_BYTES, "image/jpeg"),
-                             shot=("frame.png", PNG_BYTES, "image/png"))
+                             shot=("frame.png", PNG_BYTES, "image/png"),
+                             drawing=("lines.png", PNG_BYTES, "image/png"))
     assert reply.status_code == 201, reply.text
     return reply.json()["id"]
 
@@ -241,6 +242,7 @@ def test_files_saves_the_bytes_that_were_posted(hub, model, capsys):
     fetched = model / sources.SCRATCH_DIR / "comments"
     assert (fetched / f"{cid}.jpg").read_bytes() == JPEG_BYTES
     assert (fetched / f"{cid}.shot.png").read_bytes() == PNG_BYTES
+    assert (fetched / f"{cid}.drawing.png").read_bytes() == PNG_BYTES
     assert str(fetched) in out
 
 
@@ -261,7 +263,7 @@ def test_a_comment_with_no_attachments_is_a_success(hub, model, capsys):
     capsys.readouterr()
 
     assert run(model, "comments", "files", cid) == 0
-    assert f"no photo or frame on {cid}" in capsys.readouterr().out
+    assert f"no photo, frame or drawing on {cid}" in capsys.readouterr().out
 
 
 def test_the_client_takes_exactly_the_extensions_the_hub_stores():

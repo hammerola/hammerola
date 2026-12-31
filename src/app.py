@@ -138,6 +138,7 @@ Routing (SPEC 3, 7.4):
     GET  /api/v1/comments/<id>                one comment              read
     GET  /api/v1/comments/<id>/photo          its photo                read
     GET  /api/v1/comments/<id>/shot           its rendered frame       read
+    GET  /api/v1/comments/<id>/drawing        the drawing over it      read
     POST /api/v1/comments/<id>/resolve        mark it handled          write
 
     GET    /api/v1/proposals/<pid>            the project's proposal   read
@@ -303,7 +304,7 @@ from src.accounts import (ACCOUNTS_FILE, GOOGLE_NO_ACCOUNT,
                           AccountStore, LoginTaken,
                           announce_one_time_password, hub_secret,
                           normalize_domain, normalize_login)
-from src.comments import (PHOTO_KIND, SHOT_KIND, CommentError, CommentStore,
+from src.comments import (ATTACHMENT_KINDS, CommentError, CommentStore,
                           normalize_since, validate_payload)
 from src.buildproc import INSPECT_MEASURE, INSPECT_SNAPSHOT
 from src.jobs import (QUEUE_FULL_ERROR, QUEUE_FULL_RETRY_AFTER_SECONDS,
@@ -1796,7 +1797,7 @@ class HubHandler(BaseHTTPRequestHandler):
 
         cid = rest[0]
         if len(rest) > 2 or (len(rest) == 2
-                             and rest[1] not in (PHOTO_KIND, SHOT_KIND)):
+                             and rest[1] not in ATTACHMENT_KINDS):
             return self._error(404, "not found", with_body=with_body)
         record = self.server.comment_store.get(cid)
         if record is None:
@@ -1830,7 +1831,7 @@ class HubHandler(BaseHTTPRequestHandler):
                           with_body=with_body)
 
     def _serve_attachment(self, cid: str, kind: str, with_body: bool):
-        """An uploaded photo, or the viewer's render of the frame.
+        """An uploaded photo, the viewer's render of the frame, or a drawing.
 
         Bytes that arrived outside the archive rules: the content type comes
         from the closed set above, never the request, plus
@@ -2849,7 +2850,7 @@ class HubHandler(BaseHTTPRequestHandler):
         # filenames and their declared content types are dropped here and go
         # no further: `comments.sniff_image` decides what they are.
         attachments = {}
-        for kind in (PHOTO_KIND, SHOT_KIND):
+        for kind in ATTACHMENT_KINDS:
             part = parts.get(kind)
             if part is not None and part.data:
                 attachments[kind] = part.data

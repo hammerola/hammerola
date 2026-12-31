@@ -12,7 +12,7 @@
     log [dev|<revision>]      read a build log again
     comments                  the project's comment queue
     comments resolve <id>     close one, with an optional note
-    comments files <id>       save its photo and frame to disk
+    comments files <id>       save its photo, frame and drawing to disk
     proposal                  the rough body a person drew over the model
     proposal rm               remove it — asks for the project id to be typed
     skill                     the agent instructions: this machine's, and the hub's
@@ -248,7 +248,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-m", "--note", default=None,
         help="what was done about it; stored with the comment")
     attachments = queue_commands.add_parser(
-        "files", help="download this comment's photo and frame")
+        "files", help="download this comment's photo, frame and drawing")
     attachments.add_argument(
         "id", help="the comment id, as `hammerola comments` prints it")
     attachments.add_argument(
