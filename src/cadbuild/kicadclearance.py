@@ -13,12 +13,14 @@ to hand it only the triangles that can be the nearest:
   * A part inside the material is asked about apart from the distance, by a
     corner of each connected piece of the parts (`_seeds`): the kernel answers
     0 inside a Solid, but the way to the surface when that Solid is held in a
-    Compound, as a boolean returns it. A piece whose corner is outside and
-    which reaches into the material goes through a face, so its distance to
-    that face is 0.
-  * The distance from those corners is the first answer, and the rest can only
-    lower it. A triangle is no nearer than its box is to a box of a patch of a
-    face (`_patches`), never to the box of the body: a case's holds the whole
+    Compound, as a boolean returns it. A corner outside the body's box needs
+    no asking. A piece whose corner is outside and which reaches into the
+    material goes through a face, so its distance to that face is 0.
+  * The distance from those corners, and from the group of triangles whose box
+    is nearest to a face's, is the first answer, and the rest can only lower
+    it: the nearer it is, the fewer triangles are bounded one by one. A
+    triangle is no nearer than its box is to a box of a patch of a face
+    (`_patches`), never to the box of the body: a case's holds the whole
     board. A group of triangles is asked before each of its own (`_near`).
   * The triangles left are measured in the order of that bound, in growing
     batches, until none left could be nearer than the least distance found by
@@ -61,29 +63,42 @@ def parts_clearance(records):
         raise ValueError("parts_clearance: no fitted part with a 3D model in these records, "
                          "so there is nothing to measure from")
     triangles = np.vstack(fitted)
-    seeds = _seeds(triangles).tolist()
-    corners = cq.Compound.makeCompound([cq.Vertex.makeVertex(*seed) for seed in seeds])
+    seeds = _seeds(triangles)
+    corners = cq.Compound.makeCompound([cq.Vertex.makeVertex(*seed) for seed in seeds.tolist()])
     boxes = triangles.min(axis=1), triangles.max(axis=1)
     _, cell = np.unique(np.floor(triangles.mean(axis=1) / GROUP_CELL), axis=0,
                         return_inverse=True)
     order = np.argsort(cell.ravel(), kind="stable")
     groups = np.split(order, np.flatnonzero(np.diff(cell.ravel()[order])) + 1)
+    group_low = np.array([boxes[0][group].min(axis=0) for group in groups])
+    group_high = np.array([boxes[1][group].max(axis=0) for group in groups])
 
     def gap(body):
         inside = checklib.material_at(body, "parts_clearance")
-        if any(inside(*seed) for seed in seeds):
-            return 0.0
         shapes = checklib._shapes(body, "parts_clearance")
         faces = [face for shape in shapes for face in shape.Faces()]
-        least = corners.distance(cq.Compound.makeCompound(shapes))
-        bounds, which, of = _near(boxes, groups, faces, least)
+        face_boxes = [face.BoundingBox() for face in faces]
+        low = np.array([(box.xmin, box.ymin, box.zmin) for box in face_boxes])
+        high = np.array([(box.xmax, box.ymax, box.zmax) for box in face_boxes])
+        in_box = ((seeds >= low.min(axis=0)) & (seeds <= high.max(axis=0))).all(axis=1)
+        if any(inside(*seed) for seed in seeds[in_box].tolist()):
+            return 0.0
+
+        def measured(least, some, by):
+            """`least`, or the distance from the triangles `some` to the faces `by`
+            when that is less."""
+            flat = _flat_faces(triangles[some])
+            return least if not flat else min(least, cq.Compound.makeCompound(flat).distance(
+                cq.Compound.makeCompound([faces[i] for i in by])))
+
+        apart = _apart(group_low[:, None], group_high[:, None], low, high)
+        group, face = np.unravel_index(apart.argmin(), apart.shape)
+        least = measured(corners.distance(cq.Compound.makeCompound(shapes)), groups[group], [face])
+        bounds, which, of = _near(boxes, groups, apart, faces, least)
         start, size = 0, BATCH
         while start < len(bounds) and bounds[start] < least - TIE:
             batch = slice(start, start + size)
-            flat = _flat_faces(triangles[np.unique(which[batch])])
-            if flat:
-                least = min(least, cq.Compound.makeCompound(flat).distance(
-                    cq.Compound.makeCompound([faces[i] for i in np.unique(of[batch])])))
+            least = measured(least, np.unique(which[batch]), np.unique(of[batch]))
             start, size = start + size, size * 2
         return least
 
@@ -106,28 +121,26 @@ def _seeds(triangles):
     return points[np.unique(piece, return_index=True)[1]]
 
 
-def _near(boxes, groups, faces, least):
+def _near(boxes, groups, apart, faces, least):
     """The pairs of a triangle and a face whose bound is under `least`, nearest
     first: (the bounds, the triangles' indices, the faces'). `boxes` is the
-    triangles' (low corners, high corners), `groups` their indices by group."""
+    triangles' (low corners, high corners), `groups` their indices by group,
+    `apart` how far each group's box is from each face's."""
     import numpy as np
 
     low, high = boxes
-    group_low = np.array([low[group].min(axis=0) for group in groups])
-    group_high = np.array([high[group].max(axis=0) for group in groups])
     bounds, which, of = [np.zeros(0)], [np.zeros(0, dtype=int)], [np.zeros(0, dtype=int)]
     for number, face in enumerate(faces):
-        box = face.BoundingBox()
-        near = np.flatnonzero(_apart(group_low, group_high, (box.xmin, box.ymin, box.zmin),
-                                     (box.xmax, box.ymax, box.zmax)) < least)
+        near = np.flatnonzero(apart[:, number] < least)
         if not len(near):
             continue
-        patch_low, patch_high = _patches(face, box.DiagonalLength)
+        patch_low, patch_high = _patches(face)
         for index in near:
-            reach = _apart(group_low[index], group_high[index], patch_low, patch_high) < least
+            group = groups[index]
+            reach = _apart(low[group].min(axis=0), high[group].max(axis=0),
+                           patch_low, patch_high) < least
             if not reach.any():
                 continue
-            group = groups[index]
             bound = _apart(low[group][:, None], high[group][:, None],
                            patch_low[reach], patch_high[reach]).min(axis=1)
             kept = bound < least
@@ -147,8 +160,8 @@ def _apart(low, high, other_low, other_high):
                           axis=-1)
 
 
-def _patches(face, size):
-    """The boxes of a face of `size` mm cut evenly along both its parameters:
+def _patches(face):
+    """The boxes of a face cut evenly along both its parameters:
     (their low corners, their high ones). The box of a whole cylinder holds
     all that is inside it, and would bound nothing there.
 
@@ -169,7 +182,7 @@ def _patches(face, size):
     # distance is measured to as well, lie off its surface by no more.
     off = BRep_Tool.MaxTolerance_s(face.wrapped, TopAbs_VERTEX)
     u0, u1, v0, v1 = BRepTools.UVBounds_s(face.wrapped)
-    count = min(PATCHES, 1 + int(size / PATCH))
+    count = min(PATCHES, 1 + int(face.BoundingBox().DiagonalLength / PATCH))
     us, vs = np.linspace(u0, u1, count + 1).tolist(), np.linspace(v0, v1, count + 1).tolist()
     torus = surface.Torus() if surface.GetType() == GeomAbs_Torus else None
     found = []

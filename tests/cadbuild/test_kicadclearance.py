@@ -103,7 +103,7 @@ def test_the_patches_of_a_turned_fillet_hold_it():
     tori = [face for face in body.val().Faces() if face.geomType() == "TORUS"]
     assert len(tori) == 2
     for face in tori:
-        low, high = _patches(face, face.BoundingBox().DiagonalLength)
+        low, high = _patches(face)
         points = np.array([point.toTuple() for point in face.tessellate(1e-3)[0]])
         held = ((points[:, None] >= low - 1e-6) & (points[:, None] <= high + 1e-6)).all(axis=2)
         assert held.any(axis=1).all()
