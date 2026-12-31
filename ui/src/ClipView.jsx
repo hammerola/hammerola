@@ -231,6 +231,8 @@ export default class ClipView extends React.Component {
     this.asked = 0;
     this.onKey = (event) => this.key(event);
     this.onFrame = () => this.frameCame();
+    // The picture stands while the page is hidden, and the music would go on.
+    this.onHidden = () => { if (document.hidden) this.play(false); };
     this.togglePlay = () => this.play(!this.state.playing);
     this.toggleSave = () => {
       if (this.state.saving === null) this.save();
@@ -251,6 +253,7 @@ export default class ClipView extends React.Component {
     // In the capture phase: the model under the document may still have the focus,
     // and its viewer keeps Space from the window (viewport/holdkey.js).
     window.addEventListener('keydown', this.onKey, true);
+    document.addEventListener('visibilitychange', this.onHidden);
     // The labels are drawn at the frame's size on screen, so again at each new
     // one; the viewport follows its own.
     this.observer = new ResizeObserver(() => this.letter());
@@ -275,6 +278,7 @@ export default class ClipView extends React.Component {
     this.observer.disconnect();
     if (this.audio) this.audio.close();
     window.removeEventListener('keydown', this.onKey, true);
+    document.removeEventListener('visibilitychange', this.onHidden);
   }
 
   async load() {
@@ -444,8 +448,12 @@ export default class ClipView extends React.Component {
   sound() {
     this.hush();
     if (!this.music) return;
+    // A phone in silent mode mutes a page's Web Audio unless the page says it plays
+    // media, as a <video> does. It is WebKit that mutes; other browsers may lack the
+    // setting.
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
     this.audio = this.audio || new AudioContext();
-    // Safari on a phone interrupts it when the reader leaves the page, and leaves it so.
+    // A phone can interrupt it, for a call or another app's sound, and leave it so.
     this.audio.resume();
     this.tune = this.audio.createBufferSource();
     this.tune.buffer = this.music;

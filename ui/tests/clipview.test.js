@@ -376,6 +376,8 @@ it('plays the music the clip names from the moment under the slider, and puts it
   const tune = { name: 'tune' }
   const close = vi.fn()
   const resume = vi.fn()
+  const session = { type: 'auto' }
+  vi.stubGlobal('navigator', Object.create(navigator, { audioSession: { value: session } }))
   vi.stubGlobal('OfflineAudioContext', class { decodeAudioData() { return Promise.resolve(tune) } })
   vi.stubGlobal('AudioContext', class {
     close = close
@@ -401,9 +403,17 @@ it('plays the music the clip names from the moment under the slider, and puts it
   expect(heard).toEqual([['tune', 0, 3.5], 'stop', ['tune', 0.9, 2.6]])
   // A browser may have stopped the sound between the two.
   expect(resume).toHaveBeenCalledTimes(2)
+  // Heard from a phone in silent mode.
+  expect(session.type).toBe('playback')
   // Over with the clip, however long the file is.
   await c.pass(9)
   expect(heard.slice(3)).toEqual(['stop'])
+  // Or with the page left for another tab or app.
+  await c.press()
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  hidden.mockRestore()
+  expect([c.strip()[0], heard.length, heard.at(-1)]).toEqual(['Play', 6, 'stop'])
   makeVideo.mockResolvedValue(null)
   await act(async () => { c.page.querySelector('[title^="Download the video"]').click() })
   expect(makeVideo.mock.calls.at(-1)[3]).toBe(tune)
