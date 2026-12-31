@@ -114,9 +114,10 @@ export const chip = (show, bg, border, color) => 'pointer-events:auto;display:' 
    is 12px off the bottom edge and the bar about 35px tall (`BAR_LAYER`,
    `viewMenuStyle` in viewlist.jsx), so at 56px the toast leaves the buttons
    under it visible and clickable — Comments among them, right after a comment
-   is sent. Over a clip (`clip`) it stands above the strip with the slider too. */
+   is sent. Over a clip (`clip`) it stands above the strip with the slider too,
+   and `strip` pixels higher over the drawing's (`stripRoom` in comments.jsx). */
 export const TOAST_MS = 2600;
-export const toastStyle = (show, clip = false, strip = false) => `position:absolute;left:50%;bottom:${(clip ? 140 : 56) + (strip ? 46 : 0)}px;transform:translateX(-50%);padding:9px 16px;background:var(--tooltip-bg);color:var(--tooltip-text);border-radius:7px;font:500 12px ${SANS};box-shadow:0 6px 20px var(--shadow);z-index:70;display:` + (show ? 'block' : 'none');
+export const toastStyle = (show, clip = false, strip = 0) => `position:absolute;left:50%;bottom:${(clip ? 140 : 56) + strip}px;transform:translateX(-50%);padding:9px 16px;background:var(--tooltip-bg);color:var(--tooltip-text);border-radius:7px;font:500 12px ${SANS};box-shadow:0 6px 20px var(--shadow);z-index:70;display:` + (show ? 'block' : 'none');
 
 /* -- the four icons a tree row is drawn with ------------------------------- */
 //
@@ -272,7 +273,7 @@ export const GROUP_HEAD = `padding:${GROUP_PAD[0]}px 14px ${GROUP_PAD[1]}px;font
  * its rows read as the tree's: the eye first in the tree's slot (`SLOT_24`),
  * then the colour and the name in the tree's type. The board's panel adds
  * `visibility` to the card, because it stays mounted while the board is
- * hidden. */
+ * hidden. Each opens folded on a narrow window, half of which it would cover. */
 export const LAYER_PANEL = 'position:absolute;top:10px;left:12px;width:200px;max-width:calc(100% - 24px);max-height:calc(100% - 20px);'
   + 'box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;'
   + `background:var(--float-bg);border:1px solid var(--line);border-radius:9px;box-shadow:0 4px 16px var(--shadow-soft);font:400 11.5px ${SANS};color:var(--text)`;

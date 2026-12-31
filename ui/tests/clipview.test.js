@@ -158,7 +158,7 @@ it('opens paused on its first frame, and tells the page that it can save one', a
   expect(c.strip()).toEqual(['Play', '0.0 / 3.5 s', 0])
   stands(momentAt(PORTRAIT, 0))
   expect(c.props.onReady).toHaveBeenCalledTimes(1)
-  expect(Object.keys(c.props.onTools.mock.calls.at(-1)[0])).toEqual(['frame', 'hold', 'face', 'place'])
+  expect(Object.keys(c.props.onTools.mock.calls.at(-1)[0])).toEqual(['frame', 'hold', 'face', 'place', 'moment'])
 })
 
 it('shows the moment the slider is dragged to, every part and the camera where the video has them', async () => {
@@ -475,7 +475,8 @@ it('pauses as the Comment tool is armed, and takes a click as a point of the fra
   expect([place.area, place.part]).toEqual([[1079, 0, 0, 0], undefined])
   // A drawing begun beside the picture hangs at its first point inside; one all
   // beside it has the moment alone.
-  const { place: drawn } = c.props.onTools.mock.calls.at(-1)[0]
+  const { place: drawn, moment } = c.props.onTools.mock.calls.at(-1)[0]
+  expect(moment()).toEqual({ at: 2, shot: 2, t: 0.5 })
   layer.parentElement.getBoundingClientRect = () => ({ left: 10, top: 20, right: 280, bottom: 500, width: 270, height: 480 })
   drawn({ points: [[500, 20], [10 + 135, 20 + 120]] })
   expect(comment.onArea.mock.calls.at(-1)[1].area).toEqual([540, 480, 0, 0])

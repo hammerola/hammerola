@@ -728,20 +728,23 @@
   document (`ui/src/comments.jsx`)
 - `ui/src/comments.jsx` — the comments both pages share: loading the
   project's queue, the draft on a document, Send and resolve, the header's
-  button with the open count, the composer, the strip of drawing tools over the
-  bar while Comment is armed or a draft is open, and the rail; what a rail row
+  button with the open count, the composer — a card in the corner, or on a
+  narrow window and a touch screen one row in the bar's place — the strip of
+  drawing tools over the bar while Comment is armed or a draft is open, and the
+  rail; what a rail row
   says and opens is `ui/src/feedview.js`
 - `ui/src/DrawLayer.jsx` — drawing over the view for a comment: the layer over
   the page's stage that holds a still of the view and the strokes, shown from
   the first of them; it also paints the picture Send posts as `drawing`.
+  One finger draws, two are passed to the view as a touchpad's wheel events.
   The strokes, undo and Clear are `ui/src/sketch.js`, without the DOM; what a
-  view does for it is `face`, `place` and `hold` beside `frame` (`onTools` in
-  `ui/src/DocumentView.jsx`)
+  view does for it is `face`, `areas` or `place`, and `hold` and `moment`
+  beside `frame` (`onTools` in `ui/src/DocumentView.jsx`)
 - `ui/src/viewlist.jsx` — the bar at the bottom of both pages and the list of
   views in it: `toolBar` (the views, then Measure, Comment, Add primitive, Fit,
   on the model's page in a browser with AR Quick Look or WebXR AR (Chrome on
   Android) `AR` (`arBtn`, see `ui/src/ar.js`), Frame, Split (a second view
-  beside the page, at every width with Fit, AR and Settings), Settings, a tool
+  beside the page, at every width with Comment, Fit, AR and Settings), Settings, a tool
   that does not apply drawn out of service, Settings among them where no model
   is on screen; the Settings card, `settingsView` and `settingsCard`; with a
   document open, `DocFile` on the strip to the bar's left: Download and Copy
@@ -751,7 +754,8 @@
   (`documentRows`: a row each but for a hidden one), the styles of the bar,
   the card and the document's layer, and `savePng` (Frame's file). The views
   are a strip of pills while they fit (`VIEW_TABS_MAX`) and nothing else needs
-  a row; with documents they are the card.
+  a row; with documents, and on a narrow window from two views on, they are the
+  card.
   `chromeview.js` builds the model page's values and `DocShell.docBar` its own
 - `ui/src/DocumentView.jsx` — one document, as both pages draw it: markdown
   drawn by `ui/src/docmd.js` (markdown-it with HTML off, its tokens turned into

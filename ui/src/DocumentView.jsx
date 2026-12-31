@@ -49,12 +49,15 @@
 // none of. For a comment's picture the page calls `frame(draft)`; a clip shows
 // the draft's frame with its point marked (ClipView.jsx), the rest what is on
 // screen. A view a comment can be drawn over (DrawLayer.jsx) hands two more:
-// `face()`, the element that frame fills on screen, and
-// `place({ points, box })`, a stroke's client points and their bounding box,
-// which takes a comment's place under it as a click or a drag there would
-// (`onArea`), and may take none. A view that moves by itself adds `hold()`,
-// which stops it. The Gerbers, the board and the schematic, and the board's 3D
-// model can do all but `hold`; a clip, whose camera is its own, has no `fit`; a
+// `face()`, the element that frame fills on screen, and how a drawing says where
+// its comment hangs. A flat one — the Gerbers, the board, the schematic — hands
+// `areas()`, which answers for the view as it stands then: a function of a box on
+// the face, CSS pixels from its corner, whose answer is the comment's place. The
+// board's 3D model and a clip hand `place({ points })`, a stroke's client points,
+// which takes a place under it as a click there would (`onArea`), and may take
+// none. A view that moves by itself adds `hold()`, which stops it, and `moment()`,
+// what it stands at. The Gerbers, the board and the schematic, and the board's 3D
+// model can do all but those two; a clip, whose camera is its own, has no `fit`; a
 // markdown page, a text file, an image and a file in a frame have none. The view
 // on screen of a KiCad design says it again for each member, and again when it
 // is shown after being kept hidden (KicadView.jsx); this component says null as

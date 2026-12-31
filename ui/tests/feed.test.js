@@ -222,6 +222,16 @@ describe('a comment that was just filed', () => {
     expect(sent.part).toBe('/model/plate')
   })
 
+  it('opens the rail on it, but not over the view of a narrow window', async () => {
+    const composer = { part: 'plate', partId: '/model/plate', key: 'plate', p: null, text: 'too thin', photo: null }
+    for (const narrow of [false, true]) {
+      answering({ status: 201 }, served([]))
+      const c = page({ composer, narrow, rail: false })
+      await c.sendComment()
+      expect([c.state.composer, c.state.rail]).toEqual([null, !narrow])
+    }
+  })
+
   it('posts the face normal beside the point, both in the part\'s frame', async () => {
     // What the comment's arrow stands out along once the queue comes back; the
     // hub keeps it next to `point`, and `frame` says whose coordinates they are.
@@ -500,12 +510,16 @@ describe('the pictures a comment carries', () => {
     const c = page({ composer: draft })
     // The viewport as `frameBlob` asks it: the library's own render of the frame
     // (`el.snapshot()`), which is the picture that rides along by itself.
-    c.host = { current: { snapshot: async () => frame } }
+    const canvas = document.createElement('canvas')
+    canvas.style.backgroundColor = 'rgb(1, 2, 3)'
+    document.body.appendChild(canvas)
+    onTestFinished(() => canvas.remove())
+    c.host = { current: { snapshot: async () => frame, face: () => canvas } }
 
     await c.sendComment()
 
     expect(shrink).toHaveBeenCalledWith(
-      frame, { maxSide: SHOT_MAX_SIDE, quality: SHOT_QUALITY })
+      frame, { maxSide: SHOT_MAX_SIDE, quality: SHOT_QUALITY, grounds: expect.arrayContaining(['rgb(1, 2, 3)']) })
   })
 
   it('names each part after what the blob actually turned out to be', async () => {
@@ -514,7 +528,7 @@ describe('the pictures a comment carries', () => {
     // whoever has to read one in a network panel.
     const fetching = answering({ status: 201 }, served([]))
     const c = page({ composer: { ...draft, photo: picture('image/webp') } })
-    c.host = { current: { snapshot: async () => picture('image/png') } }
+    c.host = { current: { snapshot: async () => picture('image/png'), face: () => null } }
 
     await c.sendComment()
 
@@ -1040,7 +1054,7 @@ describe('a comment with a drawing', () => {
     part: 'plate(2)', partId: '/model/plate', key: 'plate', p: null, text: 'too thin', photo: null, ...over,
   })
 
-  it('is rendered and posted beside the frame, and no field where the draft has none', async () => {
+  it('is posted in place of the bare frame of its own view, and beside the frame of any other', async () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
       new Proxy({}, { get: () => () => {} }))
     vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(
@@ -1048,17 +1062,32 @@ describe('a comment with a drawing', () => {
     onTestFinished(() => vi.restoreAllMocks())
     const stroke = { kind: 'text', ink: '#111111', at: [1, 1], text: 'x' }
     const still = { rect: { left: 0, top: 0, width: 10, height: 10 }, grounds: [], ready: Promise.resolve({}) }
-    const fetching = answering({ status: 201 }, served([]), { status: 201 }, served([]))
-    const c = page({ composer: draft({ drawing: { size: [20, 10], still, items: [stroke], past: [[]] } }) })
+    const drawing = (over) => ({ view: 'v', doc: null, size: [20, 10], still, items: [stroke], past: [[]], ...over })
+    const sent = async (over, on = {}) => {
+      const fetching = answering({ status: 201 }, served([]))
+      const bare = async () => new Blob(['bare'], { type: 'image/png' })
+      const c = page({ view: 'v', composer: draft({ ...on, drawing: drawing(over) }), docTools: { frame: bare, face: () => null } })
+      c.host = { current: { snapshot: bare, face: () => null } }
+      await c.sendComment()
+      return ['drawing', 'shot'].map((field) => fetching.mock.calls[0][1].body.has(field))
+    }
 
-    await c.sendComment()
-    expect(fetching.mock.calls[0][1].body.get('drawing').name).toBe('drawing.png')
-    expect(shrink).toHaveBeenCalledWith(expect.anything(), { maxSide: PHOTO_MAX_SIDE, quality: PHOTO_QUALITY })
-
+    expect(await sent()).toEqual([true, false])
+    expect(shrink).toHaveBeenCalledWith(expect.anything(), { maxSide: SHOT_MAX_SIDE, quality: SHOT_QUALITY })
+    // over another view, a build that has left, and a document
+    expect(await sent({ view: 'other' })).toEqual([true, true])
+    expect(await sent({ view: null })).toEqual([true, true])
+    expect(await sent({ view: null, doc: 'board.kicad_pcb' })).toEqual([true, true])
+    // a comment on a document, and on a moment of a clip
+    const board = { view: null, doc: 'board.kicad_pcb' }
+    expect(await sent(board, { doc: board.doc })).toEqual([true, false])
+    expect(await sent(board, { doc: 'other.kicad_pcb' })).toEqual([true, true])
+    expect(await sent({}, { doc: board.doc })).toEqual([true, true])
+    const clip = { doc: 'demo.clip', moment: { at: 5, shot: 1, t: 5 } }
+    expect(await sent({ view: null, doc: clip.doc, moment: 5 }, clip)).toEqual([true, false])
+    expect(await sent({ view: null, doc: clip.doc, moment: 8 }, clip)).toEqual([true, true])
     // a cleared drawing, kept for its undo, is none
-    c.state.composer = draft({ drawing: { size: [20, 10], still, items: [], past: [[], [stroke]] } })
-    await c.sendComment()
-    expect(fetching.mock.calls[2][1].body.has('drawing')).toBe(false)
+    expect(await sent({ items: [], past: [[], [stroke]] })).toEqual([false, true])
   })
 
   it('shows its picture in its row, which opens large over the stage and not the row', () => {

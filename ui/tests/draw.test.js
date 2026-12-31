@@ -9,11 +9,11 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 vi.mock('/_v/ecad-viewer.js', () => ({}))
 
-import { composerView, drawingHere } from '../src/comments.jsx'
+import { armHint, commenting, commentingHere, composerView, drawingHere, firstPen, modeOff, typeInto } from '../src/comments.jsx'
 import DrawLayer from '../src/DrawLayer.jsx'
 import GerberView from '../src/GerberView.jsx'
-import KicadView from '../src/KicadView.jsx'
-import { add, boxOf, clear, FIRST_PEN, strokePoints, undo } from '../src/sketch.js'
+import KicadView, { AREA_EVENT } from '../src/KicadView.jsx'
+import { add, boxOf, clear, drawnBox, FIRST_PEN, ovalOf, strokePoints, undo } from '../src/sketch.js'
 import { drained } from './component.js'
 
 const EMPTY = { items: [], past: [] }
@@ -31,10 +31,24 @@ describe('the drawing', () => {
   it('says where a stroke runs, from its start', () => {
     expect(strokePoints(LINE)[0]).toEqual([10, 20])
     expect(strokePoints(LINE).at(-1)).toEqual([30, 60])
-    expect(boxOf(strokePoints(OVAL))).toEqual({ left: 0, top: 0, right: 20, bottom: 10 })
     expect(boxOf(strokePoints({ kind: 'rect', from: [5, 5], to: [1, 9] })))
       .toEqual({ left: 1, top: 5, right: 5, bottom: 9 })
     expect(strokePoints({ kind: 'text', at: [7, 8] })).toEqual([[7, 8]])
+  })
+
+  it('puts an oval round the rectangle dragged, whichever way, through its corners', () => {
+    for (const item of [OVAL, { ...OVAL, from: OVAL.to, to: OVAL.from }]) {
+      const { x, y, rx, ry } = ovalOf(item)
+      for (const [px, py] of [[0, 0], [20, 0], [0, 10], [20, 10]]) {
+        expect(((px - x) / rx) ** 2 + ((py - y) / ry) ** 2).toBeCloseTo(1)
+      }
+      expect(strokePoints(item)[0][0]).toBeCloseTo(x - rx)
+    }
+  })
+
+  it('has one box round everything drawn, a text whole', () => {
+    expect(drawnBox([LINE, { kind: 'pen', points: [[5, 30], [8, 90]] }, { kind: 'text', at: [25, 1], text: 'here', width: 40 }]))
+      .toEqual({ left: 5, top: 1, right: 65, bottom: 90 })
   })
 })
 
@@ -62,6 +76,9 @@ function page(state = {}, { docOpen = null, tools = null, compared = false, view
 
 const on = (v) => [v.stripOn, !!v.drawLayer]
 
+/** A phone: a finger is what the reader points with. */
+const byFinger = () => vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(pointer: coarse)' }))
+
 describe('the strip and the layer', () => {
   it('stand while the tool is armed or the composer is shown, the layer with a drawing tool in hand', () => {
     expect(on(page().values())).toEqual([true, true])
@@ -70,7 +87,7 @@ describe('the strip and the layer', () => {
     expect(on(page({ pen: FIRST_PEN }).values())).toEqual([true, false])
   })
 
-  it('are not there over markdown, the picture of Render, a comparison, a narrow window or without the token', () => {
+  it('are not there over markdown, the picture of Render, a comparison or without the token', () => {
     const tools = { frame() {}, face() {}, place() {} }
     expect(on(page({}, { docOpen: BOARD, tools }).values())).toEqual([true, true])
     // a view that hands no frame yet, and markdown, whose view hands none ever
@@ -78,7 +95,6 @@ describe('the strip and the layer', () => {
     expect(on(page({}, { docOpen: NOTES }).values())).toEqual([false, false])
     expect(on(page({ picture: true }).values())).toEqual([false, false])
     expect(on(page({}, { compared: true }).values())).toEqual([false, false])
-    expect(on(page({ narrow: true }).values())).toEqual([false, false])
     expect(on(page({}, { viewer: true }).values())).toEqual([false, false])
   })
 
@@ -86,7 +102,7 @@ describe('the strip and the layer', () => {
     const composer = { text: '', drawing: DRAWING }
     const here = page({ tool: null, composer, pen: FIRST_PEN }).values()
     expect([here.drawLayer.drawing, here.pointOff, here.undoOff]).toEqual([DRAWING, true, false])
-    expect(here.compFrameText).toBe('frame + your drawing — attached automatically')
+    expect(here.compFrameText).toBe('frame with your drawing — attached automatically')
     const away = page({ composer, view: 'print' }).values()
     expect([away.drawLayer, away.pen.tool, away.pointOff, !!away.pensOff, away.undoOff, away.clearOff])
       .toEqual([null, 'point', false, true, true, true])
@@ -132,18 +148,41 @@ describe('the strip and the layer', () => {
 })
 
 describe('the first stroke', () => {
-  const stroke = () => ({ drawing: DRAWING, points: [[1, 2]], box: boxOf([[1, 2]]) })
+  const stroke = () => ({ drawing: DRAWING, points: [[1, 2]] })
+  // how a stroke lands on the draft: with no area taken by hand before it
+  const LANDED = { ...DRAWING, from: null }
 
   it('asks the view what it lies on, and lands on the draft that makes', () => {
     const c = page()
     const made = { part: 'lid', partId: '/model/lid', text: '' }
     c.model.place.mockImplementation(() => c.setState({ composer: made }))
-    const given = stroke()
-    c.values().drawLayer.onStart(given)
-    expect(c.model.place).toHaveBeenCalledWith({ points: [[1, 2]], box: given.box })
-    expect(c.state.composer).toEqual({ ...made, drawing: DRAWING })
+    c.values().drawLayer.onStart(stroke())
+    expect(c.model.place).toHaveBeenCalledWith({ points: [[1, 2]] })
+    expect(c.state.composer).toEqual({ ...made, again: true, drawing: LANDED })
     expect(c.state.tool).toBeNull()
     expect(c.focus).toHaveBeenCalled()
+  })
+
+  it('leaves the keyboard of a touch screen down, a pin raising it', () => {
+    byFinger()
+    const c = page({ pen: firstPen() })
+    c.values().drawLayer.onStart(stroke())
+    c.values().focusText()
+    expect(c.focus).not.toHaveBeenCalled()
+    const box = { current: { focus: vi.fn() } }
+    typeInto(box, firstPen())
+    expect(box.current.focus).not.toHaveBeenCalled()
+    typeInto(box, FIRST_PEN)
+    expect(box.current.focus).toHaveBeenCalledTimes(1)
+  })
+
+  it('is offered to a finger where the view takes one, and markdown keeps its passage', () => {
+    const hints = () => [null, BOARD, { type: 'clip' }, { type: 'markdown' }].map(armHint)
+    const byMouse = hints()
+    byFinger()
+    expect(hints()).toEqual(['Draw with a finger, two fingers move the view',
+      'Draw with a finger, two fingers move the view', 'Draw with a finger', byMouse[3]])
+    expect(byMouse.filter((said) => said.startsWith('Draw'))).toEqual([])
   })
 
   it('leaves a draft already shown where it hangs', () => {
@@ -151,7 +190,7 @@ describe('the first stroke', () => {
     const c = page({ composer })
     c.values().drawLayer.onStart(stroke())
     expect(c.model.place).not.toHaveBeenCalled()
-    expect(c.state.composer).toEqual({ ...composer, drawing: DRAWING })
+    expect(c.state.composer).toEqual({ ...composer, again: true, drawing: LANDED })
     expect(c.state.tool).toBeNull()
   })
 
@@ -159,10 +198,85 @@ describe('the first stroke', () => {
     const c = page()
     c.values().drawLayer.onStart(stroke())
     expect(c.state.composer).toEqual({ part: 'model', partId: null, key: null, p: null, n: null, meas: null,
-      text: '', photo: null, drawing: DRAWING })
+      text: '', photo: null, again: true, drawing: LANDED })
     const board = page({}, { docOpen: BOARD, tools: { frame() {}, face() {}, place: vi.fn() } })
     board.values().drawLayer.onStart(stroke())
     expect(board.state.composer).toMatchObject({ doc: BOARD.file, part: 'board', partId: null, drawing: DRAWING })
+  })
+})
+
+describe('a drawing on a flat view', () => {
+  // the frame stands 100 px into the layer; a millimetre of the board is a pixel of it
+  const areaOf = ({ left, top, right, bottom }) => ({ frame: 'board', sheet: null,
+    area: [left, top, right - left, bottom - top], items: [`at ${left}`] })
+  const still = { rect: { left: 100, top: 0, width: 600, height: 600 }, areaOf }
+  const RECT = { kind: 'rect', ink: 'red', from: [300, 10], to: [320, 90] }
+  const first = () => ({ drawing: { ...DRAWING, view: null, doc: BOARD.file, still }, points: [] })
+  const board = (state) => page(state, { docOpen: BOARD, tools: { frame() {}, face() {}, areas() {} } })
+
+  it('hangs its comment on the area round every stroke, as they come and go', () => {
+    const c = board()
+    c.values().drawLayer.onStart(first())
+    expect(c.state.composer).toMatchObject({ doc: BOARD.file, frame: 'board', area: [-90, 20, 20, 40], items: ['at -90'] })
+    c.values().compType({ target: { value: 'both of these' } })
+    c.values().drawLayer.onChange((now) => add(now, RECT))
+    expect(c.state.composer).toMatchObject({ area: [-90, 10, 310, 80], text: 'both of these', again: true })
+    c.values().penUndo()
+    expect(c.state.composer).toMatchObject({ area: [-90, 20, 20, 40], text: 'both of these' })
+    // drawn afresh after a Clear, it owes nothing to what was wiped
+    c.values().penClear()
+    c.values().drawLayer.onStart({ ...first(), drawing: { ...first().drawing, items: [RECT] } })
+    expect(c.state.composer.area).toEqual([200, 10, 20, 80])
+  })
+
+  it('keeps the place taken by hand before it inside, and goes back to it with nothing drawn', () => {
+    const c = board({ tool: null, composer: { doc: BOARD.file, text: '', sheet: null, area: [500, 50, 0, 0], items: ['R5'] } })
+    c.values().drawLayer.onStart(first())
+    expect(c.state.composer).toMatchObject({ area: [-90, 20, 590, 40], items: ['R5', 'at -90'] })
+    c.values().penUndo()
+    expect(c.state.composer).toMatchObject({ area: [500, 50, 0, 0], items: ['R5'], drawing: null })
+  })
+})
+
+describe('a drawing over a build that has left', () => {
+  it('leaves the draft the place it was given since, as it is cleared', () => {
+    const still = { rect: { left: 0, top: 0 }, areaOf: vi.fn() }
+    const from = { area: [1, 1, 0, 0], sheet: null, items: [] }
+    const c = page({ composer: { doc: BOARD.file, area: [7, 7, 2, 2], text: '',
+      drawing: { ...DRAWING, view: null, doc: null, still, from } } }, { docOpen: BOARD, tools: { frame() {}, face() {}, areas() {} } })
+    c.values().penClear()
+    expect([c.state.composer.area, still.areaOf.mock.calls.length]).toEqual([[7, 7, 2, 2], 0])
+  })
+})
+
+describe('the Comment mode', () => {
+  it('stands through a draft and is taken up again as it closes, until it is turned off', () => {
+    const c = page()
+    c.values().drawLayer.onStart({ drawing: DRAWING, points: [] })
+    expect([c.state.tool, commenting(c.state)]).toEqual([null, true])
+    c.values().compCancel()
+    expect([c.state.composer, c.state.tool, on(c.values())]).toEqual([null, 'comment', [true, true]])
+    // off over a draft: the draft stays, and closing it leaves the tool down
+    c.values().drawLayer.onStart({ drawing: DRAWING, points: [] })
+    c.setState(modeOff(c.state))
+    expect([!!c.state.composer.drawing, commenting(c.state)]).toEqual([true, false])
+    c.values().compCancel()
+    expect([c.state.tool, on(c.values())]).toEqual([null, [false, false]])
+  })
+
+  it('is off over another view than the one the draft stands on, where a press turns it on', () => {
+    const s = { tool: null, composer: { doc: BOARD.file, again: true } }
+    const other = { id: 's', type: 'schematic', file: 's.kicad_sch' }
+    expect([BOARD, other, null].map((doc) => commentingHere(s, doc))).toEqual([true, false, false])
+    expect(commentingHere({ ...s, tool: 'comment' }, other)).toBe(true)
+  })
+
+  it('takes the draft to another spot with Point', () => {
+    const c = page({ tool: null, composer: { text: 'keep' } })
+    c.values().pickTool('line')
+    expect(c.state.tool).toBeNull()
+    c.values().pickTool('point')
+    expect([c.state.tool, c.state.composer.text]).toEqual(['comment', 'keep'])
   })
 })
 
@@ -171,6 +285,7 @@ describe('the first stroke', () => {
 /** A mounted layer over a surface, with a window listener in the page's place. */
 async function mounted(props = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
   const host = document.createElement('div')
   document.body.appendChild(host)
@@ -182,7 +297,7 @@ async function mounted(props = {}) {
   document.body.appendChild(card)
   face.getBoundingClientRect = () => ({ left: 10, top: 20, width: 100, height: 50 })
   const surface = { view: 'assembled', doc: null, hold: vi.fn(), frame: vi.fn(() => new Promise(() => {})),
-    face: () => face }
+    face: () => face, moment: () => ({ at: 2, shot: 2, t: 0.5 }) }
   const doors = { onStart: vi.fn(), onChange: vi.fn(), onFail: vi.fn(), focusText: vi.fn() }
   const root = createRoot(host)
   const draw = (over) => act(async () => root.render(createElement(DrawLayer,
@@ -202,10 +317,14 @@ async function mounted(props = {}) {
   const pointer = (type, x, y, button = 0) => act(async () => {
     layer.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button }))
   })
+  const finger = (type, id, x, y) => act(async () => {
+    layer.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y,
+      pointerId: id, pointerType: 'touch', isPrimary: id === 1 }))
+  })
   const key = (init) => act(async () => {
     layer.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }))
   })
-  return { layer, surface, paged, pointer, key, draw, ...doors }
+  return { layer, face, surface, paged, pointer, finger, key, draw, ...doors }
 }
 
 /** A drawing the page hands the layer, its frame still to come. */
@@ -220,12 +339,12 @@ describe('the drawing layer', () => {
     await c.pointer('pointermove', 900, 90)
     await c.pointer('pointerup', 900, 90)
     expect([c.surface.hold.mock.calls.length, c.surface.frame.mock.calls.length]).toEqual([1, 1])
-    const [{ drawing, points, box }] = c.onStart.mock.calls[0]
+    const [{ drawing, points }] = c.onStart.mock.calls[0]
     expect(drawing.items).toEqual([{ kind: 'line', ink: '#1f6fe0', from: [30, 40], to: [800, 90] }])
-    expect([drawing.view, drawing.doc, drawing.size, drawing.still.rect])
-      .toEqual(['assembled', null, [800, 600], { left: 10, top: 20, width: 100, height: 50 }])
+    expect([drawing.view, drawing.doc, drawing.moment, drawing.size, drawing.still.rect])
+      .toEqual(['assembled', null, 2, [800, 600], { left: 10, top: 20, width: 100, height: 50 }])
     expect(drawing.still.grounds).toContain('rgb(1, 2, 3)')
-    expect([points[0], box]).toEqual([[30, 40], { left: 30, top: 40, right: 800, bottom: 90 }])
+    expect([points[0], points.at(-1)]).toEqual([[30, 40], [800, 90]])
   })
 
   it('draws with the primary button only, and nothing for a shape that did not move', async () => {
@@ -251,7 +370,7 @@ describe('the drawing layer', () => {
     await act(async () => { input().dispatchEvent(enter) })
     expect(enter.defaultPrevented).toBe(true)
     expect(c.onStart.mock.calls[0][0].drawing.items)
-      .toEqual([{ kind: 'text', ink: '#e5322d', at: [30, 40], text: 'hole' }])
+      .toEqual([{ kind: 'text', ink: '#e5322d', at: [30, 40], text: 'hole', width: 0 }])
     expect(c.focusText).toHaveBeenCalledTimes(1)
 
     await c.pointer('click', 30, 40)
@@ -293,6 +412,39 @@ describe('the drawing layer', () => {
     expect(change(EMPTY).items).toEqual([{ kind: 'line', ink: '#1f6fe0', from: [30, 40], to: [400, 300] }])
   })
 
+  it('takes a stroke where it is seen when the layer has shrunk since the drawing was begun', async () => {
+    const c = await mounted({ drawing: { ...standing(), size: [1600, 600] } })
+    await c.pointer('pointerdown', 30, 40)
+    await c.pointer('pointermove', 400, 100)
+    await c.pointer('pointerup', 400, 100)
+    const [[change]] = c.onChange.mock.calls
+    expect(change(EMPTY).items).toEqual([{ kind: 'line', ink: '#1f6fe0', from: [60, 80], to: [800, 200] }])
+  })
+
+  it('gives two fingers to the view under it as a touchpad\'s, the stroke of the first dropped', async () => {
+    const c = await mounted()
+    const wheels = []
+    document.elementFromPoint = () => c.face
+    onTestFinished(() => { delete document.elementFromPoint })
+    c.face.addEventListener('wheel', (e) => wheels.push([e.ctrlKey, e.deltaX, e.deltaY, e.clientX, e.fingers]))
+    await c.finger('pointerdown', 1, 100, 100)
+    await c.finger('pointermove', 1, 110, 100)
+    await c.finger('pointerdown', 2, 210, 100)
+    await c.finger('pointermove', 2, 310, 100)
+    // twice as far apart, about the point between them, which went 50px right
+    expect(wheels).toEqual([
+      [true, 0, expect.closeTo(-100 * Math.log(2), 9), 160, true], [false, -50, 0, 160, true]])
+    await c.finger('pointerup', 1, 110, 100)
+    await c.finger('pointermove', 2, 320, 120)
+    await c.finger('pointerup', 2, 320, 120)
+    expect([wheels.length, c.onStart.mock.calls.length]).toEqual([2, 0])
+    // and one finger draws again
+    await c.finger('pointerdown', 1, 100, 100)
+    await c.finger('pointermove', 1, 150, 100)
+    await c.finger('pointerup', 1, 150, 100)
+    expect(c.onStart).toHaveBeenCalledTimes(1)
+  })
+
   it('leaves the chord to the page with no drawing', async () => {
     const c = await mounted()
     await c.key({ code: 'KeyZ', ctrlKey: true })
@@ -313,34 +465,32 @@ describe('the drawing layer', () => {
 describe('a stroke over a document', () => {
   it('on the Gerbers is the area of its box, in the board\'s units', () => {
     const view = Object.create(GerberView.prototype)
-    view.stage = { canvas: { getBoundingClientRect: () => ({ left: 100, top: 50 }) },
-      view: { scale: 2, x: 0, y: 0 }, width: 400, height: 200, side: 'top' }
-    view.area = vi.fn()
-    view.place({ left: 110, top: 60, right: 150, bottom: 90 })
-    const [[area]] = view.area.mock.calls
-    expect(area.slice(2)).toEqual([20, 15])
+    view.state = { layers: [], shown: {}, failed: {}, side: 'top' }
+    view.stage = { view: { scale: 2, x: 0, y: 0 }, width: 400, height: 200, side: 'top' }
+    const areaOf = view.areas()
+    // the board as it stood when the drawing was begun, wherever it is moved since
+    view.stage.view = { scale: 9, x: 50, y: 50 }
+    expect(areaOf({ left: 200, top: 60, right: 240, bottom: 100 })).toMatchObject({ frame: 'board', area: [0, 0, 20, 20] })
   })
 
-  it('on a KiCad drawing is that drag replayed to the viewer, a tiny one widened', () => {
+  it('on a KiCad drawing is the area as the viewer places it on its sheet, a dot widened', () => {
     const element = document.createElement('div')
-    const drawn = document.createElement('kc-board-viewer')
+    const drawn = document.createElement('kc-schematic-viewer')
     element.attachShadow({ mode: 'open' }).appendChild(drawn)
-    drawn.canvas = document.createElement('canvas')
-    drawn.viewer = { viewport: { camera: { zoom: 4 } } }
+    const camera = { bbox: { x: 100, y: 50, w: 200, h: 100 }, viewport_size: { x: 400, y: 200 } }
+    drawn.viewer = Object.assign(new EventTarget(), { viewport: { camera } })
+    element.itemsInArea = (context, bounds, sheet) => [context, bounds[2], sheet]
     const view = Object.create(KicadView.prototype)
-    view.elements = { pcb: element }
-    view.side = () => 'pcb'
-    const heard = []
-    const hear = (event) => heard.push([event.type, event.button, event.clientX, event.clientY])
-    drawn.canvas.addEventListener('mousedown', hear)
-    window.addEventListener('mouseup', hear)
-    onTestFinished(() => window.removeEventListener('mouseup', hear))
-    view.placeDrawn({ left: 10, top: 20, right: 50, bottom: 22 })
-    expect(heard).toEqual([['mousedown', 0, 10, 17], ['mouseup', 0, 50, 25]])
-    // zoomed in, eight pixels are under the least area the viewer takes
-    heard.length = 0
-    drawn.viewer.viewport.camera.zoom = 100
-    view.placeDrawn({ left: 100, top: 100, right: 100, bottom: 100 })
-    expect(heard).toEqual([['mousedown', 0, 70, 70], ['mouseup', 0, 130, 130]])
+    const onArea = vi.fn()
+    Object.assign(view, { props: { comment: { onArea } }, elements: { SCH: element }, asked: null,
+      side: () => 'SCH', onScreen: () => true, members: () => ({ SCH: { file: 'a.kicad_sch' } }) })
+    // the element's relay: the area on the sheet it is on, at once
+    drawn.viewer.addEventListener(AREA_EVENT, ({ detail }) => view.area('SCH', { ...detail, page: 'sub.kicad_sch' }))
+    const areaOf = view.areasDrawn()
+    camera.bbox = { x: 0, y: 0, w: 1, h: 1 }
+    expect(areaOf({ left: 20, top: 40, right: 60, bottom: 80 })).toEqual({ frame: 'sheet', sheet: 'sub.kicad_sch',
+      area: [110, 70, 20, 20], items: ['SCH', 20, 'sub.kicad_sch'] })
+    expect(areaOf({ left: 100, top: 100, right: 100, bottom: 100 }).area).toEqual([148, 98, 4, 4])
+    expect(onArea).not.toHaveBeenCalled()
   })
 })

@@ -187,8 +187,8 @@ export function rowMenu(s, deps) {
       //   appears;
       // - a viewer: both kinds of drag end in the proposal document, which is
       //   behind the token;
-      // - narrow: the toolbar drops every tool at that width and the crossing
-      //   disarms the one in hand (`componentDidMount`);
+      // - narrow: the toolbar drops every tool but Comment at that width and
+      //   the crossing disarms any other in hand (`componentDidMount`);
       // - a comparison: the enclosing `compared` block (`toolsOff`).
       // A `read` account has the row, grey, with the reason as its hint.
       ...(viewer || narrow || mNode.isNode ? [] : [

@@ -77,6 +77,10 @@ export function setPointingDevice(vp, on, persist = true) {
   }
 }
 
+/** Whether `event` is a touchpad's, or stands for two fingers on a touch screen
+ *  (`fingers`, DrawLayer.jsx), which pan and zoom alike on every platform. */
+const fromFingers = (vp, event) => vp.trackpad || !!event.fingers;
+
 /**
  * Pan on a two-finger swipe, which on a trackpad means every wheel event that is
  * not a pinch. True when the event was spent on a pan and must not reach the
@@ -91,7 +95,7 @@ export function setPointingDevice(vp, on, persist = true) {
  * while deltaY, like every screen coordinate, points down — and no more.
  */
 function panWheel(vp, event) {
-  if (!vp.trackpad) return false;
+  if (!fromFingers(vp, event)) return false;
   // The pinch, and the only branch in this feature that reads a field of the
   // event to decide anything. macOS sets `ctrlKey` on a pinch and on nothing
   // else here, so this is a fact rather than a guess.
@@ -147,7 +151,7 @@ function panWheel(vp, event) {
  * library leaves at three.js's 0 and Infinity.
  */
 function pinchWheel(vp, event) {
-  if (!vp.trackpad) return false;
+  if (!fromFingers(vp, event)) return false;
   if (!event.ctrlKey) return false;
   // Pixels. The pinch is always deltaMode 0 (measured); a ctrl+wheel in lines
   // or pages is another device, which keeps the library's own zoom.

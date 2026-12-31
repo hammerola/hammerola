@@ -581,11 +581,9 @@ export function menuPlace(x, y, rows, area, need = 0) {
   return { left: fit(x, width, area.width), top: fit(y, height, area.height), width };
 }
 
-/** The least side of the area replayed for a drawn stroke: in CSS pixels, and in
- *  the drawing's millimetres, over the half one the viewer refuses an area under
- *  (`MIN_COMMENT_AREA_SIZE` in viewers/base/viewer.ts of ecad-viewer/). */
+/** The least side of a drawing's area, in CSS pixels: a dot of the pencil is
+ *  about what is round it. */
 const PLACE_MIN_PX = 8;
-const PLACE_MIN_MM = 0.6;
 
 /** The viewer's own drawings, by tag: each holds its viewer (`viewer`) and its
  *  canvas (`canvas`). */
@@ -705,6 +703,8 @@ export default class KicadView extends React.Component {
     this.commenting = {};
     this.overlaid = {};
     this.focused = null;
+    // The one that asked for an area's place (`areasDrawn`), told it instead of the page.
+    this.asked = null;
     this.elements = {};
     this.shell = null;
     this.menuNode = null;
@@ -835,20 +835,28 @@ export default class KicadView extends React.Component {
     return new Promise((resolve) => drawing.canvas.toBlob(resolve, 'image/png'));
   }
 
-  /** The place of a comment drawn as a stroke: an area dragged over its `box`,
-   *  client pixels, as the reader drags one — the viewer's comment mode is
-   *  armed, and measures the area itself. A tiny box is widened, for the
-   *  viewer to take it. */
-  placeDrawn(box) {
-    const { canvas, viewer } = drawingOf(this.elements[this.side()]);
-    const least = Math.max(PLACE_MIN_PX, PLACE_MIN_MM * viewer.viewport.camera.zoom);
-    const wide = (low, high) => (high - low < least
-      ? [(low + high - least) / 2, (low + high + least) / 2] : [low, high]);
-    const [left, right] = wide(box.left, box.right);
-    const [top, bottom] = wide(box.top, box.bottom);
-    canvas.dispatchEvent(new MouseEvent('mousedown', {
-      button: 0, clientX: left, clientY: top, bubbles: true, cancelable: true }));
-    window.dispatchEvent(new MouseEvent('mouseup', { button: 0, clientX: right, clientY: bottom }));
+  /** What turns a box on the canvas of the drawn view on screen, CSS pixels,
+   *  into the place of a comment on the drawing as it stands now, whatever moves
+   *  it afterwards. The viewer is handed the area as its own comment mode hands
+   *  it one: it is the element that knows which sheet of a schematic an area is
+   *  on, and answers in that sheet's coordinates, at once (`AREA_EVENT`). */
+  areasDrawn() {
+    const context = this.side();
+    const { viewer } = drawingOf(this.elements[context]);
+    const { bbox: seen, viewport_size: { x: width, y: height } } = viewer.viewport.camera;
+    const side = (low, high, from, span, whole) => {
+      const more = Math.max(0, PLACE_MIN_PX - (high - low)) / 2;
+      return [from + ((low - more) / whole) * span, ((high - low + 2 * more) / whole) * span];
+    };
+    return ({ left, top, right, bottom }) => {
+      const [x, w] = side(left, right, seen.x, seen.w, width);
+      const [y, h] = side(top, bottom, seen.y, seen.h, height);
+      let place = null;
+      this.asked = (given) => { place = given; };
+      viewer.dispatchEvent(new CustomEvent(AREA_EVENT, { detail: { context, bounds: [x, y, w, h] } }));
+      this.asked = null;
+      return place;
+    };
   }
 
   /** What the bar can do with the view on screen: a drawn one once its files
@@ -873,7 +881,7 @@ export default class KicadView extends React.Component {
         fit: () => this.fitDrawn(),
         frame: () => this.frameDrawn(),
         face: () => drawingOf(this.elements[this.side()]).canvas,
-        place: ({ box }) => this.placeDrawn(box),
+        areas: () => this.areasDrawn(),
         ...(insets === null ? {} : { insets: { on: insets, toggle: () => this.toggleInsets() } }),
         ...(measure === null ? {} : { measure: { on: measure, toggle: () => this.toggleMeasure(), hint: MEASURE_HINT } }),
       });
@@ -1262,19 +1270,22 @@ export default class KicadView extends React.Component {
     }
   }
 
-  /** An area drawn on view `context` in comment mode, handed to the page with
-   *  what is inside it, on the schematic on the sheet it was drawn on. */
+  /** An area on view `context`, drawn in comment mode or the drawing's
+   *  (`areasDrawn`), handed to the page or to the one that asked with what is
+   *  inside it, on the schematic on the sheet it was drawn on. */
   area(context, detail) {
     const { comment } = this.props;
     const doc = this.members()[context];
     if (!comment || !this.onScreen() || !doc || !detail || !Array.isArray(detail.bounds)) return;
     const element = this.elements[context];
-    comment.onArea(doc, {
+    const place = {
       frame: context === SCH ? 'sheet' : 'board',
       sheet: context === SCH ? detail.page || null : null,
       area: detail.bounds,
       items: typeof element.itemsInArea === 'function' ? element.itemsInArea(context, detail.bounds, detail.page) : [],
-    });
+    };
+    if (this.asked) this.asked(place);
+    else comment.onArea(doc, place);
   }
 
   /** A marker clicked: its comment named to the page; the draft's is no

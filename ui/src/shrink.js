@@ -18,7 +18,8 @@
 //   1. EXIF-AWARE. Re-encoding through a canvas drops the orientation tag, so
 //      without `imageOrientation: 'from-image'` a phone photo arrives sideways.
 //   2. NEVER AN ENLARGEMENT, in pixels (scale capped at 1) or in bytes (if the
-//      re-encode is not smaller, the original is sent).
+//      re-encode is not smaller, the original is sent) — but a picture with
+//      `grounds` goes re-encoded whatever it weighs, rule 6 being the point of it.
 //   3. UNABLE TO LOSE THE COMMENT. On any failure the original blob is returned
 //      and the reason logged; nothing is thrown out of `shrink`.
 //   4. WEBP WITH NO FALLBACK BRANCH. The hub sniffs JPEG, PNG and WebP by magic
@@ -27,12 +28,16 @@
 //      and no white matte.
 //   5. EVERY BITMAP IS CLOSED: `createImageBitmap` decodes outside the JS heap
 //      (tens of megabytes for a phone photo) and is not collected with the handle.
+//   6. NO TRANSPARENCY where `grounds` are given. A reader that drops the alpha
+//      channel is shown the colour stored under it, which lossy WebP fills in
+//      blocks: black staircases along every clear edge of the frame.
 
-/** The viewport frame: what the agent needs to see WHERE the reader is pointing.
+/** The viewport frame, clean or with the drawing over it: what the agent needs to
+ * see WHERE the reader is pointing.
  *
  * The viewport is about 1530 CSS pixels wide on a full screen, so 1600 keeps the
  * frame at roughly its on-screen size and gives up only the device-pixel
- * doubling.
+ * doubling. At 900 the values on a whole KiCad sheet are no longer legible.
  */
 export const SHOT_MAX_SIDE = 1600;
 export const SHOT_QUALITY = 0.85;
@@ -47,12 +52,14 @@ export const PHOTO_MAX_SIDE = 2000;
 export const PHOTO_QUALITY = 0.8;
 
 /**
- * `blob`, re-encoded as WebP with its long side no greater than `maxSide`.
+ * `blob`, re-encoded as WebP with its long side no greater than `maxSide`, laid
+ * on `grounds`, the colours seen through it on screen, the farthest first
+ * (`groundsOf` in DrawLayer.jsx).
  *
  * Returns the ORIGINAL blob rather than throwing, on any failure and whenever
  * the re-encode did not actually save anything — see 2 and 3 in the header.
  */
-export async function shrink(blob, { maxSide, quality }) {
+export async function shrink(blob, { maxSide, quality, grounds = [] }) {
   // Every giving-up path goes through here, so rule 3 is one place: the
   // original blob, a console line, never a throw.
   const giveUp = (why) => { console.warn('shrink', why); return blob; };
@@ -72,6 +79,10 @@ export async function shrink(blob, { maxSide, quality }) {
     canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (!ctx) return giveUp('the canvas gave back no 2d context');
+    for (const ground of grounds) {
+      ctx.fillStyle = ground;
+      ctx.fillRect(0, 0, width, height);
+    }
     ctx.drawImage(bitmap, 0, 0, width, height);
     const smaller = await new Promise((done) => {
       canvas.toBlob(done, 'image/webp', quality);
@@ -81,7 +92,7 @@ export async function shrink(blob, { maxSide, quality }) {
     if (!smaller) return giveUp('the encoder produced nothing');
   // A re-encode that grew is not a failure (flat fills can beat the lossy
   // codec as PNG), so it returns silently.
-    if (smaller.size >= blob.size) return blob;
+    if (!grounds.length && smaller.size >= blob.size) return blob;
     return smaller;
   } catch (error) {
     return giveUp(error);

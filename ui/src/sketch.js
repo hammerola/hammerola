@@ -3,7 +3,7 @@
  * immutable value, `past` holding the items as they stood before each change.
  * Items, in CSS pixels of the drawing layer (DrawLayer.jsx):
  * `{kind:'pen', ink, points}`, `{kind:'line'|'rect'|'oval', ink, from, to}`,
- * `{kind:'text', ink, at, text}`.
+ * `{kind:'text', ink, at, text, width}`.
  */
 
 export const LINE_WIDTH = 4;
@@ -22,7 +22,8 @@ export const INKS = [
   { name: 'blue', light: '#1f6fe0', dark: '#1f6fe0' },
   { name: 'black', light: '#111111', dark: '#ffffff' },
 ];
-/** How the pencil and the ink stand when Comment is pressed. */
+/** How the pencil and the ink stand when Comment is pressed with a mouse
+ *  (`firstPen` in comments.jsx). */
 export const FIRST_PEN = { tool: 'point', ink: 'red' };
 
 export const inkOf = (name, dark) => INKS.find((ink) => ink.name === name)[dark ? 'dark' : 'light'];
@@ -37,6 +38,13 @@ export const undo = (drawing) => (drawing.past.length
 
 export const clear = (drawing) => (drawing.items.length
   ? { ...drawing, items: [], past: [...drawing.past, drawing.items] } : drawing);
+
+/** The oval of `item`, `{ x, y, rx, ry }`: round the rectangle dragged, through
+ *  its corners, so that what was dragged over is inside it. */
+export const ovalOf = ({ from, to }) => ({
+  x: (from[0] + to[0]) / 2, y: (from[1] + to[1]) / 2,
+  rx: Math.abs(to[0] - from[0]) * Math.SQRT1_2, ry: Math.abs(to[1] - from[1]) * Math.SQRT1_2,
+});
 
 /** How many steps a straight edge is walked in (`strokePoints`). */
 const STEPS = 8;
@@ -54,11 +62,10 @@ export function strokePoints(item) {
     return [...along(from, [to[0], from[1]]), ...along([to[0], from[1]], to),
       ...along(to, [from[0], to[1]]), ...along([from[0], to[1]], from)];
   }
-  const [cx, cy] = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
-  const [rx, ry] = [Math.abs(to[0] - from[0]) / 2, Math.abs(to[1] - from[1]) / 2];
+  const { x, y, rx, ry } = ovalOf(item);
   return Array.from({ length: STEPS * 2 }, (_, i) => {
     const turn = (Math.PI * i) / STEPS;
-    return [cx - rx * Math.cos(turn), cy - ry * Math.sin(turn)];
+    return [x - rx * Math.cos(turn), y - ry * Math.sin(turn)];
   });
 }
 
@@ -69,3 +76,7 @@ export const boxOf = (points) => ({
   right: Math.max(...points.map((p) => p[0])),
   bottom: Math.max(...points.map((p) => p[1])),
 });
+
+/** The bounding box of everything drawn. */
+export const drawnBox = (items) => boxOf(items.flatMap((item) => (item.kind === 'text'
+  ? [item.at, [item.at[0] + item.width, item.at[1] + TEXT_SIZE]] : strokePoints(item))));

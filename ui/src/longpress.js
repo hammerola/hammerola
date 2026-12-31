@@ -27,6 +27,10 @@ export const HOLD_MS = 500;
  *  further than the 4 px a click is allowed (`CLICK_PX`). */
 export const HOLD_PX = 10;
 
+/** Whether the reader points with a finger first of all: the keyboard is then
+ *  on the screen as well, over half of the page. */
+export const touchScreen = () => !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+
 /** For a row that opens a menu: iOS Safari honours only the prefixed form of
  *  `user-select`, so the page's `user-select:none` does not reach it there,
  *  and a held finger on the row's name selects the text instead of opening

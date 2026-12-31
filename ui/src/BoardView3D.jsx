@@ -110,13 +110,14 @@ import {
 import {
   bodyTop, COPPER, copperModel, fade, glbLayers, insetView, place, separationLook, stackOffsets,
 } from './board3dcopper.js';
+import { isNarrow } from './address.js';
 import { wheelMove } from './gerber.js';
 import { fetchBody, loadBar, meter, painted } from './loadbar.jsx';
 import {
   CHECK, FILL, LAYER_PANEL, LAYER_PANEL_BODY, LAYER_PANEL_HEAD, LAYER_PILL, LAYER_PILLS, TAB_ON,
 } from './panelstyle.js';
 import { CHEVRON, NET_LABEL, NET_NAME } from './PcbPanel.jsx';
-import { css, MONO } from './style.jsx';
+import { css, MONO, NARROW } from './style.jsx';
 import { arrowKit, pinDirection } from './viewport/pins.js';
 import { throttled } from './viewport/sizing.js';
 
@@ -929,8 +930,8 @@ export default class BoardView3D extends React.Component {
     // `stacked` and `separation`: the panel's fold, Isolate, the Stackup
     // separation checkbox and its slider, at its middle until moved, so the
     // first tick parts the stack.
-    this.state = { loading: false, error: '', received: 0, got: false, copper: false, open: true, isolate: false,
-      stacked: false, separation: 0.5 };
+    this.state = { loading: false, error: '', received: 0, got: false, copper: false, open: !isNarrow(NARROW),
+      isolate: false, stacked: false, separation: 0.5 };
     this.host = null;
     this.stage = null;
     this.setHost = (element) => {

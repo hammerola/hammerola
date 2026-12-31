@@ -12,7 +12,7 @@
 // a KiCad design's menu (KicadView.jsx) opens the other member through the
 // same door a row does (`onPick`) — what the bar's Fit and Frame can do with it
 // (`tools`), and whether the window is narrow, which takes the bar down to the
-// list, Fit and Settings as on the model's page.
+// list, Comment, Fit, Split and Settings as on the model's page.
 //
 // The document on screen is `?d=<id>` in the address, as a model's view is
 // `?v=<id>`; the default document — the first one not listed `hidden` — needs
@@ -49,8 +49,8 @@ import React from 'react';
 import { READ_ONLY } from './access.js';
 import { format, fresh, isNarrow, navigate, parse, respell, subscribe, unsubscribe, watchNarrow } from './address.js';
 import {
-  closeComment, commentRail, composerCard, composerView, docComment, docDraft,
-  docFrame, railView, readFeed, sendDraft,
+  armable, armHint, closeComment, commenting, commentingHere, commentRail, composerCard, composerView, docComment, docDraft,
+  docFace, docFrame, firstPen, modeOff, railView, readFeed, sendDraft, typeInto,
 } from './comments.jsx';
 import { COMMENTABLE, DocumentLayers, docUrl } from './DocumentView.jsx';
 import { dropStaleFocus, feedView } from './feedview.js';
@@ -98,8 +98,8 @@ const BAR = `${BAR_LAYER}18`;
  * (`onMeasure`) and is lit while the mode is on. Settings, whose every row is
  * about a model's canvas, is out of service, as it is over a document there.
  * Comment is in service over a
- * document that takes a comment (`COMMENTABLE`), lit while armed (`tool`) and
- * armed or put down by `onComment`; Comment and Add primitive are hidden from
+ * document that takes a comment (`COMMENTABLE`), lit while its mode is on
+ * (`commentOn`) and flipped by `onComment`; Comment and Add primitive are hidden from
  * a reader without a token (`viewer`), as they are there, and Add primitive
  * on a hub without ENABLE_PRIMITIVES as well; Fit and Frame act on
  * the document, each when its view can do it (`tools`, `onTools` in
@@ -107,14 +107,15 @@ const BAR = `${BAR_LAYER}18`;
  * service over a KiCad schematic or board whose view hands `tools.insets`
  * (KicadView.jsx) and lit while its mode is on. `split` and `onSplit` are
  * Split's, BuildPage's: lit while the second view is open, out of service with
- * no door. While the draft's drawing is on screen (`drawn`), Fit, Measure,
- * Insets and Comment are out of service. A narrow window keeps the list, Fit, Split and Settings. AR, which only the model's page has, is not drawn
+ * no door. While the draft's drawing is on screen (`drawn`), Fit, Measure
+ * and Insets are out of service. A narrow window keeps the list,
+ * Comment, Fit, Split and Settings. AR, which only the model's page has, is not drawn
  * here. `onRename(doc)`, with the token, puts a pencil
  * before each row's name (`documentRows`). Pure.
  */
 export function docBar({
-  meta, doc, base, onPick, viewsOpen, onToggle, narrow, viewer, readOnly, tools, tool, onComment, onMeasure, onRename,
-  split, onSplit, drawn,
+  meta, doc, base, onPick, viewsOpen, onToggle, narrow, viewer, readOnly, tools, commentOn, onComment, onMeasure,
+  onRename, split, onSplit, drawn,
 }) {
   const measure = (tools && tools.measure) || null;
   return {
@@ -127,7 +128,7 @@ export function docBar({
     tInsets: tools && tools.insets ? tools.insets.toggle : undefined,
     insetsBtnStyle: btn(Boolean(tools && tools.insets && tools.insets.on), false, !(tools && tools.insets) || drawn),
     tComment: readOnly ? undefined : onComment,
-    commentBtnStyle: btn(tool === 'comment', viewer, !readOnly && (drawn || !COMMENTABLE.has(doc.type)), readOnly),
+    commentBtnStyle: btn(!!commentOn, viewer, !readOnly && !armable(doc, narrow), readOnly),
     commentTitle: readOnly ? READ_ONLY : 'Comment',
     proposalBtnStyle: btn(false, viewer || !primitivesOn(), true),
     settingsBtnStyle: btn(false, false, true),
@@ -150,7 +151,7 @@ export function docBar({
  * (KicadView.jsx); `viewsOpen` says the list is open, `onToggle` opens or
  * shuts it and `onClose` shuts it, from a click anywhere else on the page.
  * `tools` is what the open document's view told the bar it can do through
- * `onTools`; `narrow`, `viewer`, `readOnly`, `tool` and `onComment` are `docBar`'s.
+ * `onTools`; `narrow`, `viewer`, `readOnly`, `commentOn` and `onComment` are `docBar`'s.
  * `comments` are the values
  * of the comments (`DocShell.comments`): what the open document is handed for
  * them (`docComment`), the composer's, the rail's and its button's, and the
@@ -162,13 +163,12 @@ export function docBar({
  */
 export function DocPage({
   meta, active, base, onPick, viewsOpen, onToggle, onClose, narrow, viewer, readOnly, tools, onTools,
-  tool, onComment, onMeasure, comments, toast, onRename, split, onSplit,
+  commentOn, onComment, onMeasure, comments, toast, onRename, split, onSplit,
 }) {
   const doc = pickDocument(meta.documents, active);
   const renameDoc = onRename && ((one) => onRename({ kind: 'document', id: one.id, name: one.name }));
-  const bar = docBar({ meta, doc, base, onPick, viewsOpen, onToggle, narrow, viewer, readOnly, tools, tool, onComment, onMeasure,
+  const bar = docBar({ meta, doc, base, onPick, viewsOpen, onToggle, narrow, viewer, readOnly, tools, commentOn, onComment, onMeasure,
     onRename: renameDoc, split, onSplit, drawn: !!(comments && comments.drawLayer && comments.drawLayer.drawing) });
-  const strip = !!(comments && comments.stripOn);
   return (
     <div onClick={onClose} style={{ ...css(SHELL), ...FONTS }}>
       <div style={css(BODY)}>
@@ -181,7 +181,7 @@ export function DocPage({
           <div style={css(BAR)}>
             {toolBar(bar)}
           </div>
-          <div style={css(toastStyle(!!toast, doc.type === CLIP_TYPE, strip))}>{toast}</div>
+          <div style={css(toastStyle(!!toast, doc.type === CLIP_TYPE, comments ? comments.stripRoom : 0))}>{toast}</div>
         </div>
         {comments && commentRail(comments)}
       </div>
@@ -217,10 +217,7 @@ export default class DocShell extends React.Component {
     this.tt = undefined;
     this.onTools = (tools) => this.setState({ tools });
     this.unwatchNarrow = null;
-    // Narrowing puts an armed tool down, as on the model's page: its button
-    // leaves the bar, and a phone has no Escape to put it down with.
-    this.onNarrow = (narrow) => this.setState(narrow
-      ? { narrow: true, tool: null } : { narrow: false });
+    this.onNarrow = (narrow) => this.setState({ narrow });
     // Back and Forward through the documents picked (`pick`): the entry's
     // document, read as the constructor reads it.
     this.onPop = (at) => this.set({ active: this.addressDoc(at) });
@@ -299,12 +296,11 @@ export default class DocShell extends React.Component {
     return readFeed(this, this.props.token, quiet);
   }
 
-  /** A fresh draft in the composer, which takes the keyboard; the tool goes
-   *  down, as on the model's page. */
+  /** A fresh draft in the composer, which takes the keyboard (`typeInto`); the
+   *  tool goes down until it closes (`commenting`), as on the model's page. */
   openComposer(composer) {
-    this.setState({ composer, tool: null }, () => {
-      if (this.compBox.current) this.compBox.current.focus();
-    });
+    this.setState({ composer: { ...composer, again: commenting(this.state) }, tool: null },
+      () => typeInto(this.compBox, this.state.pen));
   }
 
   /** A place taken on document `doc` with the Comment tool: the composer's
@@ -321,6 +317,7 @@ export default class DocShell extends React.Component {
       build: this.props.meta,
       token: this.props.token,
       frame: (draft) => docFrame(this.state.tools, draft),
+      face: () => docFace(this.state.tools),
       camera: () => null,
     });
   }
@@ -330,24 +327,24 @@ export default class DocShell extends React.Component {
     return closeComment(this, this.props.token, id);
   }
 
-  /** The bar's Comment: the tool armed, saying how to take a place on the
-   *  document on screen (`COMMENTABLE`), or put down; the list shuts, and the
-   *  header's menus with the click reaching the page (`onClose`). */
+  /** The bar's Comment: its mode on, saying how to take a place on the
+   *  document on screen (`armHint`), or off; the list shuts, and the header's
+   *  menus with the click reaching the page (`onClose`). */
   toggleComment() {
-    const arming = this.state.tool !== 'comment';
-    this.setState({ tool: arming ? 'comment' : null, viewsOpen: false, pen: FIRST_PEN });
-    if (arming) this.toast(COMMENTABLE.get(this.docOnScreen().type));
+    const arming = !commentingHere(this.state, this.docOnScreen());
+    this.setState({ ...(arming ? { tool: 'comment', pen: firstPen() } : modeOff(this.state)), viewsOpen: false });
+    if (arming) this.toast(armHint(this.docOnScreen()));
   }
 
   /** The bar's Measure over a KiCad board: its measure mode flipped
-   *  (`tools.measure`, KicadView.jsx). Coming on, it puts the Comment tool
-   *  down — one click mode on the board at a time — shuts the list and says
+   *  (`tools.measure`, KicadView.jsx). Coming on, it ends the Comment
+   *  mode — one click mode on the board at a time — shuts the list and says
    *  how to measure (`hint`). */
   toggleMeasure() {
     const measure = this.state.tools && this.state.tools.measure;
     if (!measure) return;
     if (!measure.on) {
-      this.setState({ tool: null, viewsOpen: false });
+      this.setState({ ...modeOff(this.state), viewsOpen: false });
       this.toast(measure.hint);
     }
     measure.toggle();
@@ -382,7 +379,7 @@ export default class DocShell extends React.Component {
     });
     return {
       docComment: docComment(s, {
-        on: s.tool === 'comment' && !this.viewer(),
+        on: s.tool === 'comment' && !this.viewer() && armable(this.docOnScreen(), s.narrow),
         docArea: (doc, place) => this.docArea(doc, place),
         set, setState,
       }),
@@ -440,7 +437,7 @@ export default class DocShell extends React.Component {
                       this.props.shutHeader();
                     }}
                     split={this.props.split} onSplit={this.props.onSplit}
-                    tool={this.state.tool} onComment={this.onComment} onMeasure={this.onMeasure}
+                    commentOn={commentingHere(this.state, this.docOnScreen())} onComment={this.onComment} onMeasure={this.onMeasure}
                     comments={this.comments()} toast={this.state.toast}
                     onRename={viewer ? undefined : (subject) => {
                       this.setState({ viewsOpen: false });

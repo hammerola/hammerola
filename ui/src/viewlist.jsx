@@ -118,11 +118,11 @@ export const viewButtonStyle = (open) => `display:flex;align-items:center;gap:7p
  * containing block for `fixed` as well as `absolute` descendants (CSS
  * Containment 1, §3.2), so `popSheet` would resolve against the bar. No clamp
  * either: the bar is centred on the bottom edge and the button never stands in
- * it alone — on a narrow window Fit is beside it (`toolBar`) — so the card
- * starts at the button's left edge. How far right that edge is depends on the
- * bar's width: a bar that holds the tools (`wide`) starts far enough left for
- * 360px on a 721px window, the narrowest that has them; the button and Fit
- * alone keep the card to 260px, which fits a 320px window.
+ * it alone — on a narrow window Comment, Fit and Settings are beside it
+ * (`toolBar`) — so the card starts at the button's left edge. How far right
+ * that edge is depends on the bar's width: a bar that holds the tools (`wide`)
+ * starts far enough left for 360px on a 721px window, the narrowest that has
+ * them; without them the card is 260px, which fits a 320px window.
  *
  * No `z-index`: the bar is its own stacking context, so a value here only sorts
  * this menu against its siblings; the page raises the bar's layer instead
@@ -163,6 +163,9 @@ const CUT_NAME = `${ELLIPSIS};min-width:0`;
 // (`viewList`) or the strip of views (`TAB_STRIP`) gives up its width, the
 // names in it cut by an ellipsis.
 export const FLOAT_BAR = 'pointer-events:auto;display:flex;align-items:center;gap:8px;padding:4px;min-width:0;max-width:calc(100% - 24px);background:var(--float-bg);contain:layout;border:1px solid var(--line);border-radius:9px;box-shadow:0 4px 16px var(--shadow-soft)';
+/** The bar's style beside its tools (`wide`) and without them, where six buttons
+ *  share a phone's width. */
+export const barStyle = (wide) => css(wide ? FLOAT_BAR : `${FLOAT_BAR};gap:2px`);
 // Its layer, centred on the bottom edge, the z-index appended by the page.
 export const BAR_LAYER = 'position:absolute;left:0;right:0;bottom:12px;display:flex;justify-content:center;pointer-events:none;z-index:';
 /** The layer of a strip standing over the bar: the bar's, `bottom` pixels up,
@@ -373,7 +376,7 @@ export function settingsCard(b) {
  *                the bar at the left end of the strip (`DocFile`), and with
  *                null not at all;
  *   the tools    `showTools` (false on a narrow window, which keeps the views,
- *                Fit, AR, Split and Settings), and each tool's style and handler: `measureBtnStyle`
+ *                Comment, Fit, AR, Split and Settings), and each tool's style and handler: `measureBtnStyle`
  *                and `tMeasure`, `insetsBtnStyle` and `tInsets` (a KiCad
  *                design's inset mode), `commentBtnStyle` and `tComment`,
  *                `proposalBtnStyle` and `tProposal`, `fitBtnStyle` and
@@ -403,7 +406,7 @@ export function toolBar(b, menus = {}) {
 }
 
 // A button's word and the tools (`showTools`'s share of the bar), and the
-// classes of a bar that has dropped them (`fitBar`). The tools' two wrappers
+// classes of a bar that has dropped them (`fitBar`). The tools' wrappers
 // are `display:contents`, so the buttons in them stay the bar's flex items; set
 // here, in the sheet, because an inline `display` would beat the one that hides them.
 const WORD_CLASS = 'hmr-tool-word';
@@ -415,8 +418,8 @@ const BARE_CLASS = 'hmr-bare';
 const BAR_CSS = `.${TOOL_CLASS}{display:contents}`
   + `.${ICONS_CLASS} .${WORD_CLASS},.${BARE_CLASS} .${TOOL_CLASS}{display:none}`;
 // What the bar gives up, in order, until the views' control has its own width:
-// the words, then the tools with the words of Fit, AR, Split and Settings back, as on
-// a narrow window (`showTools`), then those words as well.
+// the words, then the tools with the words of Comment, Fit, AR, Split and Settings
+// back, as on a narrow window (`showTools`), then those words as well.
 const BAR_STEPS = [[], [ICONS_CLASS], [BARE_CLASS], [BARE_CLASS, ICONS_CLASS]];
 
 /** The widest of `names` in `el`'s font, in pixels. */
@@ -488,7 +491,7 @@ const word = (text) => <span className={WORD_CLASS}>{text}</span>;
 
 function floatBar(b, menus) {
   return (
-    <FloatBar style={css(FLOAT_BAR)} names={b.viewMenu
+    <FloatBar style={barStyle(b.showTools)} names={b.viewMenu
       ? [b.viewLabel, ...b.viewTabs.map((t) => t.label), ...(b.docRows || []).map((t) => t.label)] : []}>
       {/* A STRIP WHILE THE VIEWS FIT AND NOTHING ELSE NEEDS A ROW, ELSE A
           MENU (`viewMenu` in chromeview.js): the views past `VIEW_TABS_MAX`,
@@ -510,8 +513,8 @@ function floatBar(b, menus) {
           )}
         </div>
       )}
-      {/* Everything between the views and Fit belongs to a pointer and a
-          canvas with room to aim in — see `showTools`. */}
+      {/* Everything between the views and Fit but Comment belongs to a pointer
+          and a canvas with room to aim in — see `showTools`. */}
       {b.showTools && (
         <div className={TOOL_CLASS}>
           <div style={css(RULE)} />
@@ -525,10 +528,14 @@ function floatBar(b, menus) {
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" /><rect x="8" y="8" width="4.5" height="3.5" rx="0.6" /></svg>
             {word('Insets')}
           </div>
-          <div onClick={b.tComment} title={b.commentTitle || 'Comment'} style={css(b.commentBtnStyle)}>
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M2 2.5h12v8.5H8.5L5.5 14v-3H2z" /><path d="M5 5.5h6M5 8h4" /></svg>
-            {word('Comment')}
-          </div>
+        </div>
+      )}
+      <div onClick={b.tComment} title={b.commentTitle || 'Comment'} style={css(b.commentBtnStyle)}>
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M2 2.5h12v8.5H8.5L5.5 14v-3H2z" /><path d="M5 5.5h6M5 8h4" /></svg>
+        {word('Comment')}
+      </div>
+      {b.showTools && (
+        <div className={TOOL_CLASS}>
           {/* A box drawn in the air beside the model — which is what this
               adds: a rough body in numbers, over the geometry rather than in
               it.

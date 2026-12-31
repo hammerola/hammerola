@@ -18,14 +18,14 @@
  * every panel shares. `tab` comes from ui/src/panelstyle.js.
  */
 import { format, fresh, viewParam } from './address.js';
-import { drawingHere, railView } from './comments.jsx';
+import { armable, armHint, commentingHere, drawingHere, firstPen, modeOff, railView } from './comments.jsx';
 import { COMMENTABLE, docUrl } from './DocumentView.jsx';
 import { PAGE, buildPath, mb, shortId, viewBytes } from './hub.js';
 import { primitivesOn } from './features.js';
 import { GUEST_OFF_HINT, READ_ONLY } from './access.js';
 import { BOM_TYPE } from './kicadbom.js';
+import { touchScreen } from './longpress.js';
 import { BLANK_BOX, ELLIPSIS, INK, ON_ACCENT, btn, menuRow, tab } from './panelstyle.js';
-import { FIRST_PEN } from './sketch.js';
 import { writeHoverHighlight, writePerspective, writeRetina, writeStudio } from './store.js';
 import { MONO, SANS } from './style.jsx';
 import { BAR_LAYER, DOC_LAYER, documentRows, quietBtn, settingsView } from './viewlist.jsx';
@@ -55,19 +55,21 @@ export function chromeView(s, props, deps) {
   // The tool really in force, which is not always `s.tool`: opening a
   // comparison does not disarm one (the three handlers guard themselves via
   // `toolsOff`), so the field can name a tool that cannot fire. Only the hint
-  // below reads this; the buttons are drawn from `s.tool === t` so the armed
+  // below reads this; the buttons are drawn from `s.tool` so the armed
   // one still shows as armed while out of service and comes back when the
   // panel closes. `cut` is not one of the three: the hold key sections a
   // comparison's scene like any other.
   const armed = toolsOff() && s.tool !== 'cut' ? null : s.tool;
 
   const setTool = (t) => () => {
-    set({ tool: s.tool === t ? null : t, viewsOpen: false, menu: null, ...(t === 'comment' && { pen: FIRST_PEN }) });
+    const arming = t === 'comment' ? !commentingHere(s, docOpen) : s.tool !== t;
+    set({ ...modeOff(s), ...(arming && { tool: t, ...(t === 'comment' && { pen: firstPen() }) }),
+      viewsOpen: false, menu: null });
     shutHeader();
-    if (t === 'comment' && s.tool !== 'comment') {
-      toast(docCommentable ? COMMENTABLE.get(docOpen.type) : 'Click a spot on the model to pin the task');
+    if (t === 'comment' && arming) {
+      toast(armHint(docCommentable ? docOpen : null));
     }
-    if (t === 'measure' && s.tool !== 'measure') toast(PART_MEASURE_HINT);
+    if (t === 'measure' && arming) toast(PART_MEASURE_HINT);
   };
 
   const railOpen = s.rail === null ? props.commentsOpen : s.rail;
@@ -101,7 +103,7 @@ export function chromeView(s, props, deps) {
   const docMeasure = (docOpen && s.docTools && s.docTools.measure) || null;
   const measureDoc = () => {
     if (!docMeasure.on) {
-      set({ tool: null, viewsOpen: false, menu: null });
+      set({ ...modeOff(s), viewsOpen: false, menu: null });
       toast(docMeasure.hint);
     }
     shutHeader();
@@ -296,8 +298,9 @@ export function chromeView(s, props, deps) {
     // for what the strip does to the toolbar when it is too long for it. A
     // build with rows of documents always gets the menu: they are rows of it.
     // So does a page with a hidden document open, which has no row: the strip
-    // would light the model's view over a document and name neither.
-    viewMenu: views.length > VIEW_TABS_MAX || docRows.length > 0 || !!docOpen,
+    // would light the model's view over a document and name neither. On a narrow
+    // window two pills already cut each other's names to a letter or two.
+    viewMenu: views.length > (narrow ? 1 : VIEW_TABS_MAX) || docRows.length > 0 || !!docOpen,
     // `View in AR` beside Fit (`floatBar` in viewlist.jsx) in a browser with
     // AR Quick Look or WebXR AR (`arShown`), null elsewhere. On every view, so
     // the bar keeps its shape (AGENTS.md): out of service where no model view
@@ -358,10 +361,10 @@ export function chromeView(s, props, deps) {
     toolbarStyle: BAR_LAYER
       + (docOpen ? '18' : s.viewsOpen || s.opsOpen || s.settingsOpen ? '17' : '12'),
     // At phone width the toolbar keeps the view tabs, Fit and AR, the controls
-    // for looking at the model, and Settings, which is about this browser and
-    // has no other way in on a phone. Measure and Comment want a pointer and
-    // room to aim, Frame saves a PNG a phone has nowhere to put; the dividers
-    // go with them.
+    // for looking at the model, Comment, which a finger draws, and Settings,
+    // which is about this browser and has no other way in on a phone. Measure
+    // wants a pointer and room to aim, Frame saves a PNG a phone has nowhere to
+    // put; the dividers go with them.
     //
     // Move is not on this strip but reads the same flag from its row in
     // `menuItems`: the same gesture wanting the same room.
@@ -399,7 +402,7 @@ export function chromeView(s, props, deps) {
     tInsets: docInsets ? docInsets.toggle : undefined,
     insetsBtnStyle: btn(!!docInsets && docInsets.on, false, !docInsets || drawn),
     tComment: readOnly ? undefined : setTool('comment'),
-    commentBtnStyle: btn(s.tool === 'comment', viewer, !readOnly && (toolsOff() || s.picture || drawn || (!!docOpen && !docCommentable)), readOnly),
+    commentBtnStyle: btn(commentingHere(s, docOpen), viewer, !readOnly && (toolsOff() || s.picture || (!!docOpen && !armable(docOpen, narrow))), readOnly),
     commentTitle: readOnly ? READ_ONLY : 'Comment',
     // Not one of `s.tool`: the two buttons above arm a canvas gesture, this
     // one drops a menu of primitives and arms nothing. The bodies it adds can be
@@ -519,7 +522,10 @@ export function chromeView(s, props, deps) {
     // reader to click a model that will not answer: a tool armed before a
     // comparison opened stays armed and stops firing, and this line is the
     // only place on the page that would still have described it as live.
-    hintText: armed === 'comment' ? 'click the model to pin a task'
+    // Nothing for a finger: the line names the acts of a mouse, and on a narrow
+    // window it would stand behind the bar.
+    hintText: narrow || touchScreen() ? ''
+      : armed === 'comment' ? 'click the model to pin a task'
       : armed === 'measure' ? 'click a part, or two, to measure'
       // `it`, not `a part`: the tool arms on a proposal body as readily as on
       // a build part, and the row that armed it already says which.
