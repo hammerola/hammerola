@@ -6,9 +6,10 @@
 // the element the frame fills on screen (`face`). The frame is shown as a still
 // where that element stands and the strokes over it, so what is sent is what was
 // seen, whatever happens to the view underneath. The drawing is
-// `{ view, doc, size, still, items, past }` (sketch.js): `size` the layer's when
-// it was begun, which it keeps under a resized window or a phone turned, shown
-// smaller where the layer has no room for it (`fit`), and `still` the frame's
+// `{ view, doc, moment, size, still, items, past }` (sketch.js): `moment` the
+// second of a clip it is over, `size` the layer's when it was begun, which it
+// keeps under a resized window or a phone turned, shown smaller where the layer
+// has no room for it (`fit`), and `still` the frame's
 // `rect`, the `grounds` seen through it, `ready`, a promise of its picture, or of
 // null if it did not come, and on a flat view `areaOf`, which turns a box on the
 // frame into the comment's place (`areas` in DocumentView.jsx).
@@ -95,7 +96,7 @@ export function paintDrawing(context, { size, still, items }, picture, scale) {
 
 /** The backgrounds seen through `face`, the farthest first, its own last: the
  *  canvases of the model, the 3D board and the Gerbers are clear. */
-function groundsOf(face) {
+export function groundsOf(face) {
   const grounds = [];
   for (let element = face; element; element = element.parentElement || element.getRootNode().host) {
     grounds.unshift(getComputedStyle(element).backgroundColor);
@@ -149,7 +150,7 @@ function deepestAt(x, y) {
  * Props: `z`, the layer's z-index; `pen`, `{ tool, ink }`; `drawing`, the
  * draft's drawing made on this view, or null; `undoable`, whether there is a
  * step of it to take back, as there is of a cleared one, whose `drawing` is
- * null; `surface`, the view under the layer, `{ view, doc, hold, frame, face, areas }`;
+ * null; `surface`, the view under the layer, `{ view, doc, hold, frame, face, areas, moment }`;
  * `onStart({ drawing, points })`, the first stroke, with its points in client
  * pixels; `onChange(fn)`, the drawing replaced with `fn` of it; `onFail(still)`, the frame of `still` did not come; `focusText`, the
  * keyboard given back to the composer where neither of the first two does it.
@@ -269,8 +270,8 @@ export default class DrawLayer extends React.Component {
       ready,
       areaOf: surface.areas && surface.areas(),
     };
-    this.begun = { view: surface.view, doc: surface.doc, size: [layer.clientWidth, layer.clientHeight],
-      still, items: [], past: [] };
+    this.begun = { view: surface.view, doc: surface.doc, moment: surface.moment && surface.moment().at,
+      size: [layer.clientWidth, layer.clientHeight], still, items: [], past: [] };
     this.setState({ begun: this.begun });
     ready.then((picture) => {
       if (picture) return;

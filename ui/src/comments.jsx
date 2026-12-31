@@ -25,7 +25,7 @@ import React from 'react';
 
 import { CLIP_TYPE } from './clip.js';
 import { COMMENTABLE } from './DocumentView.jsx';
-import DrawLayer, { exportDrawing } from './DrawLayer.jsx';
+import DrawLayer, { exportDrawing, groundsOf } from './DrawLayer.jsx';
 import { docPlace } from './feedview.js';
 import { askHub, HUB_UNREACHABLE, hubBody, hubTrouble, PAGE, VARIANT_SEGMENT } from './hub.js';
 import { DRAFT_MARK } from './KicadView.jsx';
@@ -239,6 +239,9 @@ export function docFrame(tools, draft) {
   });
 }
 
+/** The element that frame fills on screen (`face` in DocumentView.jsx), else null. */
+export const docFace = (tools) => (tools && tools.face ? tools.face() : null);
+
 /**
  * What a comment on `build` (its meta.json) is posted under, after the
  * project: its commit, and on the draft of a variant other than the default
@@ -253,10 +256,11 @@ export const commentTarget = (build) => (
 /**
  * The composer's draft, sent: the one Send of both pages. `build` is the
  * build on screen (its meta.json), `token` the reader's, `frame(draft)` the
- * frame on screen to send with the draft — a blob, or null — and `camera()`
- * the model's camera, which a draft on the model carries.
+ * frame on screen to send with the draft — a blob, or null — `face(draft)` the
+ * element that frame fills on screen, or nothing, and `camera()` the model's
+ * camera, which a draft on the model carries.
  */
-export async function sendDraft(page, { build, token, frame, camera }) {
+export async function sendDraft(page, { build, token, frame, face, camera }) {
   const c = page.state.composer;
   if (!c || !build) return;
   // One comment at a time — the composer's one refusal.
@@ -346,6 +350,12 @@ export async function sendDraft(page, { build, token, frame, camera }) {
       frame: 'part',
       camera: camera(),
     }));
+    // Whether the drawing is over the view this comment is about, on a clip over
+    // the same moment: read with the view posted above, before anything is
+    // waited for.
+    const onItsView = c.drawing && (c.doc
+      ? c.drawing.doc === c.doc && (!c.moment || c.drawing.moment === c.moment.at)
+      : !c.drawing.doc && c.drawing.view === page.state.view);
     // The attachments, and the only place any is shrunk (shrink.js):
     // upload size, not encoding (7–90 ms) or the hub (5–45 ms), dominates the
     // wait on Send.
@@ -363,16 +373,21 @@ export async function sendDraft(page, { build, token, frame, camera }) {
                                  { maxSide: PHOTO_MAX_SIDE, quality: PHOTO_QUALITY });
       form.append('photo', photo, named('photo', photo));
     }
-    const grabbed = await frame(c);
-    if (grabbed) {
-      const shot = await shrink(grabbed,
-                                { maxSide: SHOT_MAX_SIDE, quality: SHOT_QUALITY });
-      form.append('shot', shot, named('shot', shot));
-    }
+    // One picture of the view: with a drawing, the frame it was made over with its
+    // strokes; without one, or when it did not render, the bare frame. A drawing
+    // over another view, another moment of a clip or a build that has left does
+    // not show the place the comment names, so the bare frame goes with it.
     const drawn = c.drawing && c.drawing.items.length && await exportDrawing(c.drawing);
     if (drawn) {
-      const drawing = await shrink(drawn, { maxSide: PHOTO_MAX_SIDE, quality: PHOTO_QUALITY });
+      const drawing = await shrink(drawn, { maxSide: SHOT_MAX_SIDE, quality: SHOT_QUALITY });
       form.append('drawing', drawing, named('drawing', drawing));
+    }
+    const grabbed = drawn && onItsView ? null : await frame(c);
+    if (grabbed) {
+      const under = face(c);
+      const shot = await shrink(grabbed,
+                                { maxSide: SHOT_MAX_SIDE, quality: SHOT_QUALITY, grounds: under ? groundsOf(under) : [] });
+      form.append('shot', shot, named('shot', shot));
     }
 
     // The token `askHub` sends has been required by the hub since step 0, and
@@ -586,7 +601,7 @@ export function composerView(s, {
     compFrameChipStyle: 'display:' + (s.composer && s.composer.doc && !tools ? 'none' : 'flex')
       + `;align-items:center;gap:5px;padding:4px 8px;background:var(--sunken-bg);border-radius:5px;font:400 10.5px ${MONO};color:var(--text-soft)`,
     compFrameText: s.composer && s.composer.drawing && s.composer.drawing.items.length
-      ? 'frame + your drawing — attached automatically' : 'camera frame — attached automatically',
+      ? 'frame with your drawing — attached automatically' : 'camera frame — attached automatically',
     compMeasChipStyle: 'display:' + (s.composer && s.composer.meas ? 'flex' : 'none') + `;align-items:center;gap:5px;padding:4px 8px;background:var(--warn-bg);border-radius:5px;font:500 10.5px ${MONO};color:var(--warn)`,
     compMeasText: (s.composer && s.composer.meas) || '',
     compMeasRemove: stop(() => setState({ composer: { ...s.composer, meas: null } })),

@@ -23,7 +23,7 @@
 //   doc, url    the document and where its file is served from
 //   base, views the build's directory and its views, none of a build of
 //               documents alone
-//   onTools     told `{ frame, hold, face, place }` once the model stands
+//   onTools     told `{ frame, hold, face, place, moment }` once the model stands
 //               (DocumentView.jsx). `frame`: the frame on screen at the
 //               clip's own size, labels included; `frame(draft)`, the draft of a
 //               comment on this clip given, is the frame of the draft's moment
@@ -343,6 +343,7 @@ export default class ClipView extends React.Component {
       hold: () => { if (this.state.playing) this.play(false); },
       face: () => this.sheet.current.parentElement,
       place: ({ points }) => this.placeStroke(points),
+      moment: () => this.moment(),
     });
     this.props.onReady();
     this.video = await import('./clipvideo.js');
@@ -577,6 +578,14 @@ export default class ClipView extends React.Component {
       x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom)));
   }
 
+  /** The moment of the frame drawn: the clip's seconds, its shot and the time in it. */
+  moment() {
+    const { clip } = this.state;
+    const [shot, t] = this.drawn;
+    const index = clip.shots.indexOf(shot);
+    return { at: timesOf(clip)[index] + t, shot: index + 1, t };
+  }
+
   /** The place of a comment on the frame drawn, handed to the page: the client
    *  point `spot` of the picture at `rect`, if there is one, with the part seen
    *  there. */
@@ -585,15 +594,13 @@ export default class ClipView extends React.Component {
     const { doc, comment } = this.props;
     const [left, top] = spot ? [spot[0] - rect.left, spot[1] - rect.top] : [];
     const pixel = (share, side) => Math.min(side - 1, Math.max(0, Math.floor(share * side)));
-    const [shot, t] = this.drawn;
-    const index = clip.shots.indexOf(shot);
-    const at = timesOf(clip)[index] + t;
+    const moment = this.moment();
     const id = spot ? this.host.current.partAt(left, top) : null;
     const found = id && [...this.scene.paths].find(([, node]) => this.scene.nodes[node].id === id);
-    this.go(at);
+    this.go(moment.at);
     comment.onArea(doc, {
       frame: 'clip',
-      moment: { at, shot: index + 1, t },
+      moment,
       area: spot
         ? [pixel(left / rect.width, clip.size[0]), pixel(top / rect.height, clip.size[1]), 0, 0] : undefined,
       part: found ? found[0] : undefined,

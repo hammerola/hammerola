@@ -148,8 +148,8 @@ ENTRIES = {
         "`comments files` saves that frame with the point marked.",
     ),
     "0.9.3": (
-        "`hammerola comments` lists a `drawing`: what the person drew over the "
-        "frame, `comments files` saves it — look at it before starting.",
+        "`hammerola comments` lists a `drawing`: the frame with what the person "
+        "drew over it, `comments files` saves it — look at it before starting.",
     ),
 }
 

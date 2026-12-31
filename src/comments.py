@@ -7,7 +7,9 @@ reads over the HTTP API under the same role. Layout (SPEC 7A.3):
     <data>/comments/<pid>/<id>.json          the comment
     <data>/comments/<pid>/<id>.<ext>         the photo, if one came with it
     <data>/comments/<pid>/<id>.shot.<ext>    the viewer's own render of the frame
-    <data>/comments/<pid>/<id>.drawing.<ext> what the person drew over that frame
+    <data>/comments/<pid>/<id>.drawing.<ext> that frame with what the person drew over it, in its
+                                             place unless it was drawn over another
+                                             view, moment of a clip or build
 
 Deliberately outside the build directory (SPEC 7A.3): build directories are
 public while guest view is on and cached `immutable`, while this queue is not public (SPEC 7A.2); and a

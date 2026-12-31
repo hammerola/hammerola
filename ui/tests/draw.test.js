@@ -102,7 +102,7 @@ describe('the strip and the layer', () => {
     const composer = { text: '', drawing: DRAWING }
     const here = page({ tool: null, composer, pen: FIRST_PEN }).values()
     expect([here.drawLayer.drawing, here.pointOff, here.undoOff]).toEqual([DRAWING, true, false])
-    expect(here.compFrameText).toBe('frame + your drawing — attached automatically')
+    expect(here.compFrameText).toBe('frame with your drawing — attached automatically')
     const away = page({ composer, view: 'print' }).values()
     expect([away.drawLayer, away.pen.tool, away.pointOff, !!away.pensOff, away.undoOff, away.clearOff])
       .toEqual([null, 'point', false, true, true, true])
@@ -297,7 +297,7 @@ async function mounted(props = {}) {
   document.body.appendChild(card)
   face.getBoundingClientRect = () => ({ left: 10, top: 20, width: 100, height: 50 })
   const surface = { view: 'assembled', doc: null, hold: vi.fn(), frame: vi.fn(() => new Promise(() => {})),
-    face: () => face }
+    face: () => face, moment: () => ({ at: 2, shot: 2, t: 0.5 }) }
   const doors = { onStart: vi.fn(), onChange: vi.fn(), onFail: vi.fn(), focusText: vi.fn() }
   const root = createRoot(host)
   const draw = (over) => act(async () => root.render(createElement(DrawLayer,
@@ -341,8 +341,8 @@ describe('the drawing layer', () => {
     expect([c.surface.hold.mock.calls.length, c.surface.frame.mock.calls.length]).toEqual([1, 1])
     const [{ drawing, points }] = c.onStart.mock.calls[0]
     expect(drawing.items).toEqual([{ kind: 'line', ink: '#1f6fe0', from: [30, 40], to: [800, 90] }])
-    expect([drawing.view, drawing.doc, drawing.size, drawing.still.rect])
-      .toEqual(['assembled', null, [800, 600], { left: 10, top: 20, width: 100, height: 50 }])
+    expect([drawing.view, drawing.doc, drawing.moment, drawing.size, drawing.still.rect])
+      .toEqual(['assembled', null, 2, [800, 600], { left: 10, top: 20, width: 100, height: 50 }])
     expect(drawing.still.grounds).toContain('rgb(1, 2, 3)')
     expect([points[0], points.at(-1)]).toEqual([[30, 40], [800, 90]])
   })

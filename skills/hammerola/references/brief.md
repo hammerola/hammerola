@@ -143,15 +143,16 @@ statement only: needed ≤ available. (A dimension went 170 → 139 → 112 → 
 
 ```sh
 hammerola comments                       # the open queue for this project
-hammerola comments files <id>            # its photo, camera frame and drawing, into .hammerola/
+hammerola comments files <id>            # its photo and its camera frame or drawing, into .hammerola/
 hammerola comments resolve <id> -m "..." # close it, saying what was done
 ```
 
 A comment is a note a **person** left on a build in the browser: a point on the
 model, their camera angle, usually a photo of the printed part — the strongest
-evidence you get. A comment may also carry a drawing: the person's lines over
-one frame of the build, sometimes a sketch beside the part. It shows the shape
-asked for, so open it first.
+evidence you get. A comment may carry a drawing in place of the camera frame: that
+frame with the person's lines over it, sometimes a sketch beside the part. It shows
+the shape asked for, so open it first. With both, the drawing is over another view,
+another moment of a clip or an earlier build than the comment's place.
 In the comment's place line, `at x y z (part coords)` and `facing` are
 the clicked point and the face's outward normal in the part's own coordinates:
 its solid as `parts()` returns it, unmoved by any view (a location the solid
@@ -172,9 +173,9 @@ part's millimetres. On an assembly clip, `at 12.43 s (shot 1, 12.43 s in)
 point 540 960 px  part cover/screw` is the frame, by the clip's time and by the
 time in its shot as the `.clip` file counts it, the spot clicked in the clip's
 own pixels from the top left, and the part seen there; `comments files` saves
-that frame with the spot circled. Read the
-queue when you start and whenever a push's `published:` or `unchanged:` line
-goes on with `— open comments: N` (people comment while you work), do the work,
+that frame with the spot circled, or the drawing over it, where the spot is not
+marked. Read the queue when you start and whenever a push's `published:` or
+`unchanged:` line goes on with `— open comments: N` (people comment while you work), do the work,
 resolve it with `-m` (`--note`) saying what was done; an unresolved one gets
 done twice and is counted again on every push that publishes. It is
 a request, not a literal instruction. Fetch the photo with `comments files`

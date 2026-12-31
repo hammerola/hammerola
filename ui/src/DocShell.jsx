@@ -50,7 +50,7 @@ import { READ_ONLY } from './access.js';
 import { format, fresh, isNarrow, navigate, parse, respell, subscribe, unsubscribe, watchNarrow } from './address.js';
 import {
   armable, armHint, closeComment, commenting, commentingHere, commentRail, composerCard, composerView, docComment, docDraft,
-  docFrame, firstPen, modeOff, railView, readFeed, sendDraft, typeInto,
+  docFace, docFrame, firstPen, modeOff, railView, readFeed, sendDraft, typeInto,
 } from './comments.jsx';
 import { COMMENTABLE, DocumentLayers, docUrl } from './DocumentView.jsx';
 import { dropStaleFocus, feedView } from './feedview.js';
@@ -317,6 +317,7 @@ export default class DocShell extends React.Component {
       build: this.props.meta,
       token: this.props.token,
       frame: (draft) => docFrame(this.state.tools, draft),
+      face: () => docFace(this.state.tools),
       camera: () => null,
     });
   }

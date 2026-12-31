@@ -158,7 +158,7 @@ import { FIRST_PEN } from './sketch.js';
 // rail.
 import {
   armable, closeComment, commenting, commentRail, composerCard, composerView, docComment, docDraft,
-  docFrame, railView, readFeed, sendDraft, typeInto,
+  docFace, docFrame, railView, readFeed, sendDraft, typeInto,
 } from './comments.jsx';
 import { comparePanel } from './compareview.js';
 // The intersections panel (overlapsview.js) and the analysis it shows: where
@@ -4742,6 +4742,7 @@ export default class HammerolaViewer extends React.Component {
       build: this.state.meta,
       token: this.state.token,
       frame: (c) => (c.doc ? this.docFrameBlob(c) : this.frameBlob()),
+      face: (c) => (c.doc ? docFace(this.state.docTools) : this.el() && this.el().face()),
       camera: () => this.frameCamera(),
     });
   }

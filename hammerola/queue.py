@@ -25,7 +25,8 @@ HINT = ("close one with: hammerola comments resolve <id> -m "
         "\"what was done about it\"")
 
 # (record key, label): `shot` is the viewer's render of what the person was
-# looking at, shown as "frame"; `drawing` is what they drew over it.
+# looking at, shown as "frame"; `drawing` is that render with what they drew over
+# it, in its place unless it was drawn over another view, moment of a clip or build.
 PHOTO_KIND = "photo"
 ATTACHMENTS = ((PHOTO_KIND, "photo"), ("shot", "frame"), ("drawing", "drawing"))
 

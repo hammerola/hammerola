@@ -51,7 +51,8 @@ function canvasDouble({ out = bytes(40, 'image/webp'), context = true,
   const canvas = {
     width: 0, height: 0, drawn: [], asked: [],
     getContext: (kind) => (context
-      ? { kind, drawImage: (...args) => canvas.drawn.push(args) }
+      ? { kind, drawImage: (...args) => canvas.drawn.push(args),
+          fillRect(...args) { canvas.drawn.push([this.fillStyle, ...args]) } }
       : null),
     toBlob: (done, type, quality) => {
       canvas.asked.push({ type, quality })
@@ -213,6 +214,19 @@ describe('a re-encode that did not pay', () => {
 
     expect(await shrink(source, { maxSide: 1600, quality: 0.85 })).toBe(source)
     expect(warn).not.toHaveBeenCalled()
+  })
+})
+
+// -- and what is clear on screen is not clear in the picture --------------------
+
+describe('a frame seen through', () => {
+  it('is laid on what is under it on screen, and goes that way whatever it weighs', async () => {
+    const frame = bitmap(100, 50)
+    decoder(frame)
+    const out = bytes(1400, 'image/webp')
+    const canvas = canvasDouble({ out })
+    expect(await shrink(bytes(1200), { maxSide: 1600, quality: 0.85, grounds: ['#ffffff', 'rgb(1, 2, 3)'] })).toBe(out)
+    expect(canvas.drawn).toEqual([['#ffffff', 0, 0, 100, 50], ['rgb(1, 2, 3)', 0, 0, 100, 50], [frame, 0, 0, 100, 50]])
   })
 })
 
