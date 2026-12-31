@@ -41,12 +41,20 @@
 // comment on this file is a dot on the time strip, and a ring in the picture
 // while paused on its very frame; one whose moment is past the clip's end has
 // neither and is told lost (`onLost`).
+//
+// THE VIDEO the strip's button saves is the clip as it plays here, every frame
+// of it at the clip's own size, as an MP4 the browser encodes (clipvideo.js). A
+// browser that cannot encode one has no button.
+//
+// THE MUSIC is a file of the reader's own, read by the browser and sent nowhere:
+// it plays with the clip from its first second, goes into the video, and is gone
+// with the page. Its button is there where the video can carry sound.
 
 import React from 'react';
 
 import {
-  camera, checkAgainst, extent, FIELD_OF_VIEW, frameAt, inkOver, LABEL_FONT, LABEL_LINE, labels, readClip, readScene,
-  rounded, standing, timesOf, viewOfClip,
+  camera, checkAgainst, extent, FIELD_OF_VIEW, frameAt, frameCount, inkOver, LABEL_FONT, LABEL_LINE, labels, readClip,
+  readScene, rounded, standing, timesOf, viewOfClip,
 } from './clip.js';
 import { ERROR, MODEL, PROGRESS, UP_EVENTS, VIEWPORT_TAG } from './events.js';
 import { DRAFT_MARK } from './KicadView.jsx';
@@ -54,8 +62,8 @@ import { fetchBody, loadBar } from './loadbar.jsx';
 import { OFF } from './panelstyle.js';
 import { css, MONO } from './style.jsx';
 import { typingTarget } from './viewport/holdkey.js';
+import { saveBlob } from './viewlist.jsx';
 
-const STRIP_PX = 40;
 /** The slider's thumb, as wide as browsers draw it: the middle of it stands half
  *  of this inside either end of the track, and the marks with it. */
 const THUMB_PX = 16;
@@ -66,28 +74,45 @@ const RING_LINE_PX = 2;
 const POINT_PX = 4;
 const DOT_PX = 10;
 
-// The frame is as large as the area holds with the strip under it, and the strip
-// as wide as the frame, but for one too narrow to drag a slider in: both are
-// sized by the shell, which is the container.
-const SHELL = 'position:relative;height:100%;overflow:hidden;container-type:size;display:flex;'
-  + 'flex-direction:column;align-items:center;justify-content:center';
-const frameWidth = ([width, height]) => `min(100cqw,(100cqh - ${STRIP_PX}px)*${width / height})`;
+// The strip is a panel along the bottom, as wide as the area whatever the frame's
+// shape, and the frame as large as what is left over it holds.
+const SHELL = 'position:relative;height:100%;overflow:hidden;display:flex;flex-direction:column;'
+  + 'container:hmr-clip/inline-size';
+const STAGE = 'flex:1;min-height:0;display:flex;align-items:center;justify-content:center;container-type:size';
+const frameWidth = ([width, height]) => `min(100cqw,100cqh*${width / height})`;
 // `--studio-bg` is what the viewport paints Studio's canvas with.
 const frameBox = ({ size, background }) => `position:relative;flex:none;overflow:hidden;width:${frameWidth(size)};`
   + `aspect-ratio:${size[0]}/${size[1]};background:${background};--studio-bg:${background}`;
 const FILL = 'position:absolute;inset:0;width:100%;height:100%';
+// While a video is made the model is drawn at the clip's own pixels, which is what
+// makes a frame of it cheap (`paintPose` in viewport/pose.js), and shrunk into the
+// frame, `across` CSS pixels wide. At one pixel ratio on every display, so that the
+// video is the same: at 2, as both sides of a clip are even, and the shadows take
+// a quarter of the work they do at 1 (viewer/src/rendering/studio-shadow.ts).
+const VIDEO_DENSITY = 2;
+const drawnInFull = ([width, height], across) => 'position:absolute;left:0;top:0;transform-origin:0 0;'
+  + `width:${width / VIDEO_DENSITY}px;height:${height / VIDEO_DENSITY}px;`
+  + `transform:scale(${(across * VIDEO_DENSITY) / width})`;
 const OVER = 'position:absolute;left:0;top:0;pointer-events:none';
 const NOTE = `padding:24px 28px;font:400 12.5px ${MONO};color:var(--text-muted);user-select:text`;
-const strip = (size) => `flex:none;display:flex;align-items:center;gap:8px;width:${frameWidth(size)};`
-  + `min-width:min(100cqw,240px);height:${STRIP_PX}px;box-sizing:border-box;padding:0 10px 0 4px;color:var(--text-soft)`;
+const STRIP = 'flex:none;display:flex;flex-wrap:wrap;align-items:center;column-gap:10px;margin:8px 12px 0;'
+  + 'padding:0 12px 0 4px;color:var(--text-soft);background:var(--card-bg);border:1px solid var(--line);'
+  + 'border-radius:9px';
 const PLAY = 'flex:none;display:flex;padding:8px;cursor:pointer';
-const TRACK = 'position:relative;flex:1;min-width:0;display:flex;align-items:center';
+// The track has room over the slider for the comments' dots. On a phone it takes
+// the strip's first line whole, and the buttons the second.
+const TRACK_CLASS = 'hmr-clip-track';
+const STRIP_CSS = `.${TRACK_CLASS}{position:relative;flex:1 1 0;min-width:0;display:flex;align-items:center;`
+  + `padding:${DOT_PX + 2}px 0}`
+  + `@container hmr-clip (max-width:600px){.${TRACK_CLASS}{order:-1;flex-basis:100%;margin-left:8px;`
+  + 'padding-bottom:0}}';
 const SLIDER = 'width:100%;margin:0;accent-color:var(--accent)';
 const along = (share) => `left:calc(${THUMB_PX / 2}px + (100% - ${THUMB_PX}px)*${share})`;
-const mark = (share) => `position:absolute;top:0;bottom:0;width:1px;background:var(--text-muted);pointer-events:none;`
+const mark = (share) => `position:absolute;top:${DOT_PX + 2}px;height:${THUMB_PX}px;width:1px;`
+  + 'background:var(--text-muted);pointer-events:none;'
   + along(share);
-// Above the slider's track, clear of its thumb, and out of the strip's flow.
-const dot = (share, active) => `position:absolute;bottom:calc(100% + 2px);${along(share)};transform:translateX(-50%);`
+// Above the slider's track, clear of its thumb.
+const dot = (share, active) => `position:absolute;top:1px;${along(share)};transform:translateX(-50%);`
   + `width:${DOT_PX}px;height:${DOT_PX}px;border-radius:50%;cursor:pointer;`
   + `background:var(${active ? '--accent-strong' : '--accent'})`;
 // Over the rings too: a click with the tool armed takes a place beside one.
@@ -105,9 +130,22 @@ const point = (at, size, active) => `${centred(at, size, POINT_PX)};pointer-even
 const time = (characters) => `flex:none;width:${characters}ch;text-align:right;white-space:nowrap;`
   + `font:400 11.5px ${MONO}`;
 
-const icon = (path) => <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d={path} /></svg>;
+const BUTTONS = 'display:flex;gap:14px;margin-left:auto;min-width:0';
+const BUTTON = `flex:none;display:flex;align-items:center;gap:5px;padding:8px 0;cursor:pointer;font:400 11.5px ${MONO}`;
+// As wide with the per cent as with the word: the slider beside it stays put.
+const SAVE = `${BUTTON};width:58px`;
+// A long name is cut before the buttons need a line of their own on a phone.
+const MUSIC = `${BUTTON};max-width:min(180px,100cqw - 260px)`;
+const CUT_SHORT = 'min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+
+const icon = (path) => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style={css('flex:none')}><path d={path} /></svg>
+);
 const PLAY_ICON = icon('M4 2l10 6-10 6z');
 const PAUSE_ICON = icon('M3.5 2h3v12h-3zM9.5 2h3v12h-3z');
+const SAVE_ICON = icon('M7 1.5h2v6.2l2.6-2.6L13 6.5l-5 5-5-5 1.4-1.4L7 7.7zM2 13h12v1.5H2z');
+const MUSIC_ICON = icon('M6 2.5L14 1v9.6a2.4 2.1 0 1 1-1.5-1.95V4.6L7.5 5.55v6.85A2.4 2.1 0 1 1 6 10.45z');
+const STOP_ICON = icon('M4.4 3L8 6.6 11.6 3 13 4.4 9.4 8l3.6 3.6-1.4 1.4L8 9.4 4.4 13 3 11.6 6.6 8 3 4.4z');
 
 // The face Blender draws the labels in, then the ones other systems have in its
 // place; Menlo is the same face under another name, letter for letter as wide.
@@ -168,11 +206,18 @@ export default class ClipView extends React.Component {
     super(props);
     // `clip`: the file, read, once its view is found; `load`: what the viewport
     // has told of the model's file, null once the model stands; `at`: the
-    // moment under the slider, in seconds of the clip.
-    this.state = { clip: null, error: '', load: null, ready: false, at: 0, playing: false };
+    // moment under the slider, in seconds of the clip; `savable`: this browser
+    // can make a video, `sounding`: with sound; `saving`: the share of the video
+    // made, null without one; `music`: `{ name, buffer }`, the file's name and
+    // its sound, undefined while it is read and null where the browser cannot.
+    this.state = {
+      clip: null, error: '', load: null, ready: false, at: 0, playing: false, savable: false, sounding: false,
+      saving: null, music: null,
+    };
     this.shell = React.createRef();
     this.host = React.createRef();
     this.sheet = React.createRef();
+    this.picker = React.createRef();
     // The model as clip.js reads it, once it stands, the nodes any shot moves,
     // and the height of the ground in each shot: under the lowest point of it.
     this.scene = null;
@@ -184,6 +229,12 @@ export default class ClipView extends React.Component {
     this.drawn = null;
     // Playing: when it started, less where in the clip; null when paused.
     this.started = null;
+    // Whether the video being made is to go on: Stop clears it. That one is being
+    // made at all is `state.saving`.
+    this.making = false;
+    // What the music plays through, and the node playing it, null in silence.
+    this.audio = null;
+    this.tune = null;
     // The page's focus last put on screen, and the ids last told lost.
     this.focused = null;
     this.lost = undefined;
@@ -191,6 +242,24 @@ export default class ClipView extends React.Component {
     this.onKey = (event) => this.key(event);
     this.onFrame = () => this.frameCame();
     this.togglePlay = () => this.play(!this.state.playing);
+    this.toggleSave = () => {
+      if (this.state.saving === null) this.save();
+      else this.making = false;
+    };
+    this.toggleMusic = () => {
+      if (!this.state.music) {
+        this.picker.current.click();
+        return;
+      }
+      this.hush();
+      this.setState({ music: null });
+    };
+    this.onPicked = (event) => {
+      const [file] = event.target.files;
+      // Or the same file picked again would be no change.
+      event.target.value = '';
+      if (file) this.loadMusic(file);
+    };
     this.onSlider = (event) => this.seek(Number(event.target.value));
     // The viewport's events stop here: the page listens for its own on the window.
     this.heard = (event) => {
@@ -228,6 +297,7 @@ export default class ClipView extends React.Component {
     this.gone = true;
     cancelAnimationFrame(this.asked);
     this.observer.disconnect();
+    if (this.audio) this.audio.close();
     window.removeEventListener('keydown', this.onKey, true);
   }
 
@@ -259,7 +329,7 @@ export default class ClipView extends React.Component {
 
   /** The viewport has drawn the clip's view: the first frame over it, in the same
    *  task, so the model is never seen from the viewport's own angle. */
-  modelStands() {
+  async modelStands() {
     const { clip } = this.state;
     const scene = readScene(this.host.current.payload);
     try {
@@ -277,6 +347,10 @@ export default class ClipView extends React.Component {
     this.setState({ load: null, ready: true });
     this.props.onTools({ frame: (draft) => this.picture(draft) });
     this.props.onReady();
+    this.video = await import('./clipvideo.js');
+    const savable = await this.video.canMakeVideo(clip.size);
+    const sounding = savable && await this.video.canMakeSound();
+    if (!this.gone) this.setState({ savable, sounding });
   }
 
   /** The frame of the moment under the slider, drawn: the model and its labels. */
@@ -321,14 +395,10 @@ export default class ClipView extends React.Component {
       this.seek(draft.moment.at);
       this.draw();
     }
-    const { size, background } = this.state.clip;
-    const canvas = document.createElement('canvas');
-    [canvas.width, canvas.height] = size;
-    const context = canvas.getContext('2d');
-    context.fillStyle = background;
-    context.fillRect(0, 0, ...size);
-    this.host.current.paintPose(context);
-    drawLabels(context, labels(this.scene, ...this.drawn, size));
+    const { size } = this.state.clip;
+    const context = this.sized();
+    const { canvas } = context;
+    this.paint(context);
     if (draft) {
       const style = getComputedStyle(this.shell.current);
       const ink = (name) => style.getPropertyValue(name).trim();
@@ -336,6 +406,83 @@ export default class ClipView extends React.Component {
       drawMark(context, draft.area, scale, ink('--accent-strong'), ink('--card-bg'));
     }
     return new Promise((resolve) => { canvas.toBlob(resolve, 'image/png'); });
+  }
+
+  /** The context of a new canvas of the clip's own size. */
+  sized() {
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = this.state.clip.size;
+    return canvas.getContext('2d');
+  }
+
+  /** The frame drawn, over the whole of `context`'s canvas. */
+  paint(context) {
+    const { size, background } = this.state.clip;
+    context.fillStyle = background;
+    context.fillRect(0, 0, ...size);
+    this.host.current.paintPose(context);
+    drawLabels(context, labels(this.scene, ...this.drawn, size));
+  }
+
+  /** The whole clip as an MP4, handed to the reader; the picture and the slider
+   *  go along. */
+  async save() {
+    const { shots, fps } = this.state.clip;
+    const starts = timesOf(this.state.clip);
+    const moments = shots.flatMap((shot, index) => (
+      Array.from({ length: frameCount(shot, fps) }, (_, frame) => starts[index] + frame / fps)));
+    const context = this.sized();
+    this.play(false);
+    this.making = true;
+    this.setState({ saving: 0 });
+    this.host.current.setState({ density: VIDEO_DENSITY });
+    try {
+      const { music } = this.state;
+      const video = await this.video.makeVideo(context.canvas, fps, moments.length, music && music.buffer, (frame) => {
+        if (this.gone || !this.making) return false;
+        this.go(moments[frame]);
+        this.draw();
+        this.paint(context);
+        this.setState({ saving: frame / moments.length });
+        return true;
+      });
+      if (video) saveBlob(video, `${this.props.doc.file.split('/').at(-1).replace(/\.[^.]*$/, '')}.mp4`);
+    } finally {
+      if (!this.gone) {
+        this.host.current.setState({ density: null });
+        this.setState({ saving: null });
+      }
+    }
+  }
+
+  /** `file` as the clip's music, heard at once while the clip plays. */
+  async loadMusic(file) {
+    this.audio = this.audio || new AudioContext();
+    const picked = { name: file.name, buffer: undefined };
+    this.setState({ music: picked });
+    const buffer = await file.arrayBuffer().then((bytes) => this.audio.decodeAudioData(bytes)).catch(() => null);
+    // Removed meanwhile.
+    if (this.gone || this.state.music !== picked) return;
+    this.setState({ music: { ...picked, buffer } }, () => {
+      if (this.started !== null) this.sound();
+    });
+  }
+
+  /** The music on from the moment under the slider, to the clip's end at most. */
+  sound() {
+    this.hush();
+    const { music } = this.state;
+    if (!music || !music.buffer) return;
+    this.audio.resume();
+    this.tune = this.audio.createBufferSource();
+    this.tune.buffer = music.buffer;
+    this.tune.connect(this.audio.destination);
+    this.tune.start(0, this.at, this.end() - this.at);
+  }
+
+  hush() {
+    if (this.tune) this.tune.stop();
+    this.tune = null;
   }
 
   /** The clip's length in seconds. */
@@ -351,9 +498,11 @@ export default class ClipView extends React.Component {
       const [last, end] = frameAt(clip, this.end());
       if (shot === last && t === end) this.at = 0;
       this.started = performance.now() / 1000 - this.at;
+      this.sound();
       this.ask();
     } else {
       this.started = null;
+      this.hush();
     }
     this.setState({ playing: on });
   }
@@ -450,7 +599,8 @@ export default class ClipView extends React.Component {
   /** Space plays and pauses, unless it is typed into something, presses a button
    *  that has the focus or belongs to a window over the page. */
   key(event) {
-    if (event.key !== ' ' || event.repeat || event.defaultPrevented || !this.state.ready || this.props.windowOpen
+    if (event.key !== ' ' || event.repeat || event.defaultPrevented || !this.state.ready || this.state.saving !== null
+        || this.props.windowOpen
         || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || typingTarget()
         || document.activeElement instanceof HTMLButtonElement) return;
     event.preventDefault();
@@ -459,16 +609,16 @@ export default class ClipView extends React.Component {
   }
 
   render() {
-    const { clip, error, load, ready, at, playing } = this.state;
+    const { clip, error } = this.state;
     return (
       <div ref={this.shell} style={css(error ? 'height:100%' : SHELL)}>
         {error && <div style={css(NOTE)}>{error}</div>}
-        {clip && this.player(clip, load, ready, at, playing)}
+        {clip && this.player(this.state)}
       </div>
     );
   }
 
-  player(clip, load, ready, at, playing) {
+  player({ clip, load, ready, at, playing, savable, sounding, saving, music }) {
     const times = timesOf(clip);
     const end = times.at(-1);
     const total = end.toFixed(1);
@@ -480,30 +630,39 @@ export default class ClipView extends React.Component {
       const [its, when] = frameAt(clip, one.moment.at);
       return its === shot && when === t;
     });
+    // Out of service while a video is made.
+    const still = (style) => css(saving === null ? style : `${style};${OFF}`);
     return (
       <>
-        <div style={css(frameBox(clip))}>
-          {React.createElement(VIEWPORT_TAG, { ref: this.host, posed: '', style: css(FILL) })}
-          <canvas ref={this.sheet} style={css(OVER)} />
-          {here.map((one) => (
-            <React.Fragment key={one.id}>
-              <div data-mark={one.id} onClick={() => comment.onMarker(one.id)}
-                   style={css(ring(one.area, clip.size, one.active))} />
-              <div style={css(point(one.area, clip.size, one.active))} />
-            </React.Fragment>
-          ))}
-          {ready && comment && comment.on && (
-            <div data-placing="" onClick={(event) => this.place(event)} style={css(PLACING)} />
-          )}
-          {load && loadBar(load.received, load.total, load.done)}
+        <style>{STRIP_CSS}</style>
+        <div style={css(STAGE)}>
+          <div style={css(frameBox(clip))}>
+            {React.createElement(VIEWPORT_TAG, {
+              ref: this.host, posed: '',
+              style: css(saving === null ? FILL
+                : drawnInFull(clip.size, this.sheet.current.parentElement.clientWidth)),
+            })}
+            <canvas ref={this.sheet} style={css(OVER)} />
+            {here.map((one) => (
+              <React.Fragment key={one.id}>
+                <div data-mark={one.id} onClick={() => comment.onMarker(one.id)}
+                     style={css(ring(one.area, clip.size, one.active))} />
+                <div style={css(point(one.area, clip.size, one.active))} />
+              </React.Fragment>
+            ))}
+            {ready && saving === null && comment && comment.on && (
+              <div data-placing="" onClick={(event) => this.place(event)} style={css(PLACING)} />
+            )}
+            {load && loadBar(load.received, load.total, load.done)}
+          </div>
         </div>
-        <div style={css(ready ? strip(clip.size) : `${strip(clip.size)};${OFF}`)}>
-          <div onClick={this.togglePlay} title={playing ? 'Pause' : 'Play'} style={css(PLAY)}>
+        <div style={css(ready ? STRIP : `${STRIP};${OFF}`)}>
+          <div onClick={this.togglePlay} title={playing ? 'Pause' : 'Play'} style={still(PLAY)}>
             {playing ? PAUSE_ICON : PLAY_ICON}
           </div>
-          <div style={css(TRACK)}>
+          <div className={TRACK_CLASS}>
             <input type="range" min={0} max={end} step="any" value={at} onChange={this.onSlider}
-                   disabled={!ready} aria-label="Time" style={css(SLIDER)} />
+                   disabled={!ready || saving !== null} aria-label="Time" style={css(SLIDER)} />
             {times.slice(1, -1).map((cut) => <div key={cut} style={css(mark(cut / end))} />)}
             {marks.map((one) => (
               <div key={one.id} data-dot={one.id} title={`${one.moment.at.toFixed(1)} s`}
@@ -515,6 +674,26 @@ export default class ClipView extends React.Component {
             ))}
           </div>
           <div style={css(time(2 * total.length + 5))}>{`${at.toFixed(1)} / ${total} s`}</div>
+          <div style={css(BUTTONS)}>
+            {sounding && (
+              <div onClick={this.toggleMusic} style={still(MUSIC)}
+                   title={music ? `Remove the music, ${music.name}` : 'Add music, a file from this computer'}>
+                {music ? STOP_ICON : MUSIC_ICON}
+                {music && music.buffer === null
+                  ? <span style={css(`${CUT_SHORT};color:var(--danger)`)}>Cannot read {music.name}</span>
+                  : <span style={css(CUT_SHORT)}>{music ? music.name : 'Music'}</span>}
+                <input ref={this.picker} type="file" accept="audio/*" onChange={this.onPicked}
+                       onClick={(event) => event.stopPropagation()} style={css('display:none')} />
+              </div>
+            )}
+            {savable && (
+              <div onClick={this.toggleSave} style={css(music && music.buffer === undefined ? `${SAVE};${OFF}` : SAVE)}
+                   title={saving === null ? `Download the video, MP4 ${clip.size.join('×')}` : 'Stop'}>
+                {saving === null ? SAVE_ICON : STOP_ICON}
+                {saving === null ? 'Video' : `${Math.floor(100 * saving)} %`}
+              </div>
+            )}
+          </div>
         </div>
       </>
     );

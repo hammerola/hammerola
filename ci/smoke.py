@@ -188,12 +188,13 @@ REQUIRED_PATHS = [
     # build of a model that places a board fails.
     "/app/kicadboard.py",
     # The browser bundle, compiled by the `ui` stage and copied out of it by name: the entry
-    # and the chunk the Files window imports for text (ui/vite.config.mjs), and the file the
-    # Render button imports for its picture (ui/vite.render.config.mjs); a new output adds a
-    # row here and a COPY line in the Dockerfile.
+    # and the chunk the Files window imports for text (ui/vite.config.mjs), and the files the
+    # Render button imports for its picture and an assembly clip for its video
+    # (ui/vite.apart.config.mjs); a new output adds a row here and a COPY line in the Dockerfile.
     "/app/static/_v/hammerola.js",
     "/app/static/_v/hammerola-editor.js",
     "/app/static/_v/hammerola-render.js",
+    "/app/static/_v/hammerola-clipvideo.js",
     # The overlap worker and the geometry kernel it loads from beside itself (`manifold-3d`'s
     # `.wasm`). The page starts the worker by URL, so a missing file is an analysis that fails
     # in the reader's browser with «The intersections were not computed», and nothing before

@@ -599,10 +599,15 @@ function floatBar(b, menus) {
  * reader as a file named after the build, `<project>-<commit>.png`.
  */
 export function savePng(blob, meta) {
+  saveBlob(blob, `${meta.project}-${shortId(meta.commit)}.png`);
+}
+
+/** `blob` handed to the reader as a file called `name`. */
+export function saveBlob(blob, name) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${meta.project}-${shortId(meta.commit)}.png`;
+  a.download = name;
   document.body.appendChild(a);
   a.click();
   a.remove();

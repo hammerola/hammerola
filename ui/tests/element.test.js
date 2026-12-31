@@ -441,6 +441,17 @@ describe('reconcile', () => {
       expect(vp.viewer.update).toHaveBeenCalledWith(true, true)
     })
 
+    it('draws at a density of its own while one is asked for, whatever the display and Retina say', () => {
+      retinaScreen()
+      const vp = settled({ retina: false })
+      vp.state = { ...vp.state, density: 3 }
+      vp.reconcile()
+      expect(vp.viewer.renderer.setPixelRatio).toHaveBeenLastCalledWith(3)
+      vp.state = { ...vp.state, density: null }
+      vp.reconcile()
+      expect(vp.viewer.renderer.setPixelRatio).toHaveBeenLastCalledWith(1)
+    })
+
     it('leaves the renderer alone while the ratio is already right', () => {
       // `setPixelRatio` re-sizes the canvas and reallocates its drawing buffer,
       // and a reconcile runs on every step of the section slider.

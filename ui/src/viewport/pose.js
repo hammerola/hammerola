@@ -71,15 +71,25 @@ export function standPose(vp, { nodes, camera, fieldOfView, ground }) {
 /**
  * The pose standing, drawn over the whole of `context`'s canvas pixel for pixel,
  * whatever size the screen shows it at. What nothing covers stays as it was.
+ *
+ * A picture of the size the screen's own drawing buffer has costs a frame, any
+ * other one two changes of the buffer's size, thirty times as much.
  */
 export function paintPose(vp, context) {
   const { width, height } = context.canvas;
   const { renderer } = vp.viewer;
+  const { domElement } = renderer;
+  if (domElement.width === width && domElement.height === height) {
+    // The buffer is empty again once its frame is on screen.
+    synchronously(vp, () => vp.viewer.update(true, false));
+    context.drawImage(domElement, 0, 0);
+    return;
+  }
   const ratio = renderer.getPixelRatio();
   synchronously(vp, () => {
     renderer.setPixelRatio(1);
     vp.viewer.resizeCadView(width, treeWidth(width), height, displayOptions.glass);
-    context.drawImage(renderer.domElement, 0, 0);
+    context.drawImage(domElement, 0, 0);
     renderer.setPixelRatio(ratio);
   });
   refit(vp);

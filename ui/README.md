@@ -1,9 +1,9 @@
 # ui/ — the hub's browser interface
 
 React sources for the page the hub serves at `/<project>/<build>/`. Built with
-vite into three ES modules, the entry, the editor chunk and the Render button's
-file, plus the overlap worker and its `.wasm`; the hub itself serves them as plain
-static files and knows nothing about node.
+vite into four ES modules, the entry, the editor chunk, the Render button's file
+and the clip's video writer, plus the overlap worker and its `.wasm`; the hub
+itself serves them as plain static files and knows nothing about node.
 
 ```bash
 make ui        # from the repository root: build and copy into static/_v/
@@ -15,8 +15,11 @@ with a `<script type="module" src="/_v/hammerola.js">`, and
 `static/_v/hammerola-editor.js`, CodeMirror from `src/editor/editor.js`, which
 the Files window imports the first time it opens a text file.
 `static/_v/hammerola-render.js` is the path tracer from `src/render/render.js`,
-which the Render button imports the first time it is pressed; it is a second
-vite build (`vite.render.config.mjs`), so that it shares nothing with the entry.
+which the Render button imports the first time it is pressed, and
+`static/_v/hammerola-clipvideo.js` the MP4 writer of an assembly clip from
+`src/clipvideo.js` (WebCodecs and `mediabunny`), which the clip's player imports;
+both are vite builds of their own (`vite.apart.config.mjs`), so that they share
+nothing with the entry.
 `static/_v/hammerola-overlaps-worker.js` and `static/_v/hammerola-overlaps.wasm`
 are the web worker that finds where a view's bodies overlap (`src/overlaps/`, on
 `manifold-3d`) and the kernel it loads.
@@ -122,7 +125,8 @@ change once the real component is on screen, not for folding it into this one.
 
 ## Output file names carry no hash
 
-`hammerola.js`, `hammerola-editor.js` and `hammerola-render.js`, not
+`hammerola.js`, `hammerola-editor.js`, `hammerola-render.js` and
+`hammerola-clipvideo.js`, not
 `hammerola-a1b2c3d4.js`. The reasoning is in `vite.config.mjs` beside the
 setting; the short version is that these names are written by hand in other
 files (the page template for the entry, the Makefile, the Dockerfile and the
