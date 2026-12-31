@@ -12,6 +12,7 @@ seconds from the start of the shot, degrees:
 
 ```json
 {"view": "assembled", "size": [1080, 1920], "fps": 30, "background": "#dfe8ea",
+ "music": "ref/clip.mp3",
  "shots": [
    {"seconds": 2.5,
     "camera": [{"at": 0, "look": "board/U1", "angle": [35, -40], "width": 40},
@@ -28,6 +29,12 @@ seconds from the start of the shot, degrees:
   picture in pixels, both even (default 1080×1920, a phone held upright),
   `fps` a whole number (default 30), `background` the colour of the seamless
   paper (default `#dfe8ea`), `shots` the shots in order, cut one to the next.
+* **`music`** is a sound file of the project, by its path from `model.py`'s
+  directory. It starts with the clip and is cut at the clip's end; none without
+  the key. Finding the track, cutting it to the clip with a fade at its end and
+  publishing it is your work, not the person's: take one free to use, write its
+  author, licence and address in `ref/`, and save it as MP3, which every browser
+  reads.
 * **A part is named by its path in the view's tree**, the names from the top
   down joined by `/`, as the page's tree shows them: `board/U1`. A group's path
   means everything in it. The box of a part goes round what the shot shows of
@@ -82,8 +89,9 @@ limits are refused by the shot and the entry, with the near names.
 
 ## The draft on the build's page
 
-List the file in `documents` of `project.json` (`references/documents.md`) and
-publish: the page plays it on the model of its `view`, with a play button and a
+List the file in `documents` of `project.json` (`references/documents.md`), its
+music beside it as `{"file": "ref/clip.mp3", "hidden": true}`, and publish: the
+page plays it on the model of its `view`, with its music, a play button and a
 slider. Every frame has the parts, the camera and the labels where the video has
 them; the light and the shadows are the page's own, and nothing is blurred. Of a
 clip that does not fit its build the page says what is wrong instead.
@@ -99,9 +107,7 @@ text. `hammerola comments` prints it with the moment, the spot and the part
 **The draft itself is a video too**: the «Video» button at the end of its time
 strip saves the clip as the page shows it, an MP4 of the clip's size and `fps`,
 encoded in their browser. A person who wants the clip without Blender's light
-takes it there. «Music» beside it plays a sound file of their own with the clip
-and puts it in that MP4; the file goes nowhere else, so the Blender video has no
-sound.
+takes it there. It carries the music, as the video below does.
 
 ## Rendering
 

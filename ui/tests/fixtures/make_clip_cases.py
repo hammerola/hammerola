@@ -132,6 +132,7 @@ REFUSED = [
     [], "text", {}, {"shots": []}, {"shots": [7]}, {"shots": {}, "loop": True, "speed": 2},
     {**shot(), "size": [1080]}, {**shot(), "size": [1081, 1920]}, {**shot(), "fps": 0},
     {**shot(), "fps": 29.97}, {**shot(), "view": " "}, {**shot(), "background": "white"},
+    {**shot(), "music": 7},
     shot(seconds=0), shot(seconds="2"), shot(blur=1.5), shot(joints=[]), shot(move={}),
     shot(camera={}), shot(camera=None), camera({"at": -1}), camera({"look": None}),
     camera({"look": [1, 2, True]}), camera({"angle": [95, 0]}), camera({"width": 0}),

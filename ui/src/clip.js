@@ -21,7 +21,7 @@ import { after, cross3, dot3, turned } from './viewport/math.js';
  *  src/render.py, held to this spelling by tests/test_documents.py). */
 export const CLIP_TYPE = 'clip';
 
-const CLIP_KEYS = ['background', 'fps', 'shots', 'size', 'view'];
+const CLIP_KEYS = ['background', 'fps', 'music', 'shots', 'size', 'view'];
 const SHOT_KEYS = ['blur', 'camera', 'hide', 'joints', 'labels', 'move', 'seconds'];
 const CAMERA_KEYS = ['angle', 'at', 'look', 'width'];
 const MOVE_KEYS = ['keys', 'part'];
@@ -272,6 +272,7 @@ export function readClip(text) {
     size,
     fps,
     background: color(given(doc, 'background', DEFAULT_BACKGROUND), '"background"', where),
+    music: 'music' in doc ? textOf(doc.music, '"music"', where) : null,
     shots: list(given(doc, 'shots'), '"shots"', where).map((shot, i) => readShot(shot, `shot ${i + 1}`)),
   };
 }

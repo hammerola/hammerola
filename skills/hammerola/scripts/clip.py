@@ -32,10 +32,11 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
-CLIP_KEYS = frozenset({"view", "size", "fps", "background", "shots"})
+CLIP_KEYS = frozenset({"view", "size", "fps", "background", "music", "shots"})
 SHOT_KEYS = frozenset({"seconds", "camera", "blur", "joints", "move", "hide", "labels"})
 CAMERA_KEYS = frozenset({"at", "look", "angle", "width"})
 MOVE_KEYS = frozenset({"part", "keys"})
@@ -221,6 +222,7 @@ def read_clip(text):
     return {"view": _text(doc.get("view", DEFAULT_VIEW), '"view"', where),
             "size": (int(size[0]), int(size[1])), "fps": int(fps),
             "background": _color(doc.get("background", DEFAULT_BACKGROUND), '"background"', where),
+            "music": _text(doc["music"], '"music"', where) if "music" in doc else None,
             "shots": [_shot(shot, f"shot {number}") for number, shot
                       in enumerate(_list(doc.get("shots"), '"shots"', where), 1)]}
 
@@ -1118,13 +1120,17 @@ def draw_label(picture, label, lettering):
                   + ink * text[:, :letters.shape[1]] + 0.5).astype(np.uint8)
 
 
-def encoder(out, size, fps, still):
-    """ffmpeg reading raw frames from its input and writing the picture or the H.264 video."""
+def encoder(out, size, fps, still, music, seconds):
+    """ffmpeg reading raw frames from its input and writing the picture, or the H.264 video with the
+    first `seconds` of the sound file `music`, if there is one."""
     command = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
                "-s", f"{size[0]}x{size[1]}", "-r", str(fps), "-i", "-"]
     if still:
         command += ["-frames:v", "1"]
     else:
+        if music:
+            command += ["-t", str(seconds), "-i", music, "-map", "0:v", "-map", "1:a:0",
+                        "-c:a", "aac", "-b:a", "192k"]
         command += ["-c:v", "libx264", "-preset", "slow", "-crf", "16",
                     "-vf", "scale=out_color_matrix=bt709:out_range=tv", "-pix_fmt", "yuv420p",
                     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
@@ -1166,7 +1172,8 @@ def render_clip(job, folder):
 
     lettering = Lettering(size[0], folder)
     total = sum(len(frames) for _, frames in takes)
-    writer = encoder(job["out"], size, clip["fps"], job["frame"] is not None)
+    writer = encoder(job["out"], size, clip["fps"], job["frame"] is not None, job["music"],
+                     total / clip["fps"])
     done, started = 0, time.monotonic()
     for shot, frames in takes:
         cameras = set_shot(scene, things, floor, model, shot, clip, size)
@@ -1257,12 +1264,18 @@ def main(argv):
     with tempfile.TemporaryDirectory(prefix="hammerola-clip-") as folder:
         path = Path(folder) / "view.json"
         path.write_bytes(document)
+        music = None
+        if clip["music"] and args.frame is None:
+            music = Path(folder) / "music"
+            music.write_bytes(fetch(f"{address}/{urllib.parse.quote(clip['music'])}",
+                                    setting("EDIT_TOKEN")))
         # Moved to OUT when it is whole: a render that is stopped leaves the last one alone.
         made = Path(folder) / f"made{suffix}"
         job = Path(folder) / "job.json"
         job.write_text(json.dumps({"clip": text, "document": str(path), "frame": args.frame,
                                    "scale": args.scale, "samples": args.samples,
-                                   "out": str(made)}), encoding="utf-8")
+                                   "music": music and str(music), "out": str(made)}),
+                       encoding="utf-8")
         blender = subprocess.run(
             ["blender", "--quiet", "--background", "--factory-startup", "-noaudio",
              "--python-exit-code", "1", "--python", str(Path(__file__).resolve()), "--", str(job)])

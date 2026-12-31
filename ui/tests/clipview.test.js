@@ -9,15 +9,13 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 vi.mock('../src/viewport/library.js', () => ({ loadViewerLibrary: vi.fn(), loadMeshoptDecoder: vi.fn() }))
-vi.mock('../src/clipvideo.js', () => ({
-  canMakeVideo: vi.fn(), canMakeSound: vi.fn(), makeVideo: vi.fn(),
-}))
+vi.mock('../src/clipvideo.js', () => ({ canMakeVideo: vi.fn(), makeVideo: vi.fn() }))
 
 import * as THREE from '../../static/_v/three.module.js'
 import '../src/viewport/index.js'
 import ClipView from '../src/ClipView.jsx'
 import { FIELD_OF_VIEW, frameCount } from '../src/clip.js'
-import { canMakeSound, canMakeVideo, makeVideo } from '../src/clipvideo.js'
+import { canMakeVideo, makeVideo } from '../src/clipvideo.js'
 import { MODEL } from '../src/events.js'
 import { loadViewerLibrary } from '../src/viewport/library.js'
 import { drained, runFrames, stubFrames } from './component.js'
@@ -50,7 +48,6 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   canMakeVideo.mockResolvedValue(true)
-  canMakeSound.mockResolvedValue(true)
   makeVideo.mockReset()
   context = { fillRect: vi.fn(), fillText: vi.fn(), measureText: () => ({ width: 40 }), drawImage: vi.fn() }
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
@@ -68,8 +65,9 @@ afterEach(async () => {
 })
 
 /** The clip on a page: its text (`file`, null where the hub has none), the
- *  build's views and the page's doors. Settled: on screen or refused. */
-async function opened(file, { views = VIEWS, ...more } = {}) {
+ *  build's views, its other `files` by address and the page's doors. Settled: on
+ *  screen or refused. */
+async function opened(file, { views = VIEWS, files = {}, ...more } = {}) {
   groups = {}
   const view = stood(cases.view, '/Group')
   const [width, height] = (file && file.size) || [1080, 1920]
@@ -98,6 +96,7 @@ async function opened(file, { views = VIEWS, ...more } = {}) {
     if (url === '/b/demo.clip' && file !== null) {
       return new Response(typeof file === 'string' ? file : JSON.stringify(file))
     }
+    if (url in files) return new Response(files[url])
     return url === '/b/v.json' ? new Response(JSON.stringify(view)) : new Response('', { status: 404 })
   }))
   const props = { doc: DOC, url: '/b/demo.clip', base: '/b/', views, onTools: vi.fn(), onReady: vi.fn(), ...more }
@@ -372,88 +371,50 @@ it('offers no video where the browser cannot make one', async () => {
   expect(c.page.querySelector('[title^="Download the video"]')).toBeNull()
 })
 
-/** The page's sound, and the reader's pick of a file for it: `heard` is every
- *  start and stop of the music, `pick` a file whose sound is `buffer`, none
- *  where the browser cannot read it. */
-function sounded(c) {
+it('plays the music the clip names from the moment under the slider, and puts it in the video', async () => {
   const heard = []
-  const context = {
-    decodeAudioData: vi.fn(), resume: vi.fn(), close: vi.fn(), destination: {},
-    createBufferSource: () => {
+  const tune = { name: 'tune' }
+  const close = vi.fn()
+  const resume = vi.fn()
+  vi.stubGlobal('OfflineAudioContext', class { decodeAudioData() { return Promise.resolve(tune) } })
+  vi.stubGlobal('AudioContext', class {
+    close = close
+    resume = resume
+    createBufferSource() {
       const source = {
         connect: vi.fn(),
         start: (when, from, seconds) => heard.push([source.buffer.name, from, Math.round(seconds * 1e6) / 1e6]),
         stop: () => heard.push('stop'),
       }
       return source
-    },
-  }
-  vi.stubGlobal('AudioContext', function AudioContext() { return context })
-  return {
-    heard,
-    context,
-    pick: (name, buffer) => act(async () => {
-      if (buffer) context.decodeAudioData.mockResolvedValue(buffer)
-      else context.decodeAudioData.mockRejectedValue(new Error('no sound'))
-      const input = c.page.querySelector('input[type="file"]')
-      Object.defineProperty(input, 'files', { configurable: true, value: [new File(['sound'], name)] })
-      input.dispatchEvent(new Event('change', { bubbles: true }))
-      await drained()
-    }),
-  }
-}
-
-it('plays the music from the moment under the slider while the clip plays, and puts it in the video', async () => {
-  const c = await opened(PORTRAIT.clip)
-  const music = sounded(c)
-  const tune = { name: 'tune' }
+    }
+  })
+  const files = { '/b/ref/my%20song.mp3': 'sound' }
+  const c = await opened({ ...PORTRAIT.clip, music: 'ref/my song.mp3' }, { files })
+  expect(canMakeVideo).toHaveBeenLastCalledWith([1080, 1920], true)
+  expect(heard).toEqual([])
   await c.press()
   await c.pass(0.5)
-  await music.pick('tune.mp3', tune)
-  expect(music.heard).toEqual([['tune', 0.5, 3]])
+  await c.press()
   await c.drag(0.9)
   await c.press()
-  expect(music.heard.slice(1)).toEqual(['stop', ['tune', 0.9, 2.6]])
+  expect(heard).toEqual([['tune', 0, 3.5], 'stop', ['tune', 0.9, 2.6]])
+  // A browser may have stopped the sound between the two.
+  expect(resume).toHaveBeenCalledTimes(2)
   // Over with the clip, however long the file is.
   await c.pass(9)
-  expect(music.heard.slice(3)).toEqual(['stop'])
+  expect(heard.slice(3)).toEqual(['stop'])
   makeVideo.mockResolvedValue(null)
   await act(async () => { c.page.querySelector('[title^="Download the video"]').click() })
   expect(makeVideo.mock.calls.at(-1)[3]).toBe(tune)
-  await act(async () => { c.page.querySelector('[title="Remove the music, tune.mp3"]').click() })
-  await c.press()
-  expect(music.heard).toHaveLength(4)
   await unmount()
-  expect(music.context.close).toHaveBeenCalledTimes(1)
+  expect(close).toHaveBeenCalledTimes(1)
 })
 
-it('names the music while it is read, and makes no video before that nor keeps one removed meanwhile', async () => {
-  const c = await opened(PORTRAIT.clip)
-  const music = sounded(c)
-  let read
-  await music.pick('long.mp3', new Promise((resolve) => { read = resolve }))
-  expect(c.page.textContent).toContain('long.mp3')
-  expect(c.page.querySelector('[title^="Download the video"]').style.pointerEvents).toBe('none')
-  await act(async () => { c.page.querySelector('[title="Remove the music, long.mp3"]').click() })
-  await act(async () => { read({ name: 'long' }) })
-  expect(c.page.textContent).not.toContain('long.mp3')
-  expect(c.page.querySelector('[title^="Download the video"]').style.pointerEvents).toBe('')
-})
-
-it('says that a file is no music the browser can read, and plays on without it', async () => {
-  const c = await opened(PORTRAIT.clip)
-  const music = sounded(c)
-  await music.pick('notes.txt', null)
-  expect(c.page.textContent).toContain('Cannot read notes.txt')
-  await c.press()
-  expect([c.strip()[0], music.heard]).toEqual(['Pause', []])
-})
-
-it('offers no music where the video could not carry it', async () => {
-  canMakeSound.mockResolvedValue(false)
-  const c = await opened(PORTRAIT.clip)
-  expect(c.page.querySelector('[title^="Add music"]')).toBeNull()
-  expect(c.page.querySelector('[title^="Download the video"]')).not.toBeNull()
+it('says that a file is no music the browser can read, in place of the picture', async () => {
+  vi.stubGlobal('OfflineAudioContext', class { decodeAudioData() { return Promise.reject(new Error('no sound')) } })
+  const c = await opened({ ...PORTRAIT.clip, music: 'notes.txt' }, { files: { '/b/notes.txt': 'text' } })
+  expect(c.page.textContent).toBe("demo.clip: the browser cannot read the music 'notes.txt'")
 })
 
 /** The page's comments as `docComment` hands them. */
@@ -569,6 +530,8 @@ it.each([
     "demo.clip: 'assembled' is no view of this build; near it: it has none"],
   ['a part the view lacks', { shots: [{ ...shot, hide: ['cover/scrw'] }] }, {},
     "demo.clip: shot 1 hide entry 1: 'cover/scrw' is no part or group of the view 'assembled'"],
+  ['music the build lacks', { ...PORTRAIT.clip, music: 'song.mp3' }, {},
+    "demo.clip: the music 'song.mp3' did not load: HTTP 404"],
   ['a file the hub has not got', null, {}, 'demo.clip did not load: HTTP 404'],
   ['a model that does not load', PORTRAIT.clip, { views: [{ ...VIEWS[0], file: 'gone.json' }] },
     'demo.clip: the model did not load: gone.json -> HTTP 404'],
