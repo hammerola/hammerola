@@ -96,6 +96,13 @@ itself, by the page's Comment tool: a click on a spot in the frame, then the
 text. `hammerola comments` prints it with the moment, the spot and the part
 (`references/brief.md`). Then render that revision.
 
+**The draft itself is a video too**: the «Video» button at the end of its time
+strip saves the clip as the page shows it, an MP4 of the clip's size and `fps`,
+encoded in their browser. A person who wants the clip without Blender's light
+takes it there. «Music» beside it plays a sound file of their own with the clip
+and puts it in that MP4; the file goes nowhere else, so the Blender video has no
+sound.
+
 ## Rendering
 
 It needs Blender (`blender`) and `ffmpeg` on your machine, and a published

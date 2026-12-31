@@ -4,7 +4,7 @@
 // Built into a file of its own, `static/_v/hammerola-render.js`, which the page
 // imports the first time the button is pressed: it holds three's WebGPU build
 // and the tracer, and no page needs them before that. It is built apart from the
-// page's bundle (ui/vite.render.config.mjs) and shares nothing with it; what it
+// page's bundle (ui/vite.apart.config.mjs) and shares nothing with it; what it
 // draws comes in as plain data (ui/src/viewport/drawn.js).
 
 import {

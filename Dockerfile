@@ -118,6 +118,7 @@ COPY --chmod=0755 githooks/ githooks/
 COPY --from=ui /ui/dist/hammerola.js static/_v/hammerola.js
 COPY --from=ui /ui/dist/hammerola-editor.js static/_v/hammerola-editor.js
 COPY --from=ui /ui/dist/hammerola-render.js static/_v/hammerola-render.js
+COPY --from=ui /ui/dist/hammerola-clipvideo.js static/_v/hammerola-clipvideo.js
 COPY --from=ui /ui/dist/hammerola-overlaps-worker.js static/_v/hammerola-overlaps-worker.js
 COPY --from=ui /ui/dist/hammerola-overlaps.wasm static/_v/hammerola-overlaps.wasm
 COPY main.py .

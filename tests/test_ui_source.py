@@ -19,7 +19,7 @@ silent failure (the build is green, one feature is inert):
     gets a 404 or a 422 with the text already typed;
 
   * the bundle is the entry, the editor's chunk (ui/vite.config.mjs) and the
-    path tracer's file (ui/vite.render.config.mjs), because five files copy them
+    files built apart (ui/vite.apart.config.mjs), because five files copy them
     by name; another dynamic import or an imported stylesheet adds an output file;
 
   * the page is served under `default-src 'self'` (src/app.py), so an external
@@ -660,12 +660,14 @@ def test_the_build_picker_reads_the_fields_builds_json_carries():
 # -- the output files --------------------------------------------------------
 
 # The dynamic imports of files built beside the entry: the Files window's of the
-# editor, `hammerola-editor.js`, a chunk (ui/vite.config.mjs), and the Render
-# button's of the path tracer, `hammerola-render.js`, a build of its own
-# (ui/vite.render.config.mjs).
+# editor, `hammerola-editor.js`, a chunk (ui/vite.config.mjs), the Render
+# button's of the path tracer, `hammerola-render.js`, and an assembly clip's of
+# its video, `hammerola-clipvideo.js`, builds of their own
+# (ui/vite.apart.config.mjs).
 CHUNK_IMPORTS = {
     UI / "files.jsx": "import('./editor/editor.js')",
     UI / "RenderPicture.jsx": "import('./render/render.js')",
+    UI / "ClipView.jsx": "import('./clipvideo.js')",
 }
 
 

@@ -9,11 +9,15 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 vi.mock('../src/viewport/library.js', () => ({ loadViewerLibrary: vi.fn(), loadMeshoptDecoder: vi.fn() }))
+vi.mock('../src/clipvideo.js', () => ({
+  canMakeVideo: vi.fn(), canMakeSound: vi.fn(), makeVideo: vi.fn(),
+}))
 
 import * as THREE from '../../static/_v/three.module.js'
 import '../src/viewport/index.js'
 import ClipView from '../src/ClipView.jsx'
-import { FIELD_OF_VIEW } from '../src/clip.js'
+import { FIELD_OF_VIEW, frameCount } from '../src/clip.js'
+import { canMakeSound, canMakeVideo, makeVideo } from '../src/clipvideo.js'
 import { MODEL } from '../src/events.js'
 import { loadViewerLibrary } from '../src/viewport/library.js'
 import { drained, runFrames, stubFrames } from './component.js'
@@ -45,9 +49,16 @@ beforeEach(() => {
   stubFrames()
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  canMakeVideo.mockResolvedValue(true)
+  canMakeSound.mockResolvedValue(true)
+  makeVideo.mockReset()
   context = { fillRect: vi.fn(), fillText: vi.fn(), measureText: () => ({ width: 40 }), drawImage: vi.fn() }
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
-    .mockImplementation(function getContext() { return Object.assign(context, { canvas: this }) })
+    .mockImplementation(function getContext() {
+      // The spies are one set for all canvases; which canvas is each context's own.
+      context.canvas = this
+      return Object.create(context, { canvas: { value: this } })
+    })
 })
 
 afterEach(async () => {
@@ -108,7 +119,7 @@ async function opened(file, { views = VIEWS, ...more } = {}) {
     page, props, draw,
     /** What the strip says: the button, the time and where the slider is. */
     strip: () => [page.querySelector('[title="Play"],[title="Pause"]').title,
-      /[\d.]+ \/ [\d.]+ s$/.exec(page.textContent)[0], Math.round(slider().value * 1e6) / 1e6],
+      /[\d.]+ \/ [\d.]+ s/.exec(page.textContent)[0], Math.round(slider().value * 1e6) / 1e6],
     press: () => act(() => page.querySelector('[title="Play"],[title="Pause"]').click()),
     drag: (at) => act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(slider(), String(at))
@@ -294,6 +305,155 @@ it('saves the frame on screen at the clip\'s size, with its labels', async () =>
   expect(viewer.resizeCadView).toHaveBeenCalledTimes(2)
   const lettered = context.fillText.mock.calls.map(([text]) => text)
   expect(lettered).toEqual(momentAt(PORTRAIT, 0.9).labels.map(({ text }) => text))
+})
+
+it('saves the whole clip as a video, each frame of it drawn at the clip\'s size', async () => {
+  const c = await opened(PORTRAIT.clip)
+  const video = new Blob(['mp4'])
+  const at = PORTRAIT.moments[0].at
+  let count = 0
+  makeVideo.mockImplementation(async (canvas, fps, frames, music, paint) => {
+    expect(music).toBeNull()
+    count = frames
+    expect([canvas.width, canvas.height, fps]).toEqual([1080, 1920, 30])
+    context.drawImage.mockClear()
+    // The drawing buffer at the video's size, as the element's own size makes it.
+    Object.assign(viewer.renderer.domElement, { width: 1080, height: 1920 })
+    viewer.resizeCadView.mockClear()
+    for (let frame = 0; frame < frames; frame += 1) {
+      expect(paint(frame)).toBe(true)
+      if (frame === Math.round(at * fps)) stands(momentAt(PORTRAIT, at))
+    }
+    expect(context.drawImage).toHaveBeenCalledTimes(frames)
+    expect(viewer.resizeCadView).not.toHaveBeenCalled()
+    return video
+  })
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:1'), revokeObjectURL: vi.fn() }))
+  let saved = null
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function click() { saved = [this.download, this.href] })
+  await act(async () => { c.page.querySelector('[title^="Download the video"]').click() })
+  expect(count).toBe(PORTRAIT.clip.shots.reduce((sum, shot) => sum + frameCount(shot, 30), 0))
+  expect(saved).toEqual(['demo.mp4', 'blob:1'])
+  expect(URL.createObjectURL).toHaveBeenCalledWith(video)
+  expect(c.page.querySelector('[title^="Download the video"]')).not.toBeNull()
+})
+
+it('stops saving the video on a press, and takes no other control meanwhile', async () => {
+  const c = await opened(PORTRAIT.clip)
+  let paint, done
+  makeVideo.mockImplementation((canvas, fps, frames, music, draw) => {
+    paint = draw
+    return new Promise((resolve) => { done = resolve })
+  })
+  await act(async () => { c.page.querySelector('[title^="Download the video"]').click() })
+  act(() => { expect(paint(0)).toBe(true) })
+  // The element's size times the density is the clip's, on every display.
+  const drawn = () => {
+    const { width, height } = c.page.querySelector('hmr-viewport').style
+    return [viewer.renderer.setPixelRatio.mock.lastCall, width, height]
+  }
+  expect(drawn()).toEqual([[2], '540px', '960px'])
+  expect(c.page.querySelector('input').disabled).toBe(true)
+  c.key()
+  expect(c.strip()[0]).toBe('Play')
+  // Pressed again before the encoder has stopped, it is still a Stop.
+  act(() => c.page.querySelector('[title="Stop"]').click())
+  act(() => c.page.querySelector('[title="Stop"]').click())
+  expect(paint(1)).toBe(false)
+  expect(makeVideo).toHaveBeenCalledTimes(1)
+  await act(async () => done(null))
+  expect(c.page.querySelector('input').disabled).toBe(false)
+  expect(drawn()).toEqual([[1], '100%', '100%'])
+})
+
+it('offers no video where the browser cannot make one', async () => {
+  canMakeVideo.mockResolvedValue(false)
+  const c = await opened(PORTRAIT.clip)
+  expect(c.page.querySelector('[title^="Download the video"]')).toBeNull()
+})
+
+/** The page's sound, and the reader's pick of a file for it: `heard` is every
+ *  start and stop of the music, `pick` a file whose sound is `buffer`, none
+ *  where the browser cannot read it. */
+function sounded(c) {
+  const heard = []
+  const context = {
+    decodeAudioData: vi.fn(), resume: vi.fn(), close: vi.fn(), destination: {},
+    createBufferSource: () => {
+      const source = {
+        connect: vi.fn(),
+        start: (when, from, seconds) => heard.push([source.buffer.name, from, Math.round(seconds * 1e6) / 1e6]),
+        stop: () => heard.push('stop'),
+      }
+      return source
+    },
+  }
+  vi.stubGlobal('AudioContext', function AudioContext() { return context })
+  return {
+    heard,
+    context,
+    pick: (name, buffer) => act(async () => {
+      if (buffer) context.decodeAudioData.mockResolvedValue(buffer)
+      else context.decodeAudioData.mockRejectedValue(new Error('no sound'))
+      const input = c.page.querySelector('input[type="file"]')
+      Object.defineProperty(input, 'files', { configurable: true, value: [new File(['sound'], name)] })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      await drained()
+    }),
+  }
+}
+
+it('plays the music from the moment under the slider while the clip plays, and puts it in the video', async () => {
+  const c = await opened(PORTRAIT.clip)
+  const music = sounded(c)
+  const tune = { name: 'tune' }
+  await c.press()
+  await c.pass(0.5)
+  await music.pick('tune.mp3', tune)
+  expect(music.heard).toEqual([['tune', 0.5, 3]])
+  await c.drag(0.9)
+  await c.press()
+  expect(music.heard.slice(1)).toEqual(['stop', ['tune', 0.9, 2.6]])
+  // Over with the clip, however long the file is.
+  await c.pass(9)
+  expect(music.heard.slice(3)).toEqual(['stop'])
+  makeVideo.mockResolvedValue(null)
+  await act(async () => { c.page.querySelector('[title^="Download the video"]').click() })
+  expect(makeVideo.mock.calls.at(-1)[3]).toBe(tune)
+  await act(async () => { c.page.querySelector('[title="Remove the music, tune.mp3"]').click() })
+  await c.press()
+  expect(music.heard).toHaveLength(4)
+  await unmount()
+  expect(music.context.close).toHaveBeenCalledTimes(1)
+})
+
+it('names the music while it is read, and makes no video before that nor keeps one removed meanwhile', async () => {
+  const c = await opened(PORTRAIT.clip)
+  const music = sounded(c)
+  let read
+  await music.pick('long.mp3', new Promise((resolve) => { read = resolve }))
+  expect(c.page.textContent).toContain('long.mp3')
+  expect(c.page.querySelector('[title^="Download the video"]').style.pointerEvents).toBe('none')
+  await act(async () => { c.page.querySelector('[title="Remove the music, long.mp3"]').click() })
+  await act(async () => { read({ name: 'long' }) })
+  expect(c.page.textContent).not.toContain('long.mp3')
+  expect(c.page.querySelector('[title^="Download the video"]').style.pointerEvents).toBe('')
+})
+
+it('says that a file is no music the browser can read, and plays on without it', async () => {
+  const c = await opened(PORTRAIT.clip)
+  const music = sounded(c)
+  await music.pick('notes.txt', null)
+  expect(c.page.textContent).toContain('Cannot read notes.txt')
+  await c.press()
+  expect([c.strip()[0], music.heard]).toEqual(['Pause', []])
+})
+
+it('offers no music where the video could not carry it', async () => {
+  canMakeSound.mockResolvedValue(false)
+  const c = await opened(PORTRAIT.clip)
+  expect(c.page.querySelector('[title^="Add music"]')).toBeNull()
+  expect(c.page.querySelector('[title^="Download the video"]')).not.toBeNull()
 })
 
 /** The page's comments as `docComment` hands them. */

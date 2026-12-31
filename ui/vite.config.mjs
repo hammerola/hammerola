@@ -13,10 +13,11 @@
 //     dist/hammerola-overlaps.wasm -- the geometry kernel (`manifold-3d`) that
 //                                   worker loads from beside itself
 //
-// and nothing else: dist/hammerola-render.js beside them is the build of
-// vite.render.config.mjs. No index.html (the hub renders templates/build.html and
-// loads the entry with a <script type="module">), no other chunk (nothing else
-// is imported dynamically), no CSS asset (nothing imports a stylesheet).
+// and nothing else: dist/hammerola-render.js and dist/hammerola-clipvideo.js
+// beside them are the builds of vite.apart.config.mjs. No index.html (the hub
+// renders templates/build.html and loads the entry with a
+// <script type="module">), no other chunk (nothing else is imported
+// dynamically), no CSS asset (nothing imports a stylesheet).
 //
 // That list is a contract: everything downstream copies these files by name. A
 // new output file has to be named in `UI_FILES` in the Makefile, a
@@ -29,18 +30,21 @@
 // path-traversal defence.
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { APART, fileOf } from './vite.apart.config.mjs'
 
-// The Render button's file is that other build's: this one leaves the import of
-// it (src/RenderPicture.jsx) as the address the hub serves it at.
-const render = {
-  name: 'render-apart',
+// The files of the other builds: this one leaves the import of each as the
+// address the hub serves it at.
+const apart = {
+  name: 'built-apart',
   apply: 'build',
-  resolveId: (source) => (source === './render/render.js'
-    ? { id: '/_v/hammerola-render.js', external: 'absolute' } : null),
+  resolveId: (source) => {
+    const mode = Object.keys(APART).find((one) => APART[one].imported === source)
+    return mode ? { id: `/_v/${fileOf(mode)}`, external: 'absolute' } : null
+  },
 }
 
 export default defineConfig({
-  plugins: [react(), render],
+  plugins: [react(), apart],
 
   // The hub serves this bundle from /_v/, so any URL vite bakes into the output
   // -- a dynamic import, a font referenced from a stylesheet -- has to resolve

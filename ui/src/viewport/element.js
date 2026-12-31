@@ -78,6 +78,9 @@ const INITIAL_STATE = {
   // The renderer's pixel ratio: the display's own when true, 1 when false —
   // the interface's "Retina resolution" setting (store.js remembers it).
   retina: true,
+  // The pixel ratio to draw at whatever the display's, null for `retina`'s word:
+  // the clip's player makes a video at it, the same on every display.
+  density: null,
   // The camera: perspective when true, orthographic when false — the
   // interface's "Perspective" setting (store.js remembers it).
   perspective: false,
@@ -1050,7 +1053,7 @@ export class HmrViewport extends HTMLElement {
     // The hatch pitch is in framebuffer pixels (hatch.js `hatchPitchPx`), so the
     // caps are updated too.
     const renderer = this.viewer.renderer;
-    const want = s.retina === false ? 1 : (window.devicePixelRatio || 1);
+    const want = s.density || (s.retina === false ? 1 : (window.devicePixelRatio || 1));
     if (renderer.getPixelRatio() !== want) {
       renderer.setPixelRatio(want);
       setCutHatch(internals(this.viewer), s.cutHatch);

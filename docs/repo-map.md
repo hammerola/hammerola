@@ -685,7 +685,7 @@
   `classHighlighter` with the `--code-*` colours of `tokens.css`. It imports
   only `@codemirror/*`, `@lezer/*` and its own folder (`tests/test_ui_editor.py`)
 - `ui/src/render/` — the photorealistic picture of the Render button, a vite
-  build of its own (`ui/vite.render.config.mjs`) into
+  build of its own (`ui/vite.apart.config.mjs`) into
   `static/_v/hammerola-render.js`, which `RenderPicture.jsx` imports the first
   time the button is pressed: three's WebGPU build and `three-gpu-pathtracer`.
   `render.js` is `renderPicture(model, {onProgress, onError})` → `{canvas, save,
@@ -868,6 +868,11 @@
 - `ui/src/ClipView.jsx` — an assembly clip (document type `clip`), played on the
   build's model in an `<hmr-viewport posed>` of its own, with its labels, the
   strip under the picture and the marks of the comments on its frames
+- `ui/src/clipvideo.js` — that clip as an MP4, saved by the «Video» button of its
+  strip: the frames the page draws at the clip's own size and the reader's music,
+  encoded by the browser (WebCodecs) and put in the file by `mediabunny`; a vite
+  build of its own (`ui/vite.apart.config.mjs`) into
+  `static/_v/hammerola-clipvideo.js`
 - `ui/src/clip.js` — what a `.clip` file means, the same functions as
   `skills/hammerola/scripts/clip.py` has for the video: pure, no three, no DOM
 - `ui/src/viewport/pose.js` — a scene stood by a script: the nodes, the camera
