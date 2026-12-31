@@ -150,7 +150,7 @@ CAD_TESTS := \
 	tests/test_skill_instructions.py::test_upside_down_draws_the_assembly_turned_over \
 	tests/test_skill_instructions.py::test_a_faceted_prism_draws_its_rims_and_two_silhouette_edges \
 	tests/test_skill_instructions.py::test_a_run_prints_the_inventory_and_writes_one_page_per_step \
-	tests/cadbuild/test_kicadboard.py::test_it_asks_for_the_two_exports_with_the_board_alone \
+	tests/cadbuild/test_kicadboard.py::test_it_asks_for_the_three_exports_with_the_board_alone \
 	tests/cadbuild/test_kicadboard.py::test_the_frame_is_kicads_step_frame \
 	tests/cadbuild/test_kicadboard.py::test_every_footprint_is_read_with_its_side_and_pads \
 	tests/cadbuild/test_kicadboard.py::test_a_location_is_where_kicad_put_the_part \

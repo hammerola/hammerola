@@ -33,7 +33,7 @@ from src.buildproc import (
     run_build,
 )
 from src.buildproc import child
-from src.cadbuild.kicadboard import GLB_FLAGS, STEP_FLAGS
+from src.cadbuild.kicadboard import LAYERS_FLAGS, PARTS_FLAGS, STEP_FLAGS
 
 from probes import (
     BUILD_LIMITS,
@@ -473,15 +473,16 @@ def test_the_check_units_take_the_boards_exports_from_the_build(project):
         def check_footprints():
             assert "R1" in BOARD.footprints
     """), encoding="utf-8")
-    answers = {("glb", GLB_FLAGS): "board.glb", ("step", STEP_FLAGS): "board.step"}
+    answers = {("glb", LAYERS_FLAGS): "layers.glb", ("glb", PARTS_FLAGS): "parts.glb",
+               ("step", STEP_FLAGS): "board.step"}
     with KicadStub(answers) as stub:
         outcome = run_build(project.root, project.out, pid=project.PID,
                             limits=BUILD_LIMITS, kicad_url=stub.url)
 
     assert outcome.status == STATUS_OK, outcome.log
-    assert sorted(fmt for fmt, *_ in stub.requests) == ["glb", "step"], stub.requests
+    assert sorted(fmt for fmt, *_ in stub.requests) == ["glb", "glb", "step"], stub.requests
     # The two workers loaded it too, from the cache.
-    assert outcome.log.count("GLB and STEP from this build's cache") == 2, outcome.log
+    assert outcome.log.count("exports from this build's cache") == 2, outcome.log
     (cache,) = set(re.findall(r"^cache=(.+)$", outcome.log, re.M))
     assert not Path(cache).exists()
 

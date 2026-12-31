@@ -139,7 +139,8 @@ def views():
   board elsewhere in a view, give every one of its records the same `at` there. DNP
   parts are left out.
   `copper=` says what `<prefix>_copper` keeps: `"all"` (the default) the pads, tracks,
-  zones and vias; `"pads"` the pads alone, with the walls of their open plated holes (no
+  zones and vias, a zone's edge drawn up to 0.02 mm off its own, which KiCad exports
+  faster; `"pads"` the pads alone, with the walls of their open plated holes (no
   track, zone or via); `"none"` no `<prefix>_copper` at all. Use `"pads"` or `"none"` for
   a model shown outside, where the board's routing would give the schematic away; any
   other value is a build error.
@@ -179,6 +180,6 @@ def views():
   under `${KIPRJMOD}`. The hub's KiCad service gets the board, its `.kicad_pro` and
   those project models, nothing else of the project.
 - **A load costs the build about a minute on a dense board** (dionis, 309 footprints
-  with tracks and pours: 48 s of export), and the solder, when asked for, adds its own
-  seconds (14 s for the 1249 pads of Wiren Board 8's main board); the check workers reuse the build's
-  exports.
+  with tracks and pours), nearly all of it KiCad's exports, whose seconds the build's log
+  names; the solder, when asked for, adds its own (14 s for the 1249 pads of Wiren Board
+  8's main board). The check workers reuse the build's exports.
