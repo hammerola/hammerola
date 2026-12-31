@@ -165,6 +165,21 @@ def views():
   takes the outermost `whole` group, so it would take the board and never the part. A
   character a key may not hold is a dash in both names (`U$1` is `U-1`). To show a part your own way (one whose 3D model is a guess, in
   red), change the `color` of its records; to leave one out, leave its records out.
+- **`kicadboard.parts_clearance(records)`** measures how far the fitted parts are from a
+  body: no gate sees them, so a case round a board checks it in `checks()`. Build it once
+  and ask it for every body:
+
+  ```python
+  gap = kicadboard.parts_clearance(BOARD)
+  assert gap(case()) >= 0.5, "a part is too near the case"
+  ```
+
+  It answers in millimetres, exact, 0 where a part touches the body or is inside its
+  material. The other way round it does not see: a post wholly inside a part's model
+  answers its way out to that part's surface, not 0. The laminate is a solid of its own:
+  `BOARD["amp_pcb"]["shape"].distance(...)`. Measure with the case square to the axes, as
+  it is modelled: a case and a board turned together off them give the same number
+  hundreds of times slower.
 - **`kicadboard.load(path, solder=True)`** draws the solder; without it `AMP.solder` is
   empty and there is no `<prefix>_solder`, and the build spends nothing on it.
   **`AMP.solder`** is that solder by reference, `{"U1": (vertices, faces, normals)}` in

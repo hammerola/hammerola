@@ -86,6 +86,7 @@ from .. import kicadcli
 from .errors import BuildError
 from .geometry import location_matrix
 from .hubspec import MAX_PARTS, MEMBER_RE
+from .kicadclearance import parts_clearance  # noqa: F401 -- re-exported
 from .paths import project_root
 
 LAYERS_FLAGS = ("--board-only", "--include-tracks", "--include-pads", "--include-zones",
