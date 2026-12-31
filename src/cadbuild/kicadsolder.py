@@ -118,8 +118,8 @@ def solder(fitted, metal, copper, thickness, board_copper, mask):
     """The solder of the `fitted` footprints, in the board frame.
 
     `fitted` is (reference, side, package, pads) of each footprint whose part
-    is in the GLB, `pads` all of its pads as `kicadboard._footprints` reads
-    them; `metal` {reference: [(vertices, faces), ...]}, the metal of its part;
+    is in the parts GLB, `pads` all of its pads as `kicadboard._footprints`
+    reads them; `metal` {reference: [(vertices, faces), ...]}, the metal of its part;
     `copper` (vertices, faces), the pad layer's outer faces; `board_copper`
     and `mask` (vertices, faces) each, all the board's copper and its solder
     mask, empty when the board has none.

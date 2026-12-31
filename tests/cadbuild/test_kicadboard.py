@@ -9,8 +9,11 @@ KiCad put each part, and the KiCad file's own track ends for the pads.
 import contextlib
 import dataclasses
 import io
+import json
+import os
 import re
 import shutil
+import struct
 
 import pytest
 from kicadstub import BOARD, FIXTURES, KicadStub
@@ -22,7 +25,8 @@ from src.cadbuild.errors import BuildError
 from src.kicadcli import URL_ENV
 
 PATH = "kicad/board.kicad_pcb"
-ANSWERS = {("glb", kicadboard.GLB_FLAGS): "board.glb",
+ANSWERS = {("glb", kicadboard.LAYERS_FLAGS): "layers.glb",
+           ("glb", kicadboard.PARTS_FLAGS): "parts.glb",
            ("step", kicadboard.STEP_FLAGS): "board.step"}
 # glTF (metres, Y up, z = KiCad y) to the board frame, as a rotation.
 AXES = [[1, 0, 0], [0, 0, -1], [0, 1, 0]]
@@ -58,15 +62,14 @@ def tracks():
             for sx, sy, ex, ey, side in SEGMENT.findall(BOARD.read_text())}
 
 
-def test_it_asks_for_the_two_exports_with_the_board_alone(loaded):
+def test_it_asks_for_the_three_exports_with_the_board_alone(loaded):
     _, requests, log = loaded
-    # Side by side, so in either order.
-    assert sorted(requests) == [
-        ("glb", kicadboard.GLB_FLAGS, "board.kicad_pcb", ["board.kicad_pcb"]),
-        ("step", kicadboard.STEP_FLAGS, "board.kicad_pcb", ["board.kicad_pcb"])]
+    # Side by side, so in any order.
+    assert sorted(requests) == sorted(
+        (fmt, flags, "board.kicad_pcb", ["board.kicad_pcb"]) for fmt, flags in ANSWERS)
     assert f"kicadboard: {PATH}: Could not add 3D model for U9." in log
-    assert re.search(rf"kicadboard: {PATH}: 3 parts; GLB \d+\.\d s and STEP "
-                     rf"\d+\.\d s, exported side by side; processed in \d+\.\d s; "
+    assert re.search(rf"kicadboard: {PATH}: 3 parts; layers \d+\.\d s, parts "
+                     rf"\d+\.\d s and STEP \d+\.\d s, exported side by side; processed in \d+\.\d s; "
                      rf"solder on 6 of 6 pads \(0 skipped\) in \d+\.\d s", log), log
 
 
@@ -127,12 +130,15 @@ def test_a_reference_a_key_cannot_hold_gets_a_dash(loaded):
     assert kicadboard.entries(records)[-1]["group"] == "U-1"
 
 
-def test_the_two_exports_run_side_by_side(tmp_path, monkeypatch):
+def test_the_three_exports_run_side_by_side(tmp_path, monkeypatch):
     """Each export waits until the other has started: one after the other,
     the first would wait out its timeout."""
     import threading
 
-    started = threading.Barrier(2, timeout=10)
+    started = threading.Barrier(3, timeout=10)
+    # The layers export reads the board to make its copy.
+    (tmp_path / "kicad").mkdir()
+    shutil.copyfile(BOARD, tmp_path / PATH)
 
     def export(source, fmt, flags, *, url, cache):
         started.wait()
@@ -490,32 +496,161 @@ def test_copper_all_on_the_board_is_the_very_record(edge):
     assert all(a is b for a, b in zip(kicadboard._on_board(*record, edge), record))
 
 
-def _load_over(laminate, tmp_path, monkeypatch):
-    """The fixture board loaded with `laminate` (a cadquery Workplane) as the
-    sidecar's STEP, its GLB as KiCad wrote it."""
-    import cadquery as cq
-
-    step = tmp_path / "laminate.step"
-    cq.exporters.export(laminate, str(step))
+def _load(tmp_path, monkeypatch, answers, **kwargs):
+    """The fixture board loaded, the sidecar answering with `answers`."""
     root = tmp_path / "project"
     (root / "kicad").mkdir(parents=True)
     shutil.copyfile(BOARD, root / PATH)
-    # The stub reads `FIXTURES / answer`, and an absolute answer is that file.
-    answers = {("glb", kicadboard.GLB_FLAGS): "board.glb",
-               ("step", kicadboard.STEP_FLAGS): str(step)}
     with KicadStub(answers) as stub:
         monkeypatch.setenv(URL_ENV, stub.url)
         paths.set_project_root(root)
         try:
             with contextlib.redirect_stdout(io.StringIO()):
-                return kicadboard.load(PATH)
+                return kicadboard.load(PATH, **kwargs)
         finally:
             paths.set_project_root(None)
 
 
+def _triangles(record):
+    """A mesh tuple's triangles, n x 9, in an order of their own: each from
+    its least corner, its turn kept."""
+    import numpy as np
+
+    corners = record[0][record[1]]
+    first = [min(range(3), key=lambda i: tuple(row[i])) for row in np.round(corners, 4)]
+    turned = np.array([np.roll(t, -i, axis=0) for t, i in zip(corners, first)]).reshape(-1, 9)
+    return turned[np.lexsort(np.round(turned, 4).T)]
+
+
+def test_the_two_glbs_give_the_meshes_of_the_board_exported_in_one(loaded, tmp_path,
+                                                                   monkeypatch):
+    """The layers and parts GLBs gathered are `board.glb`, every layer and part."""
+    import numpy as np
+
+    two, _, _ = loaded
+    scene, whole = kicadboard._scene, (FIXTURES / "board.glb").read_bytes()
+    monkeypatch.setattr(kicadboard, "_scene",
+                        lambda glbs, thickness: scene([whole], thickness))
+    one = _load(tmp_path, monkeypatch, ANSWERS)
+    assert two.meshes.keys() == one.meshes.keys()
+    for name, record in one.meshes.items():
+        assert two.meshes[name][3] == record[3], name
+        found, expected = _triangles(two.meshes[name]), _triangles(record)
+        assert found.shape == expected.shape, name
+        assert np.allclose(found, expected, rtol=0, atol=1e-4), name
+
+
+def test_a_board_with_one_fitted_part_has_that_part():
+    """The parts GLB of such a board holds nothing beside the part."""
+    pytest.importorskip("numpy")
+    data = (FIXTURES / "parts.glb").read_bytes()
+    gltf, blob = kicadboard._gltf(data)
+    (root,) = gltf["scenes"][0]["nodes"]
+    for index in gltf["nodes"][root]["children"]:
+        one = {**gltf, "nodes": [dict(node) for node in gltf["nodes"]]}
+        one["nodes"][root]["children"] = [index]
+        body = json.dumps(one).encode()
+        body += b" " * (-len(body) % 4)
+        glb = b"".join((struct.pack("<4sII", b"glTF", 2, 28 + len(body) + len(blob)),
+                        struct.pack("<I4s", len(body), b"JSON"), body,
+                        struct.pack("<I4s", len(blob), b"BIN\0"), blob))
+        meshes, bounds, *_ = kicadboard._scene([glb], 1.51)
+        reference = gltf["nodes"][index]["name"]
+        assert list(bounds) == [reference]
+        assert meshes and all(name.startswith(f"parts_{reference}_") for name in meshes)
+
+
+def _outline(points):
+    return " ".join(f"(xy {x:.6f} {y:.6f})" for x, y in points)
+
+
+def _filled_polygon(layer, outline, island=""):
+    return (f'\t\t(filled_polygon\n\t\t\t(layer "{layer}"){island}\n'
+            f"\t\t\t(pts\n\t\t\t\t{outline}\n\t\t\t)\n\t\t)\n")
+
+
+def test_the_layers_export_s_copy_has_its_outer_pours_simplified(tmp_path, monkeypatch):
+    """The fixture board has no pours, so a drawn one: a circle with a round
+    hole, written as KiCad does, out to the hole and back by the same line."""
+    import numpy as np
+
+    def circle(radius, count):
+        turn = np.linspace(0, 2 * np.pi, count, endpoint=False)
+        return [(round(float(x), 6), round(float(y), 6))
+                for x, y in zip(radius * np.cos(turn), radius * np.sin(turn))]
+
+    outer, hole = circle(10, 360), circle(3, 90)[::-1]
+    # The line to the hole: its middle point is on a straight stretch, and stays
+    # only because it is met twice.
+    bridge = (round((outer[0][0] + hole[-1][0]) / 2, 6), 0.0)
+    start = hole[-1]
+    points = [*outer, outer[0], bridge, start, *hole[:-1], start, bridge]
+    arc = ("(xy 0 0) (xy 1 0) (xy 2 0) (arc (start 2 0) (mid 3 1) (end 4 0)) "
+           "(xy 5 0) (xy 5 5)")
+    untouched = [_filled_polygon("In1.Cu", _outline(outer)), _filled_polygon("F.Cu", arc)]
+    # Simplified, the slit's right wall would cross its left one, and the sliver
+    # would be a line.
+    slit = [(0, 0), (10, 0), (10, 10), (5, 10), (5.0195, 7.5), (5, 5), (4.997, 5),
+            (5.0187, 7.5), (4.997, 10), (0, 10)]
+    sliver = [(0, 0), (1, 0.005), (2, 0), (1, -0.005)]
+    drawn = [("F.Cu", "\n\t\t\t(island)"), ("B.Cu", "\n\t\t\t(island yes)")]
+    text = ("(kicad_pcb\n\t(zone\n" + "".join(untouched) + "".join(
+        _filled_polygon("F.Cu", _outline(narrow)) for narrow in (slit, sliver)) + "".join(
+        _filled_polygon(layer, _outline(points), island) for layer, island in drawn) + "\t)\n)\n")
+    source = tmp_path / "amp.kicad_pcb"
+    source.write_text(text, encoding="utf-8")
+    source.with_suffix(".kicad_pro").write_text("{}", encoding="utf-8")
+    for made in (source, source.with_suffix(".kicad_pro")):
+        os.utime(made, ns=(10 ** 18, 10 ** 18))
+    sent = {}
+
+    def export(board, fmt, flags, *, url, cache):
+        project = board.with_suffix(".kicad_pro")
+        sent.update(name=board.name, flags=flags, text=board.read_text(encoding="utf-8"),
+                    project=project.read_text(encoding="utf-8"),
+                    times=[made.stat().st_mtime_ns for made in (board, project)])
+        return b"", [], False
+
+    monkeypatch.setattr(kicadcli, "export_cached", export)
+    kicadboard._export_layers(source, "http://kicad.invalid:8080")
+
+    assert (sent["name"], sent["flags"], sent["project"]) == (
+        "amp.kicad_pcb", kicadboard.LAYERS_FLAGS, "{}")
+    assert sent["times"] == [10 ** 18, 10 ** 18]
+    for block in untouched:
+        assert block in sent["text"]
+    *narrow, front, back = kicadboard.POUR.finditer(sent["text"])
+    assert [[(float(x), float(y)) for x, y in kicadboard.POINT.findall(match[2])]
+            for match in narrow] == [slit, sliver]
+    for match in (front, back):
+        kept = [(float(x), float(y)) for x, y in kicadboard.POINT.findall(match[2])]
+        assert len(kept) < len(points) / 2
+        for point in (outer[0], bridge, start):
+            assert kept.count(point) == 2, point
+        a = np.array(kept)
+        chord = np.roll(a, -1, axis=0) - a
+        for point in np.array(points):
+            along = np.clip(((point - a) * chord).sum(axis=1)
+                            / np.maximum((chord ** 2).sum(axis=1), 1e-30), 0, 1)
+            off = np.linalg.norm(a + along[:, None] * chord - point, axis=1)
+            assert off.min() <= kicadboard.POUR_STEP + 1e-9, point
+
+
+def _load_over(laminate, tmp_path, monkeypatch):
+    """The fixture board loaded with `laminate` (a cadquery Workplane) as the
+    sidecar's STEP, its GLBs as KiCad wrote them."""
+    import cadquery as cq
+
+    step = tmp_path / "laminate.step"
+    cq.exporters.export(laminate, str(step))
+    # The stub reads `FIXTURES / answer`, and an absolute answer is that file.
+    return _load(tmp_path, monkeypatch,
+                 {**ANSWERS, ("step", kicadboard.STEP_FLAGS): str(step)})
+
+
 def test_load_cuts_the_copper_at_the_laminate_s_edge(loaded, tmp_path, monkeypatch):
     """`load` cuts the copper at the edge of the laminate the sidecar hands
-    it: the fixture's GLB over a laminate half its length, x 100..120, keeps
+    it: the fixture's GLBs over a laminate half its length, x 100..120, keeps
     no copper past x = 120, and every triangle short of it as the whole
     board's record has it."""
     import cadquery as cq
@@ -583,7 +718,7 @@ def test_a_filled_drill_a_via_and_an_unplated_hole_show_no_barrel(loaded):
     import numpy as np
 
     board, _, _ = loaded
-    _, _, through, _, _ = kicadboard._scene((FIXTURES / "board.glb").read_bytes(),
+    _, _, through, _, _ = kicadboard._scene([(FIXTURES / "board.glb").read_bytes()],
                                             board.thickness)
     drawn = through[0][through[1]][:, :, :2].mean(axis=1)
     kept = _walls(board.meshes["copper"])[0][:, :, :2].mean(axis=1)
@@ -596,7 +731,7 @@ def test_a_filled_drill_a_via_and_an_unplated_hole_show_no_barrel(loaded):
 
 
 def test_a_half_hole_keeps_the_half_of_its_barrel_on_the_board(loaded, tmp_path, monkeypatch):
-    """A board milled through H2's plated hole: the fixture's GLB, its barrel
+    """A board milled through H2's plated hole: the fixture's GLBs, the barrel
     whole, over a laminate that ends at x = 137.7, 0.2 mm past the hole's
     centre, the hole a notch in that edge. The inner face's part on the
     board stays, cut where the laminate behind it ends, within WALL_FRONT of

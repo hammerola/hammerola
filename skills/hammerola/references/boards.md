@@ -139,7 +139,8 @@ def views():
   board elsewhere in a view, give every one of its records the same `at` there. DNP
   parts are left out.
   `copper=` says what `<prefix>_copper` keeps: `"all"` (the default) the pads, tracks,
-  zones and vias; `"pads"` the pads alone, with the walls of their open plated holes (no
+  zones and vias, a zone's edge drawn up to 0.02 mm off its own, which KiCad exports
+  faster; `"pads"` the pads alone, with the walls of their open plated holes (no
   track, zone or via); `"none"` no `<prefix>_copper` at all. Use `"pads"` or `"none"` for
   a model shown outside, where the board's routing would give the schematic away; any
   other value is a build error.
@@ -164,6 +165,21 @@ def views():
   takes the outermost `whole` group, so it would take the board and never the part. A
   character a key may not hold is a dash in both names (`U$1` is `U-1`). To show a part your own way (one whose 3D model is a guess, in
   red), change the `color` of its records; to leave one out, leave its records out.
+- **`kicadboard.parts_clearance(records)`** measures how far the fitted parts are from a
+  body: no gate sees them, so a case round a board checks it in `checks()`. Build it once
+  and ask it for every body:
+
+  ```python
+  gap = kicadboard.parts_clearance(BOARD)
+  assert gap(case()) >= 0.5, "a part is too near the case"
+  ```
+
+  It answers in millimetres, exact, 0 where a part touches the body or is inside its
+  material. The other way round it does not see: a post wholly inside a part's model
+  answers its way out to that part's surface, not 0. The laminate is a solid of its own:
+  `BOARD["amp_pcb"]["shape"].distance(...)`. Measure with the case square to the axes, as
+  it is modelled: a case and a board turned together off them give the same number
+  hundreds of times slower.
 - **`kicadboard.load(path, solder=True)`** draws the solder; without it `AMP.solder` is
   empty and there is no `<prefix>_solder`, and the build spends nothing on it.
   **`AMP.solder`** is that solder by reference, `{"U1": (vertices, faces, normals)}` in
@@ -179,6 +195,6 @@ def views():
   under `${KIPRJMOD}`. The hub's KiCad service gets the board, its `.kicad_pro` and
   those project models, nothing else of the project.
 - **A load costs the build about a minute on a dense board** (dionis, 309 footprints
-  with tracks and pours: 48 s of export), and the solder, when asked for, adds its own
-  seconds (14 s for the 1249 pads of Wiren Board 8's main board); the check workers reuse the build's
-  exports.
+  with tracks and pours), nearly all of it KiCad's exports, whose seconds the build's log
+  names; the solder, when asked for, adds its own (14 s for the 1249 pads of Wiren Board
+  8's main board). The check workers reuse the build's exports.

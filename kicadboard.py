@@ -74,6 +74,7 @@ Footprint = _impl.Footprint
 Pad = _impl.Pad
 entries = _impl.entries
 load = _impl.load
+parts_clearance = _impl.parts_clearance
 
 __all__ = [
     "Board",
@@ -81,4 +82,5 @@ __all__ = [
     "Pad",
     "entries",
     "load",
+    "parts_clearance",
 ]

@@ -482,7 +482,9 @@ def material_at(part, name="part"):
             problems.append("the boss is hollow where the screw seats")
 
     Use this instead of intersecting with a small cube: a boolean on a complex
-    solid costs milliseconds to tens of milliseconds, this costs microseconds.
+    solid costs milliseconds to tens of milliseconds, this costs microseconds
+    on an ordinary body. Its cost grows with the body's faces: about 0.02 ms a
+    point at 21 faces, 1.1 ms at 1372 (a bezel with its grille).
     A few hundred boolean probes (a scan along a channel, a grid over a seat)
     cost seconds; on one real model they were the largest line of a
     495-second check run.

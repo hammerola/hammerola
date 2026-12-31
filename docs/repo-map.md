@@ -373,11 +373,15 @@
   (g) is what proves it reached the image
 - `kicadboard.py` — at the ROOT for the same reason as `checklib.py`: `import
   kicadboard` places a KiCad board of the project in a model. It re-exports
-  `src/cadbuild/kicadboard.py`, which asks the KiCad service for two exports of
-  the board (a GLB with parts and copper, a board-only STEP for the laminate)
-  and turns them into catalogue records, one for each colour of each fitted
-  part, the view entries that make one row of them (`entries`), and footprint
-  coordinates in KiCad's STEP frame
+  `src/cadbuild/kicadboard.py`, which asks the KiCad service for three exports of
+  the board (a GLB of its layers, from a copy whose pours are simplified; a GLB
+  of the parts; a board-only STEP for the laminate) and turns them into catalogue
+  records, one for each colour of each fitted part, the view entries that make one
+  row of them (`entries`), and footprint coordinates in KiCad's STEP frame
+- `src/cadbuild/kicadclearance.py` — `kicadboard.parts_clearance(records)`: the least
+  distance from a board's fitted parts to a body, for a model's `checks()`. The parts
+  are meshes no gate measures; it hands the kernel only the triangles that can be the
+  nearest
 - `src/cadbuild/kicadsolder.py` — the solder `kicadboard.load(…, solder=True)` draws on a board
   (`Board.solder`, the `<prefix>_solder` record): a fillet on each pasted SMD pad
   of a fitted part, up to where the part's metal stands on the pad, and a ring

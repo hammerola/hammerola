@@ -11,20 +11,26 @@
         return [{"id": "assembled", "parts": [
             {"group": "amp", "parts": kicadboard.entries(AMP)}, ...]}]
 
-`load` asks the hub's KiCad sidecar (`src/kicadcli.py`) for two exports of the
+`load` asks the hub's KiCad sidecar (`src/kicadcli.py`) for three exports of the
 board, side by side, on every build, with nothing kept between builds:
 
-  * a GLB of the board as KiCad renders it (`GLB_FLAGS`): every fitted part
-    with its 3D model, named by reference, and the board's own layers -- solder
-    mask, copper (tracks, zones, pads, vias) and silkscreen. KiCad's own board
-    body in it is dropped: the laminate below replaces it;
+  * the layers GLB (`LAYERS_FLAGS`): the tracks, zones, vias, pads, solder mask
+    and silkscreen, from a copy of the board whose drawn pours are simplified
+    (`_pour`), since kicad-cli spends most of its time on their outlines. All
+    the layers are asked for in one export, because KiCad draws some of them
+    only beside others: a zone of the silkscreen with `--include-zones`, the
+    mask's opening over a copper graphic with `--include-tracks`, over a pad
+    with `--include-pads`. KiCad's own board body in it is dropped: the
+    laminate below replaces it;
+  * the parts GLB (`PARTS_FLAGS`): every fitted part with its 3D model, named
+    by reference, and no board;
   * a STEP of the bare laminate (`--board-only`), a solid the gates see. It is
     rebuilt from its top face (`_laminate`) with the drills of the fitted parts'
     plated pads closed and every other hole kept.
 
 THE BOARD FRAME is KiCad's STEP frame, in mm: x = KiCad x, y = -KiCad y, z = 0
-on the laminate's bottom face and `thickness` on its top. The GLB (metres, Y
-up, glTF z = KiCad y) is turned into it; KiCad 10.0.6 puts the GLB's body on
+on the laminate's bottom face and `thickness` on its top. A GLB (metres, Y
+up, glTF z = KiCad y) is turned into it; KiCad 10.0.6 puts a GLB's body on
 exactly the STEP laminate and a part's model origin 0.085 mm outside its side's
 face.
 
@@ -46,13 +52,13 @@ them in to sRGB first (`_srgb`); the layers' are sRGB already.
 
 `footprints` is read from the `.kicad_pcb` itself, so it holds every footprint,
 those with no 3D model (a mounting hole) and DNP ones too; `bounds` is what says
-whether its part is in the GLB.
+whether its part is in the parts GLB.
 
-`solder`, when `load` is asked for it, is drawn from the two (`kicadsolder`): a
-fillet on each pasted SMD pad of a part in the GLB, up to where its terminal
-stands on the pad, and a ring round each of its through-hole pins on the side
-opposite its own. It costs seconds a board, so a model that does not show it
-does not pay for it.
+`solder`, when `load` is asked for it, is drawn from the exports (`kicadsolder`):
+a fillet on each pasted SMD pad of a part in the parts GLB, up to where its
+terminal stands on the pad, and a ring round each of its through-hole pins on
+the side opposite its own. It costs seconds a board, so a model that does not
+show it does not pay for it.
 
 A board that cannot be exported -- kicad-cli refuses it, the sidecar does not
 answer, or no sidecar is named (`KICAD_URL`) -- fails the build with a
@@ -68,9 +74,11 @@ import json
 import math
 import os
 import re
+import shutil
 import struct
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -78,11 +86,21 @@ from .. import kicadcli
 from .errors import BuildError
 from .geometry import location_matrix
 from .hubspec import MAX_PARTS, MEMBER_RE
+from .kicadclearance import parts_clearance  # noqa: F401 -- re-exported
 from .paths import project_root
 
-GLB_FLAGS = ("--subst-models", "--no-dnp", "--include-tracks", "--include-pads",
-             "--include-zones", "--include-silkscreen", "--include-soldermask")
+LAYERS_FLAGS = ("--board-only", "--include-tracks", "--include-pads", "--include-zones",
+                "--include-silkscreen", "--include-soldermask")
+PARTS_FLAGS = ("--subst-models", "--no-dnp", "--no-board-body")
 STEP_FLAGS = ("--board-only",)
+
+# How far, in mm, a pour's simplified outline may pass from a point it drops.
+POUR_STEP = 0.02
+# A filled outline of an outer layer, the only pours the export draws, made of
+# points alone: one that holds an arc does not match.
+POUR = re.compile(r'(\(filled_polygon\s+\(layer "[FB]\.Cu"\)\s*(?:\(island(?: yes)?\)\s*)?\(pts)'
+                  r'((?:\s*\(xy [-\d.]+ [-\d.]+\))+)(?=\s*\))')
+POINT = re.compile(r"\(xy ([-\d.]+) ([-\d.]+)\)")
 
 # KiCad's default solder mask green, the colour a board is seen in, for the
 # laminate solid, which the STEP carries no colour for.
@@ -90,7 +108,7 @@ PCB_COLOR = "#143324"
 # The solder's colour: Boger's, linear (0.45, 0.48, 0.52), in sRGB.
 SOLDER_COLOR = "#b3b8bf"
 
-# What counts as ON a laminate face: the GLB is float32 metres, the STEP mm.
+# What counts as ON a laminate face: a GLB is float32 metres, the STEP mm.
 FACE_TOL = 1e-3
 # A face is flat when its normal is this close to the board's: `_outer`.
 FLAT = 0.9
@@ -190,7 +208,7 @@ class Footprint:
     side's face of the laminate -- into the board frame. `pads` by pad number
     (a number several pads share keeps the first). `bounds` is the box of its
     part's 3D model in the board frame, (xmin, ymin, zmin, xmax, ymax, zmax),
-    or None when the GLB has none (no model, or DNP).
+    or None when the parts GLB has none (no model, or DNP).
     """
     reference: str
     x: float
@@ -214,8 +232,8 @@ class Board:
     # `silk`.
     laminate: object = dataclasses.field(repr=False)
     meshes: dict = dataclasses.field(repr=False)
-    # What `records(copper="pads")` is cut from, or None when the GLB has no
-    # pads: (the pads' outer faces and their through-faces, both as `_scene`
+    # What `records(copper="pads")` is cut from, or None when the layers GLB has
+    # no pads: (the pads' outer faces and their through-faces, both as `_scene`
     # left them, the board's edge, the edge of the laminate the build keeps).
     pads: tuple | None = dataclasses.field(default=None, repr=False)
     # The solder on the pads of each fitted part (`kicadsolder`), in the board
@@ -326,11 +344,13 @@ def load(path, solder=False):
             f"kicadboard: {path}: a board is exported by the hub's KiCad "
             f"service, and none is configured here ({kicadcli.URL_ENV} is not set)")
     source = project_root() / path
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        glb_job = pool.submit(_export, source, "glb", GLB_FLAGS, url)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        layers_job = pool.submit(_export_layers, source, url)
+        parts_job = pool.submit(_export, source, "glb", PARTS_FLAGS, url)
         step_job = pool.submit(_export, source, "step", STEP_FLAGS, url)
         try:
-            (glb, said, glb_seconds) = glb_job.result()
+            (layers_glb, _, layers_seconds) = layers_job.result()
+            (parts_glb, said, parts_seconds) = parts_job.result()
             (step, _, step_seconds) = step_job.result()
         except kicadcli.KicadError as error:
             raise BuildError(f"kicadboard: {path}: {error}") from None
@@ -348,7 +368,7 @@ def load(path, solder=False):
         (Path(scratch) / "board.step").write_bytes(step)
         laminate = cq.importers.importStep(str(Path(scratch) / "board.step")).val()
     thickness = laminate.BoundingBox().zlen
-    meshes, bounds, through, pads, metal = _scene(glb, thickness)
+    meshes, bounds, through, pads, metal = _scene((layers_glb, parts_glb), thickness)
     tree = _sexpr(source.read_text(encoding="utf-8", errors="replace"))
     footprints, filled, holes, fitted = {}, [], [], []
     for found in _footprints(tree):
@@ -382,10 +402,10 @@ def load(path, solder=False):
         # own vertices and normals, and the edge between them stays sharp.
         meshes["copper"] = (*_joined([_on_board(*copper, edge), walls]), color)
     laminate = _laminate(laminate, thickness, filled)
-    exported = ("GLB and STEP from this build's cache"
-                if glb_seconds is None and step_seconds is None else
-                f"GLB {_took(glb_seconds)} and STEP {_took(step_seconds)}, "
-                f"exported side by side")
+    exported = ("exports from this build's cache"
+                if layers_seconds is None and parts_seconds is None and step_seconds is None else
+                f"layers {_took(layers_seconds)}, parts {_took(parts_seconds)} and "
+                f"STEP {_took(step_seconds)}, exported side by side")
     print(f"kicadboard: {path}: {len(bounds)} parts; {exported}; processed in "
           f"{time.monotonic() - started:.1f} s{said_solder}")
     return Board(str(path), thickness, footprints, laminate, meshes,
@@ -399,6 +419,73 @@ def _export(source, fmt, flags, url):
     data, said, cached = kicadcli.export_cached(
         source, fmt, flags, url=url, cache=os.environ.get(kicadcli.CACHE_ENV))
     return data, said, None if cached else time.monotonic() - started
+
+
+def _export_layers(source, url):
+    """The layers GLB, timed as `_export` does: exported from a copy of the
+    board whose drawn pours are simplified (`_pour`), under the board's own
+    name and with its project beside it. It takes no 3D models."""
+    with tempfile.TemporaryDirectory(prefix="kicadboard-") as scratch:
+        copy = Path(scratch) / source.name
+        text = source.read_text(encoding="utf-8", errors="replace")
+        copy.write_text(POUR.sub(_pour, text), encoding="utf-8")
+        # The source's times: `export_cached` keys what it keeps on the tar,
+        # times included, and a check unit's worker must find the build's
+        # export there.
+        shutil.copystat(source, copy)
+        project = source.with_suffix(".kicad_pro")
+        if project.is_file():
+            shutil.copy2(project, scratch)
+        return _export(copy, "glb", LAYERS_FLAGS, url)
+
+
+def _between(at, first, last):
+    """The indices strictly between `first` and `last` that Douglas-Peucker
+    keeps of the chain `at`, for POUR_STEP: all of them where the chain so
+    simplified would cross itself or, closed, hold nothing. A slit narrower
+    than the step comes out so, and KiCad drops a pour whose outline crosses
+    itself, and others of its zone with it."""
+    import numpy as np
+    import shapely
+
+    kept, spans = [], [(first, last)]
+    while spans:
+        a, b = spans.pop()
+        if b - a < 2:
+            continue
+        chord, rest = at[b] - at[a], at[a + 1:b] - at[a]
+        length2 = chord @ chord
+        t = np.clip(rest @ chord / length2, 0.0, 1.0)[:, None] if length2 else 0.0
+        off = np.linalg.norm(rest - t * chord, axis=1)
+        i = int(off.argmax())
+        if off[i] > POUR_STEP:
+            i += a + 1
+            kept.append(i)
+            spans += [(a, i), (i, b)]
+    line = at[[first, *sorted(kept), last]]
+    closed = (line[0] == line[-1]).all()
+    if closed and len(line) < 4 or not shapely.is_simple(shapely.linestrings(line)):
+        return range(first + 1, last)
+    return kept
+
+
+def _pour(found):
+    """One filled outline (a `POUR` match) with the points it can do without
+    left out. KiCad writes a pour with holes as one outline that goes to each
+    hole and back by the same line; the ends of those lines, the points met
+    twice, all stay, or KiCad would not find the holes again."""
+    import numpy as np
+
+    points = POINT.findall(found[2])
+    met = Counter(points)
+    at = np.array(points, float)
+    fixed = [i for i, point in enumerate(points) if met[point] > 1] or [0]
+    # From a fixed point round to the same one.
+    start = fixed[0]
+    points, at = points[start:] + points[:start], np.vstack([at[start:], at[:start], at[start:start + 1]])
+    fixed = [i - start for i in fixed] + [len(points)]
+    kept = sorted(set(fixed[:-1]).union(*(_between(at, a, b) for a, b in zip(fixed, fixed[1:]))))
+    return found[1] + "".join(f" (xy {points[i][0]} {points[i][1]})" for i in kept)
 
 
 def _took(seconds):
@@ -423,9 +510,9 @@ def _laminate(step, thickness, filled):
     holes that stay open, extruded down through the thickness.
 
     The STEP has every plated hole; the drill of a plated pad whose footprint
-    has its 3D model in the GLB (`filled`) is closed -- its part's leads fill
-    it -- because on a board of a hundred such holes their walls are most of
-    the laminate's faces, its view and its clearance checks. Every other hole
+    has its 3D model in the parts GLB (`filled`) is closed -- its part's leads
+    fill it -- because on a board of a hundred such holes their walls are most
+    of the laminate's faces, its view and its clearance checks. Every other hole
     stays: an unplated one, a cut-out of the outline, and a plated one of a
     footprint with no model (a mounting hole, a DNP part), which a screw or a
     wire may pass through."""
@@ -839,20 +926,20 @@ def _walls(vertices, faces, normals, laminate, board):
                                    np.repeat(np.where(up, 1.0, -1.0), 4)[:, None] * [0, 0, 1])])
 
 
-def _scene(glb, thickness):
-    """The GLB's parts and layers in the board frame.
+def _scene(glbs, thickness):
+    """The parts and layers of the GLBs `glbs`, gathered, in the board frame.
 
     -> ({name: (vertices, faces, normals, "#rrggbb")}, {reference: bounds},
     the copper's faces that run through the laminate (`_through`) or None
-    when the GLB has no copper, the pads' alone: their outer faces
-    (`_outer`) and their through-faces, neither merged, or None when it has
+    when the GLBs have no copper, the pads' alone: their outer faces
+    (`_outer`) and their through-faces, neither merged, or None when they have
     no pads, and {reference: [(vertices, faces), ...]}, the part's pieces
     whose material is metal (`kicadsolder.is_metal_color`), for the solder).
     A layer's colour is its material's as KiCad wrote it, which is what its
     own 3D viewer shows; a part's is its material's turned from linear light
     to sRGB (`_srgb`) and put on `COLOR_LEVELS`, so the near-identical
     colours of one part share one record, and those of a board one drawing in
-    the viewer. The GLB is read straight from its buffer (`_gltf`): a board is
+    the viewer. A GLB is read straight from its buffer (`_gltf`): a board is
     tens of thousands of small meshes, and building an object for each is what
     took the time.
     """
@@ -860,71 +947,73 @@ def _scene(glb, thickness):
 
     from .kicadsolder import is_metal_color
 
-    gltf, blob = _gltf(glb)
-    nodes = gltf.get("nodes", [])
-    tops = gltf["scenes"][gltf.get("scene", 0)]["nodes"]
-    above = np.eye(4)
-    while len(tops) == 1:
-        only = nodes[tops[0]]
-        if LABEL_TAG.match(only.get("name", "")) or not only.get("children"):
-            break
-        above = _placed(above, only)
-        tops = only["children"]
     # glTF to the board frame: x stays, y = -glTF z, z = glTF y; mm.
     axes = np.array([[1.0, 0, 0], [0, 0, -1.0], [0, 1.0, 0]])
     layers, parts, extent, colors, metal = {}, {}, {}, {}, {}
-    materials = [_color(material) for material in gltf.get("materials", [])]
-    metals = [is_metal_color(material.get("pbrMetallicRoughness", {}).get(
-        "baseColorFactor", (1.0, 1.0, 1.0, 1.0))) for material in gltf.get("materials", [])]
-    stack = [(index, nodes[index].get("name", ""), _placed(above, nodes[index]))
-             for index in tops]
-    while stack:
-        index, top, matrix = stack.pop()
-        node = nodes[index]
-        stack.extend((child, top, _placed(matrix, nodes[child]))
-                     for child in node.get("children", ()))
-        if "mesh" not in node:
-            continue
-        mesh = gltf["meshes"][node["mesh"]]
-        name = mesh.get("name", "")
-        kind = None
-        if LABEL_TAG.match(top):
-            kind = LAYER_KIND.search(name)
-            kind = kind.group(1) if kind else name
-            if kind not in LAYER_RECORDS:
-                raise BuildError(
-                    f"kicadboard: the board's GLB has a layer {name!r} of a "
-                    f"kind this does not know ({', '.join(LAYER_RECORDS)})")
-            if LAYER_RECORDS[kind] is None:
+    for glb in glbs:
+        gltf, blob = _gltf(glb)
+        nodes = gltf.get("nodes", [])
+        tops = gltf["scenes"][gltf.get("scene", 0)]["nodes"]
+        above = np.eye(4)
+        while len(tops) == 1:
+            only = nodes[tops[0]]
+            # The GLB's root has no name; a part and a layer have one.
+            if only.get("name") or not only.get("children"):
+                break
+            above = _placed(above, only)
+            tops = only["children"]
+        materials = [_color(material) for material in gltf.get("materials", [])]
+        metals = [is_metal_color(material.get("pbrMetallicRoughness", {}).get(
+            "baseColorFactor", (1.0, 1.0, 1.0, 1.0))) for material in gltf.get("materials", [])]
+        stack = [(index, nodes[index].get("name", ""), _placed(above, nodes[index]))
+                 for index in tops]
+        while stack:
+            index, top, matrix = stack.pop()
+            node = nodes[index]
+            stack.extend((child, top, _placed(matrix, nodes[child]))
+                         for child in node.get("children", ()))
+            if "mesh" not in node:
                 continue
-        turn = axes @ matrix[:3, :3]
-        shift = axes @ matrix[:3, 3]
-        for primitive in mesh["primitives"]:
-            attributes = primitive["attributes"]
-            vertices = (_accessor(gltf, blob, attributes["POSITION"]) @ turn.T
-                        + shift) * 1000.0
-            normals = _accessor(gltf, blob, attributes["NORMAL"]) @ turn.T
-            faces = (_accessor(gltf, blob, primitive["indices"]).reshape(-1, 3)
-                     if "indices" in primitive
-                     else np.arange(len(vertices)).reshape(-1, 3)).astype(np.int64)
-            color = (materials[primitive["material"]]
-                     if "material" in primitive else _color({}))
-            piece = (vertices, faces, normals)
-            if kind is not None:
-                colors.setdefault(kind, color)
-                layers.setdefault(kind, []).append(piece)
-                continue
-            if "material" in primitive and metals[primitive["material"]]:
-                metal.setdefault(top, []).append((vertices, faces))
-            color = _quantised(_srgb(color))
-            record = f"parts_{top}_{color[1:]}"
-            colors[record] = color
-            parts.setdefault(record, []).append(piece)
-            low, high = vertices.min(axis=0), vertices.max(axis=0)
-            if top in extent:
-                low = np.minimum(low, extent[top][0])
-                high = np.maximum(high, extent[top][1])
-            extent[top] = (low, high)
+            mesh = gltf["meshes"][node["mesh"]]
+            name = mesh.get("name", "")
+            kind = None
+            if LABEL_TAG.match(top):
+                kind = LAYER_KIND.search(name)
+                kind = kind.group(1) if kind else name
+                if kind not in LAYER_RECORDS:
+                    raise BuildError(
+                        f"kicadboard: the board's GLB has a layer {name!r} of a "
+                        f"kind this does not know ({', '.join(LAYER_RECORDS)})")
+                if LAYER_RECORDS[kind] is None:
+                    continue
+            turn = axes @ matrix[:3, :3]
+            shift = axes @ matrix[:3, 3]
+            for primitive in mesh["primitives"]:
+                attributes = primitive["attributes"]
+                vertices = (_accessor(gltf, blob, attributes["POSITION"]) @ turn.T
+                            + shift) * 1000.0
+                normals = _accessor(gltf, blob, attributes["NORMAL"]) @ turn.T
+                faces = (_accessor(gltf, blob, primitive["indices"]).reshape(-1, 3)
+                         if "indices" in primitive
+                         else np.arange(len(vertices)).reshape(-1, 3)).astype(np.int64)
+                color = (materials[primitive["material"]]
+                         if "material" in primitive else _color({}))
+                piece = (vertices, faces, normals)
+                if kind is not None:
+                    colors.setdefault(kind, color)
+                    layers.setdefault(kind, []).append(piece)
+                    continue
+                if "material" in primitive and metals[primitive["material"]]:
+                    metal.setdefault(top, []).append((vertices, faces))
+                color = _quantised(_srgb(color))
+                record = f"parts_{top}_{color[1:]}"
+                colors[record] = color
+                parts.setdefault(record, []).append(piece)
+                low, high = vertices.min(axis=0), vertices.max(axis=0)
+                if top in extent:
+                    low = np.minimum(low, extent[top][0])
+                    high = np.maximum(high, extent[top][1])
+                extent[top] = (low, high)
     meshes = {record: (*_joined(found), colors[record])
               for record, found in parts.items()}
     joined, kinds, through, pads = {}, {}, [], None

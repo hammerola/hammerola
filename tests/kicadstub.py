@@ -4,9 +4,12 @@ The test image has no KiCad, so what a test gets back are exports the real
 sidecar wrote once from `fixtures/kicad/board.kicad_pcb` (kicad/kicad:10.0.6-full,
 the flags of each are in the test that asks for it):
 
-    board.glb      the model's GLB (`kicadboard.GLB_FLAGS`)
+    layers.glb     the model's layers GLB (`kicadboard.LAYERS_FLAGS`)
+    parts.glb      the model's parts GLB (`kicadboard.PARTS_FLAGS`)
     board.step     the bare laminate (`kicadboard.STEP_FLAGS`)
     document.glb   the document's GLB (`docsbuild.GLB_FLAGS`)
+    board.glb      the whole board in one export, which no request asks for: the
+                   reference the tests compare what the two GLBs give against
 
 The board: R1 (R_0603, F, 90 deg, nets VCC/SIG), C1 (C_0603, B, 30 deg,
 SIG/GND), R2 (R_0603, F, DNP), H1 (M3 mounting hole, unplated), J1 (1x02 pin

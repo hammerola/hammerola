@@ -43,7 +43,7 @@ def test_the_target_still_names_forty_tests():
     the committed KiCad fixture board through `kicadboard` and check its frame,
     footprints, parts, layers and laminate, and one builds a model that places it, to
     count the exports its check units' workers ask for; four cut a board's copper at
-    its edge, three on a board built in the test and one loading the fixture's GLB
+    its edge, three on a board built in the test and one loading the fixture's GLBs
     over a laminate shorter than its copper; three load the fixture's plated holes'
     barrels, two over its own laminate and one over a laminate milled through a hole.
     """
