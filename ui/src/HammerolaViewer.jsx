@@ -160,6 +160,7 @@ import {
   armable, closeComment, commenting, commentRail, composerCard, composerView, docComment, docDraft,
   docFace, docFrame, railView, readFeed, sendDraft, typeInto,
 } from './comments.jsx';
+import { compareCard, compareNote } from './comparecard.jsx';
 import { comparePanel } from './compareview.js';
 // The intersections panel (overlapsview.js) and the analysis it shows: where
 // the bodies of the assembled view overlap, computed in a worker
@@ -174,12 +175,13 @@ import { headRow } from './headmenu.jsx';
 // were spelled out once per call site.
 import {
   ACCENT_BTN, BLANK_BOX, CARD, DIALOG_BTN, DIM_CLICK, FAINT_CLICK, FAINT_MONO, FILL, HALF_BTN,
-  HEAD_MONO, HEAD_SANS, INDEX_MONO, INK, KEY_MONO, LABEL_SANS, LINK, LOCKED,
+  HEAD_MONO, HEAD_SANS, INDEX_MONO, INK, LABEL_SANS, LINK, LOCKED,
   ON_ACCENT, ON_ACCENT_EDGE, POP_SHADOW_HIGH, ROW,
-  ROW_LABELLED, SLOT_22, SLOT_24, SPAN_MONO, SUNKEN, SWATCH, TOOL_SQUARE,
+  SIDE_CARDS, SLOT_22, SLOT_24, SPAN_MONO, SUNKEN, SWATCH, TOOL_SQUARE,
   WARN_BODY, WARN_CAPS, chip, eyeDot, eyeOuter, ghostIcon, popover, TOAST_MS, toastStyle,
 } from './panelstyle.js';
 import { READ_ONLY } from './access.js';
+import { compareDoors, revisionCommit } from './revisionview.js';
 import {
   css, FONTS, SANS, MONO, NARROW, PAGE_BG, PAGE_FG,
 } from './style.jsx';
@@ -1565,31 +1567,22 @@ export default class HammerolaViewer extends React.Component {
     const narrow = !!s.narrow;
     const documents = (s.meta && Array.isArray(s.meta.documents)) ? s.meta.documents : [];
     const docOpen = documents.some((d) => d.id === s.doc);
-    const cmpReady = s.cmp.length === 2;
     return {
       subtitle: s.meta ? this.subtitle() : '',
       tokenHint: 'Your personal token, from the account menu on the hub\'s front page (or sign in there) — the same string `hammerola login` asks for. It opens notes, moving a part' + (filesOn() ? ', writing a comment, and Files, the revision\'s files in git' : ' and writing a comment') + '. Without one you can still orbit, read the tree, cut a section and measure; the files download with the token, or from a link they were included in. It is kept in this browser, for the whole site.',
       watching: true,
       pending: !!s.pending,
       revisions: {
-        cmp: s.cmp,
-        commitOf: (name) => this.commitOf(name),
-        // Two at most: a third tick lets go of the oldest.
-        toggleCmp: (commit) => {
-          let picked = s.cmp.includes(commit) ? s.cmp.filter((x) => x !== commit) : s.cmp.concat(commit);
-          if (picked.length > 2) picked = picked.slice(-2);
-          this.setState({ cmp: picked });
-        },
+        ...compareDoors({
+          cmp: s.cmp, info: s.builds,
+          tick: (cmp) => this.setState({ cmp }), start: () => this.compareRevisions(s.cmp),
+        }),
         pick: (id) => {
           this.switchBuild(PAGE.pid, id).catch((error) => console.error('switch', error));
         },
         // The Share window opens without the files; the menus under it shut.
         share: (id) => this.setState({
           menu: null, viewsOpen: false, opsOpen: false, settingsOpen: false, share: { id, files: false } }),
-        startCompare: () => this.compareRevisions(s.cmp),
-        // SHORTENED, like every other place this site prints a revision: a
-        // commit is 64 characters and this label is a button in a 430px card.
-        cmpLabel: cmpReady ? `${shortId(s.cmp[0])} → ${shortId(s.cmp[1])}` : '',
       },
       comments: railView({
         open: s.rail === null ? this.props.commentsOpen : s.rail, viewer, narrow,
@@ -2839,24 +2832,10 @@ export default class HammerolaViewer extends React.Component {
   // saying which element it is for, so a second `<hmr-viewport>` that listens to
   // the page (a `posed` one does not) would answer every patch too.
 
-  /**
-   * The commit a revision name stands for, or '' where there is none.
-   *
-   * A comparison is always between two commits. The hub refuses a pointer as
-   * an end of a pair (src/app.py; SPEC 3 says why): the comparison cache files
-   * entries under the names asked with, so one under `latest` would go stale.
-   * So the asking side resolves, via the commit id `builds.json` carries for
-   * `latest`.
-   *
-   * `dev` resolves to nothing: `has_dev` is a flag and the slot has no
-   * permanent address. Every caller reads '' as "this revision cannot be
-   * compared".
-   */
+  /** The commit a revision name stands for (`revisionCommit` in
+   *  revisionview.js), or '' where there is none. */
   commitOf(name) {
-    const info = this.state.builds;
-    if (name === 'latest') return (info && info.latest) || '';
-    if (name === 'dev') return '';
-    return name || '';
+    return revisionCommit(name, this.state.builds);
   }
 
   /**
@@ -2929,8 +2908,10 @@ export default class HammerolaViewer extends React.Component {
     // comparison is a thing one person sends another, and until this the only
     // way to that URL was to type it. Measured rather than pushed blindly, so
     // that the doors above which arrive with the address already right move
-    // nothing — `moveAddress` holds the inventory of them.
+    // nothing — `moveAddress` holds the inventory of them. The second view
+    // follows the address.
     this.moveAddress(two);
+    this.props.onCompare();
     // The offer of a newer build is withdrawn: it was about the pointer this
     // page just left. `takePending` opens a build without moving the address
     // (it assumes a pointer page, where `PAGE.base` means "the newest"), so
@@ -2992,6 +2973,7 @@ export default class HammerolaViewer extends React.Component {
     this._linkCamera = null;
     if (back && back !== PAGE.base) this.standOnPointer(back);
     else this.moveAddress(null);
+    this.props.onCompare();
     this.set({
       compare: false, cmpPair: null, cmpView: null, cmpStage: null,
       cmpError: null, cmpReport: null, cmpSel: null,
@@ -5488,7 +5470,8 @@ export default class HammerolaViewer extends React.Component {
 
     // The composer, over the model or the document its draft is on.
     const composer = composerView(s, {
-      viewer, docOpen: chrome.docOpen, tools: s.docTools, box: this.compBox, stop, compared: this.toolsOff(),
+      viewer, docOpen: chrome.docOpen, tools: s.docTools, box: this.compBox, stop,
+      compared: this.toolsOff() || chrome.docCompared,
       model: {
         frame: () => this.frameBlob(),
         face: () => this.el().face(),
@@ -5847,7 +5830,7 @@ export default class HammerolaViewer extends React.Component {
 
           {/* ── the tree, floating over the model; gone while a document
                 covers the model (`docOpen`) ── */}
-          <div style={css('position:absolute;left:12px;top:10px;max-height:calc(100% - 20px);display:flex;flex-direction:column;align-items:flex-start;overflow:auto;z-index:10' + (v.docOpen ? ';display:none' : ''))}>
+          <div style={css(SIDE_CARDS + (v.docOpen ? ';display:none' : ''))}>
 
             {v.treeOn && v.treeShown && (
               <div style={css('display:flex;flex-direction:column;min-height:0')}>
@@ -6119,49 +6102,15 @@ export default class HammerolaViewer extends React.Component {
             </div>
 
             {/* ── comparing two revisions ── */}
-            {v.compare && (
-              <div style={css('display:flex;flex-direction:column;min-height:0;width:288px;background:var(--float-bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 24px var(--shadow-soft);overflow:hidden')}>
-                <div style={css('flex:none;padding:12px 14px;border-bottom:1px solid var(--line-soft)')}>
-                  {/* THE TWO CHIPS ARE THE ONLY THINGS HERE THAT MAY SHRINK, and
-                      they have to be told so twice — `min-width:0` to let a flex
-                      item go under its own content, and the ellipsis to say what
-                      happens then. They hold a revision identifier: seven
-                      characters for a commit, up to sixty-four for a pointer or
-                      a build name. Without this a name of ordinary length pushed
-                      `exit` past the panel's edge, where `overflow:hidden` cut it
-                      off, and broke the cross onto a line of its own. The full
-                      name stays reachable in the tooltip. */}
-                  <div style={css(ROW)}>
-                    <span style={css(`font:600 12.5px ${SANS};flex:none`)}>Comparing</span>
-                    <span title={v.cmpA} style={css(KEY_MONO)}>{v.cmpA}</span>
-                    <span style={css('color:var(--text-muted);flex:none')}>&#8594;</span>
-                    <span title={v.cmpB} style={css(KEY_MONO)}>{v.cmpB}</span>
-                    <span style={css(FILL)} />
-                    <span onClick={v.exitCompare} style={css(`font:500 11px ${MONO};color:var(--accent-text);cursor:pointer;flex:none;white-space:nowrap`)}>exit &#10005;</span>
-                  </div>
-                  {/* Three ways of looking at the SAME scene: each one hides a
-                      group of it, so none of the three costs a fetch. */}
-                  <div style={css('display:flex;gap:2px;padding:3px;background:var(--chip-bg);border-radius:7px;margin-top:10px')}>
-                    <div onClick={v.showBoth} style={css(v.dsBothStyle)}>
-                      <span style={css(v.dsNameStyle)}>Overlay</span>
-                    </div>
-                    <div onClick={v.showA} title={v.cmpA} style={css(v.dsAStyle)}>
-                      <span style={css(v.dsNameStyle)}>{v.cmpA}</span>
-                      <span style={css(v.dsWordStyle)}>only</span>
-                    </div>
-                    <div onClick={v.showB} title={v.cmpB} style={css(v.dsBStyle)}>
-                      <span style={css(v.dsNameStyle)}>{v.cmpB}</span>
-                      <span style={css(v.dsWordStyle)}>only</span>
-                    </div>
-                  </div>
-                </div>
-                <div style={css('flex:1;overflow:auto;padding:12px 14px')}>
+            {v.compare && compareCard({
+              a: v.cmpA, b: v.cmpB, exit: v.exitCompare, shown: v.cmpShow, onShow: v.showCmp, legend: v.cmpLegend,
+              children: (
+                <>
                   {/* Waiting, refused or failed — a sentence and not an empty
                       list, which would read as "nothing changed" and is itself
                       one of the answers this block has to be able to give. */}
                   <div style={css(v.cmpNoteStyle)}>
-                    <div style={css(`font:600 11.5px ${SANS};margin-bottom:6px`)}>{v.cmpNoteHead}</div>
-                    <div style={css(`font:400 11.5px/1.6 ${SANS};color:var(--text-soft)`)}>{v.cmpNote}</div>
+                    {compareNote(v.cmpNoteHead, v.cmpNote)}
                     <div onClick={v.retryCompare} style={css(v.cmpRetryStyle)}>Try again</div>
                   </div>
                   <div style={css(v.cmpSummaryStyle)}>{v.cmpSummary}</div>
@@ -6182,39 +6131,24 @@ export default class HammerolaViewer extends React.Component {
                       <div style={css(row.reasonStyle)}>{row.reason}</div>
                     </div>
                   ))}
-                </div>
-                <div style={css('flex:none;margin:0 14px 14px;padding:10px 12px;background:var(--card-bg);border:1px solid var(--line-soft);border-radius:7px')}>
-                  <div style={css(`font:600 10px ${MONO};color:var(--text-muted);letter-spacing:.08em;margin-bottom:7px`)}>LEGEND &mdash; WHAT THE COLOURS AND WORDS MEAN</div>
-                  {/* THE SWATCHES ARE THE PAYLOAD'S OWN COLOURS and not palette
-                      roles — see `legendAddedStyle` in `computed`. A legend is
-                      mandatory here rather than decorative: there is no industry
-                      convention for added and removed (green is added in GitHub
-                      and NX, red is added in CATIA, and in metrology red means
-                      extra material), so the colours have to be labelled, and
-                      the pair has to stay legible to a colourblind reader —
-                      which is what the words beside them are for. */}
-                  <div style={css(ROW_LABELLED)}><span style={css(v.legendAddedStyle)} /><span style={css(LABEL_SANS)}>added &mdash; material only in {v.cmpB}</span></div>
-                  <div style={css(ROW_LABELLED)}><span style={css(v.legendRemovedStyle)} /><span style={css(LABEL_SANS)}>removed &mdash; material only in {v.cmpA}</span></div>
-                  {/* The colour's meaning, not a claim about the tab: A-only
-                      and B-only show one revision, ghosted in this same
-                      colour. */}
-                  <div style={css(ROW)}><span style={css(v.legendNeutralStyle)} /><span style={css(LABEL_SANS)}>unchanged &mdash; ghosted</span></div>
-                  {/* An explanation true of a category, not a part, so it is
-                      said once here instead of on every `not compared` row (the
-                      hub still writes it on each row; the panel spends the
-                      height once). It matches the hub's sentence and order —
-                      definition first, hardware and mocks as the example
-                      (`cadbuild/comparescene._uncovered_line`).
-                      ALWAYS DRAWN, not only when such a row is on screen: the
-                      legend is part of the panel rather than of the list, so
-                      there is no arrangement in which a row can appear without
-                      it. `not measured` is deliberately NOT here — that sentence
-                      is about one part and what went wrong with it, and it stays
-                      on that part's row. */}
-                  <div style={css('display:flex;align-items:center;gap:8px;margin-top:7px;padding-top:7px;border-top:1px solid var(--line-soft)')}><span style={css(v.legendNotComparedStyle)}>{v.legendNotCompared}</span><span style={css(LABEL_SANS)}>{v.legendNotComparedWhy}</span></div>
-                </div>
-              </div>
-            )}
+                </>
+              ),
+              more: (
+                // An explanation true of a category, not a part, so it is
+                // said once here instead of on every `not compared` row (the
+                // hub still writes it on each row; the panel spends the
+                // height once). It matches the hub's sentence and order —
+                // definition first, hardware and mocks as the example
+                // (`cadbuild/comparescene._uncovered_line`).
+                // ALWAYS DRAWN, not only when such a row is on screen: the
+                // legend is part of the panel rather than of the list, so
+                // there is no arrangement in which a row can appear without
+                // it. `not measured` is deliberately NOT here — that sentence
+                // is about one part and what went wrong with it, and it stays
+                // on that part's row.
+                <div style={css('display:flex;align-items:center;gap:8px;margin-top:7px;padding-top:7px;border-top:1px solid var(--line-soft)')}><span style={css(v.legendNotComparedStyle)}>{v.legendNotCompared}</span><span style={css(LABEL_SANS)}>{v.legendNotComparedWhy}</span></div>
+              ),
+            })}
 
             {/* ── where the bodies of the assembled view overlap ── */}
             {v.ovOpen && (
@@ -6314,6 +6248,7 @@ export default class HammerolaViewer extends React.Component {
                 neither drawn nor hit by the pointer, so the model under it
                 takes its clicks. */}
             <DocumentLayers build={buildKey(this.state.meta)} doc={v.docOpen} layer={v.docLayerStyle}
+                            compare={v.compare ? { pair: this.state.cmpPair, exit: v.exitCompare } : null}
                             documents={this.state.meta.documents} views={this.state.meta.views}
                             base={PAGE.base} onOpen={v.onDocOpen} comment={v.docComment}
                             onTools={(tools) => this.setState({ docTools: tools })}

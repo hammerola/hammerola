@@ -635,7 +635,8 @@
   same build's page in an `<iframe>` (`pane`) drawn without the header, with
   its own bar, whose address the outer page keeps in `split=` and whose open or
   shut state follows Back and Forward; the frame follows a build swapped in
-  place (`location.replace`, no history entry), hears the theme and the token,
+  place and a comparison entered or left there (`movePane`: `location.replace`,
+  no history entry), hears the theme and the token,
   and its own Split asks the outer page to shut it (`hmrUnsplit`); the bar
   between the halves is dragged to share the width (`onDividerDown`), never to
   within 420px of either edge
@@ -709,9 +710,16 @@
   its card; `revisionPicker` and `revisionRow` draw them. The card lists the
   variant's `builds.json` (behind the token; without one the button is a
   label), its rows `revisionView` in `ui/src/revisionview.js`: on the model's
-  page a row swaps the build in place and carries the compare tick and Share,
-  on `DocShell.jsx` a row is a link to the revision's address keeping `d=`, a
-  page load, with neither
+  page a row swaps the build in place and carries Share, on `DocShell.jsx` a row
+  is a link to the revision's address keeping `d=`, a page load, with no Share.
+  The ticks and Compare are `compareDoors` there, on the model's page and on
+  that of a build with a schematic or a board
+- `ui/src/comparecard.jsx` — the card of a comparison of two revisions, over
+  the left of the view where the parts tree stands: the two commits, the exit,
+  the tabs (both, either one alone), the body and the legend (`compareCard`),
+  with the styles of a row in it. The model's page draws the comparison of a
+  model in it (its values are `ui/src/compareview.js`), `KicadCompare.jsx` that
+  of a schematic or a board
 - `ui/src/headmenu.jsx` — the header's menu on a narrow window: a button at
   the right end of the row and a card under it whose rows are the header's
   controls (`headMenu`, `headRow`); `Header.jsx` says which rows, and a page
@@ -725,7 +733,9 @@
   through `address.js`. It holds which document is open, what the open view
   can do with Fit and Frame (`docBar`, `onTools`), whether the window is
   narrow, and the build's comments as the model page holds them over a
-  document (`ui/src/comments.jsx`)
+  document (`ui/src/comments.jsx`). On `/<a>/compare/<b>/` its schematics and
+  boards are compared (`compare`); Compare and the exit are page loads
+  (`startCompare`, `leaveCompare`)
 - `ui/src/comments.jsx` — the comments both pages share: loading the
   project's queue, the draft on a document, Send and resolve, the header's
   button with the open count, the composer — a card in the corner, or on a
@@ -772,8 +782,9 @@
   document is downloaded from the strip at the bottom (`DocFile`). Both pages
   draw their document layer through `DocumentLayers`, which keeps every KiCad
   design opened on the page of this build mounted and hidden while another
-  document or the model is on screen. DocShell draws it under its list; the
-  model page draws it over the
+  document or the model is on screen, and which draws a schematic or a board by
+  `KicadCompare.jsx` while the page is in a comparison (`compare`). DocShell
+  draws it under its list; the model page draws it over the
   3D area when a document is chosen in the view list (the rows are built in
   `chromeview.js`, `?d=` is read on arrival in `HammerolaViewer.load`)
 - `ui/src/pinchzoom.js` — a touchpad's pinch on a picture the browser draws
@@ -827,6 +838,20 @@
   are the wheel over it and over an inset, the look of a selected footprint, the
   pins of a symbol the file gives no pin records and that hit test, edited by
   us (`static/_v/PROVENANCE.md`, "Our edits")
+- `ui/src/KicadCompare.jsx` — two revisions of one schematic or board laid
+  over each other, in place of the document while the page is in a comparison:
+  it fetches meta.json and the document's files of both builds, compares them
+  (`kicaddiff.js`) and hands an `<ecad-viewer>` of its own the two revisions and
+  the changes (`prepareComparison`); the card over it (`comparecard.jsx`) lists
+  the changes, and a click on a row goes to them (`selectDocumentDiff`). A board
+  has its Layers panel at the right (`PcbPanel`, `right`). On a narrow window
+  the card stands across the top and the drawing is fitted under it. A revision
+  without the document is an empty one (`emptied`)
+- `ui/src/kicaddiff.js` — what differs between two revisions of a KiCad board or
+  schematic, from the texts of its files, pure: items matched by uuid, then by
+  content, then by name, the changes the viewer colours and the rows the reader
+  goes through, in an engineer's words. Parts whose own texts alone changed are
+  a section apart. Its head says what is not a change
 - `ui/src/BoardView3D.jsx`, `ui/src/board3d.js`, `ui/src/board3dcopper.js` — the
   3D view of a board: three
   and `GLTFLoader.js` imported by URL from `static/_v/` (three's own add-ons,
@@ -958,8 +983,8 @@
   window: the frame's parent in the frame, the frame's window on the outer page
   (`peerWindow`); `tellPeer` posts a link of `KicadView`'s to it, `listenPeer`
   hears only it
-- `ui/src/sexpr.js` — the reader of KiCad's s-expressions that `kicadnets.js`
-  and `kicadsheets.js` read a design's texts with
+- `ui/src/sexpr.js` — the reader of KiCad's s-expressions that `kicadnets.js`,
+  `kicadsheets.js` and `kicaddiff.js` read a design's texts with
 - `ui/src/viewport/glbview.js` — a view's GLB (`src/cadbuild/viewglb.py`) turned
   back into the document its JSON parses into, the mesh buffers as typed arrays;
   pure, handed the decoder `library.js` imports by URL. `element.js` loads a

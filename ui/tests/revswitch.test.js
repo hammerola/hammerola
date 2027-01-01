@@ -40,7 +40,7 @@ import { PAGE, buildKey, indexTree, loadBuilds, loadMeta } from '../src/hub.js'
 import {
   addNode, bodies, emptyProposal, moveNodes, moves, turnNodes,
 } from '../src/proposal.js'
-import { headerOn, makeComponent, replaceState } from './component.js'
+import { headerOn, makeComponent, replaceState, watchNavigation } from './component.js'
 import { guardPage } from './pageguard.js'
 import { guardSubscribers } from './addressguard.js'
 
@@ -158,33 +158,6 @@ function underBuildPage(c, token = 'sekrit') {
   }
   c.props = { ...c.props, onBuild: b.onBuild }
   return b
-}
-
-/**
- * Record what the page hands the browser as a navigation, without letting
- * jsdom try one.
- *
- * `window.location` is a getter here, so the whole object can be replaced, and
- * must be: jsdom refuses a write to `location.href`, logs it and leaves every
- * field unchanged, so it cannot be observed otherwise. The reads the code makes
- * are delegated to the real one; a `replace` is recorded as `replace <address>`.
- */
-function watchNavigation() {
-  const real = Object.getOwnPropertyDescriptor(window, 'location')
-  const at = () => real.get.call(window)
-  const went = []
-  const view = {
-    get href() { return at().href },
-    set href(value) { went.push(value) },
-    get pathname() { return at().pathname },
-    get search() { return at().search },
-    get origin() { return at().origin },
-    get hash() { return at().hash },
-    replace(value) { went.push(`replace ${value}`) },
-  }
-  Object.defineProperty(window, 'location', { configurable: true, get: () => view })
-  onTestFinished(() => Object.defineProperty(window, 'location', real))
-  return went
 }
 
 /** Let a handler that was fired and not awaited finish its fetch. */

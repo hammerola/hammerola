@@ -37,9 +37,16 @@
 // The header reads this page through `headerParts()`: the comments' button,
 // the toast, and the revision picker's rows as links (`revisions.href`) to
 // their revision's address on the document on screen (`d=`), so a switch is a
-// page load, which mounts the page the revision needs.
-// No row carries a tick or a Share icon: a comparison is of the model's STEP,
-// and this page has no Share window.
+// page load, which mounts the page the revision needs. No row carries a Share
+// icon: this page has no Share window.
+//
+// A BUILD WITH A SCHEMATIC OR A BOARD COMPARES: its rows carry the ticks, and
+// Compare is a page load of `/project/<pid>/<a>/compare/<b>/` on the schematic
+// or the board on screen, else on the first one. That address is build `<a>`'s
+// page in the comparison (`PAGE.cmp` in hub.js): its schematics and boards are
+// drawn as they differ from `<b>`'s (KicadCompare.jsx) and take no comment,
+// its other documents are `<a>`'s as ever. The way out is a page load too
+// (`leaveCompare`).
 //
 // `DocPage` is the drawing and takes everything as props, so a test reads the
 // tree it returns without mounting anything (ui/tests/docshell.test.js).
@@ -53,12 +60,14 @@ import {
   docFace, docFrame, firstPen, modeOff, railView, readFeed, sendDraft, typeInto,
 } from './comments.jsx';
 import { COMMENTABLE, DocumentLayers, docUrl } from './DocumentView.jsx';
+import { comparable } from './KicadCompare.jsx';
 import { dropStaleFocus, feedView } from './feedview.js';
 import { filesOn, primitivesOn } from './features.js';
-import { buildKey, buildPath, PAGE, pageVariant } from './hub.js';
+import { buildKey, buildPath, compareBase, PAGE, pageVariant } from './hub.js';
 import { BOM_TYPE } from './kicadbom.js';
 import { CLIP_TYPE } from './clip.js';
 import { btn, TOAST_MS, toastStyle } from './panelstyle.js';
+import { compareDoors } from './revisionview.js';
 import { FIRST_PEN } from './sketch.js';
 import { css, FONTS, NARROW, PAGE_BG, PAGE_FG, SANS } from './style.jsx';
 import { BAR_LAYER, DOC_LAYER, documentRows, quietBtn, savePng, toolBar } from './viewlist.jsx';
@@ -98,7 +107,8 @@ const BAR = `${BAR_LAYER}18`;
  * (`onMeasure`) and is lit while the mode is on. Settings, whose every row is
  * about a model's canvas, is out of service, as it is over a document there.
  * Comment is in service over a
- * document that takes a comment (`COMMENTABLE`), lit while its mode is on
+ * document that takes a comment (`COMMENTABLE`) and is not drawn as a comparison
+ * (`compared`), lit while its mode is on
  * (`commentOn`) and flipped by `onComment`; Comment and Add primitive are hidden from
  * a reader without a token (`viewer`), as they are there, and Add primitive
  * on a hub without ENABLE_PRIMITIVES as well; Fit and Frame act on
@@ -115,7 +125,7 @@ const BAR = `${BAR_LAYER}18`;
  */
 export function docBar({
   meta, doc, base, onPick, viewsOpen, onToggle, narrow, viewer, readOnly, tools, commentOn, onComment, onMeasure,
-  onRename, split, onSplit, drawn,
+  onRename, split, onSplit, drawn, compared,
 }) {
   const measure = (tools && tools.measure) || null;
   return {
@@ -128,7 +138,7 @@ export function docBar({
     tInsets: tools && tools.insets ? tools.insets.toggle : undefined,
     insetsBtnStyle: btn(Boolean(tools && tools.insets && tools.insets.on), false, !(tools && tools.insets) || drawn),
     tComment: readOnly ? undefined : onComment,
-    commentBtnStyle: btn(!!commentOn, viewer, !readOnly && !armable(doc, narrow), readOnly),
+    commentBtnStyle: btn(!!commentOn, viewer, !readOnly && (compared || !armable(doc, narrow)), readOnly),
     commentTitle: readOnly ? READ_ONLY : 'Comment',
     proposalBtnStyle: btn(false, viewer || !primitivesOn(), true),
     settingsBtnStyle: btn(false, false, true),
@@ -159,21 +169,24 @@ export function docBar({
  * draws no comments. `toast` is what the toast says, or null.
  * `onRename(subject)`, with the token, is what the pencil on a document's row
  * asks to rename (`{kind, id, name}`, rename.jsx). `split` and `onSplit` are
- * `docBar`'s.
+ * `docBar`'s. `compare` is the comparison the page is in, or null
+ * (`DocumentLayers` in DocumentView.jsx).
  */
 export function DocPage({
   meta, active, base, onPick, viewsOpen, onToggle, onClose, narrow, viewer, readOnly, tools, onTools,
-  commentOn, onComment, onMeasure, comments, toast, onRename, split, onSplit,
+  commentOn, onComment, onMeasure, comments, toast, onRename, split, onSplit, compare,
 }) {
   const doc = pickDocument(meta.documents, active);
   const renameDoc = onRename && ((one) => onRename({ kind: 'document', id: one.id, name: one.name }));
   const bar = docBar({ meta, doc, base, onPick, viewsOpen, onToggle, narrow, viewer, readOnly, tools, commentOn, onComment, onMeasure,
-    onRename: renameDoc, split, onSplit, drawn: !!(comments && comments.drawLayer && comments.drawLayer.drawing) });
+    onRename: renameDoc, split, onSplit, drawn: !!(comments && comments.drawLayer && comments.drawLayer.drawing),
+    compared: !!compare && comparable(doc) });
   return (
     <div onClick={onClose} style={{ ...css(SHELL), ...FONTS }}>
       <div style={css(BODY)}>
         <div style={css(STAGE)}>
           <DocumentLayers build={buildKey(meta)} doc={doc} layer={DOC_LAYER} documents={meta.documents} base={base}
+                          compare={compare}
                           onOpen={onPick} onTools={onTools}
                           comment={comments ? comments.docComment : undefined} />
           {/* Over the document, under the bar, as on the model's page. */}
@@ -211,7 +224,17 @@ export default class DocShell extends React.Component {
       // toast says.
       feed: [], activePin: null, composer: null, sending: false, rail: false, tool: null,
       docFocus: null, docLost: {}, toast: null, shownDrawing: null, pen: FIRST_PEN,
+      // The commits ticked in the revision picker, those on screen compared.
+      cmp: PAGE.cmp ? [PAGE.slot, PAGE.cmp] : [],
     };
+    // The comparison the address names, for the life of the page.
+    this.compare = PAGE.cmp ? {
+      pair: [PAGE.slot, PAGE.cmp],
+      exit: (event) => {
+        event.stopPropagation();
+        this.leaveCompare();
+      },
+    } : null;
     // The composer's textarea, focused when the composer opens.
     this.compBox = React.createRef();
     this.tt = undefined;
@@ -264,6 +287,24 @@ export default class DocShell extends React.Component {
   /** The document on screen. */
   docOnScreen() {
     return pickDocument(this.props.meta.documents, this.state.active);
+  }
+
+  /** The two ticked revisions compared, a page load, on the schematic or the
+   *  board on screen, else on the first one. */
+  startCompare() {
+    const doc = this.docOnScreen();
+    const shown = comparable(doc) ? doc : defaultDocument(this.props.meta.documents.filter(comparable));
+    window.location.href = format(fresh(compareBase(PAGE.pid, ...this.state.cmp), { doc: shown.id }));
+  }
+
+  /** Out of the comparison, a page load of the document on screen in the
+   *  variant's `latest`, where that is one of the two — read off builds.json,
+   *  which takes the token — else in the second of them. */
+  leaveCompare() {
+    const { meta, builds } = this.props;
+    const latest = builds && this.compare.pair.includes(builds.latest);
+    window.location.href = format(fresh(buildPath(PAGE.pid, latest ? 'latest' : PAGE.cmp, pageVariant(PAGE, meta)),
+      { doc: this.docOnScreen().id }));
   }
 
   /** The page's write: a patch that moves the open document (`active`) drops
@@ -385,6 +426,7 @@ export default class DocShell extends React.Component {
       }),
       ...composerView(s, {
         viewer: this.viewer(), docOpen: this.docOnScreen(), tools: s.tools, box: this.compBox, stop, set, setState,
+        compared: !!this.compare && comparable(this.docOnScreen()),
         toast: (said) => this.toast(said),
         sendComment: () => this.sendComment(),
       }),
@@ -402,7 +444,8 @@ export default class DocShell extends React.Component {
   /** What the header says of this page and does through it (Header.jsx): the
    *  revision picker's rows as links, each but the build on screen's to the
    *  address of its revision of the variant on screen, on the document the
-   *  address names (`d=`); the comments' button; what the
+   *  address names (`d=`), with the ticks and Compare where the build has a
+   *  schematic or a board; the comments' button; what the
    *  token opens here; the toast. */
   headerParts() {
     const variant = pageVariant(PAGE, this.props.meta);
@@ -412,6 +455,10 @@ export default class DocShell extends React.Component {
           const at = parse();
           return format(fresh(buildPath(PAGE.pid, id, variant), { doc: at.doc }));
         },
+        ...(this.props.meta.documents.some(comparable) ? compareDoors({
+          cmp: this.state.cmp, info: this.props.builds,
+          tick: (cmp) => this.setState({ cmp }), start: () => this.startCompare(),
+        }) : {}),
       },
       comments: this.comments(),
       // The documents are open to every reader (`OPEN_SUFFIXES` and
@@ -436,7 +483,7 @@ export default class DocShell extends React.Component {
                       this.closeMenus();
                       this.props.shutHeader();
                     }}
-                    split={this.props.split} onSplit={this.props.onSplit}
+                    split={this.props.split} onSplit={this.props.onSplit} compare={this.compare}
                     commentOn={commentingHere(this.state, this.docOnScreen())} onComment={this.onComment} onMeasure={this.onMeasure}
                     comments={this.comments()} toast={this.state.toast}
                     onRename={viewer ? undefined : (subject) => {

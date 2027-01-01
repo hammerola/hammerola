@@ -52,7 +52,7 @@ describe('the build page', () => {
       const { b, page } = drawn(meta)
       expect([page.props.meta, page.props.token, page.props.theme, page.props.builds])
         .toEqual([meta, 'sekrit', 'dark', LIST])
-      for (const door of ['onBuild', 'onHeader', 'shutHeader', 'onRename']) {
+      for (const door of ['onBuild', 'onCompare', 'onHeader', 'shutHeader', 'onRename']) {
         expect(page.props[door], door).toBe(b[door])
       }
     }
@@ -323,6 +323,21 @@ describe('the second view', () => {
     const alone = splitPage()
     alone.b.takeBuild({ ...MODEL, commit: 'def5678' })
     expect(alone.replace).not.toHaveBeenCalled()
+  })
+
+  it('sends the frame into a comparison the page went into, and out of it, once for each', () => {
+    window.history.replaceState(null, '', '/project/p/a1/?d=sch')
+    onTestFinished(() => window.history.replaceState(null, '', '/'))
+    const { b, replace } = splitPage()
+    b.onSplit()
+    b.onCompare()
+    expect(replace).not.toHaveBeenCalled()
+    for (const path of ['/project/p/a1/compare/b2/', '/project/p/a1/']) {
+      window.history.replaceState(null, '', path)
+      b.onCompare()
+      b.onCompare()
+    }
+    expect(replace.mock.calls).toEqual([['/project/p/a1/compare/b2/?d=sch'], ['/project/p/a1/?d=sch']])
   })
 
   it('hands the frame the theme and the token when either changes', () => {

@@ -8,9 +8,9 @@
 //
 // The card's rows are `revisionView` in revisionview.js. On the model's page a
 // row swaps the build in place and carries a tick to compare and a Share icon;
-// on the page of a build with no model a row is a link, a page load, and
-// carries neither: a comparison is of the model's STEP, and that page has no
-// Share window.
+// on the page of a build with no model a row is a link, a page load, carries a
+// tick where the build has a schematic or a board, and no Share icon: that page
+// has no Share window.
 //
 // `revisionPicker` and `revisionRow` are plain functions, like `headMenu` and
 // `commentsButton`, so what they return is read as part of the header's own

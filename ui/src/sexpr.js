@@ -1,11 +1,13 @@
 // The reader of KiCad's s-expressions that the texts of a design are read
 // with: by kicadnets.js for the nets its sheets name, by kicadsheets.js for the
-// datasheet of each part.
+// datasheet of each part, by kicaddiff.js for what two revisions differ in.
 
 const OPEN = 40;
 const CLOSE = 41;
 const QUOTE = 34;
 const BACKSLASH = 92;
+/** The line breaks of a text, as KiCad writes them in a string. */
+const BREAKS = { n: '\n', r: '\r' };
 
 const isSpace = (code) => code === 32 || code === 9 || code === 10 || code === 13 || code === 0xfeff;
 
@@ -34,8 +36,9 @@ export function parseSexpr(text) {
       let value = '';
       let j = i + 1;
       while (j < text.length && text.charCodeAt(j) !== QUOTE) {
-        if (text.charCodeAt(j) === BACKSLASH) j += 1;
-        value += text[j];
+        const escaped = text.charCodeAt(j) === BACKSLASH;
+        if (escaped) j += 1;
+        value += (escaped && BREAKS[text[j]]) || text[j];
         j += 1;
       }
       if (j >= text.length) throw new Error(`unterminated string at ${i}`);

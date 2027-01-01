@@ -4,7 +4,8 @@
 // draws it over the PCB element and hands it that element (`element`),
 // whether the board is the view on screen (`active`), and `onNet`, told the
 // lit net's name (or null) each time the panel reads the element back, which is
-// how the 3D view lights the same net.
+// how the 3D view lights the same net. KicadCompare.jsx draws it at the top
+// right (`right`), the comparison's card standing at the left.
 //
 // It exists because `hide-chrome` drops the viewer's own panels
 // (KicadView.jsx), and a board drawn with every layer at once and its zones as
@@ -18,7 +19,9 @@
 // another view). Hiding is `visibility`, so element, listeners and state all
 // stay.
 //
-// THE ZONES ARE DIMMED WHEN THE BOARD OPENS, to `ZONE_OPACITY`.
+// THE ZONES ARE DIMMED WHEN THE BOARD OPENS, to `ZONE_OPACITY`. A comparison
+// puts several scenes on one element, each with zones of its own, and asks for
+// them as the reader left them after each (`dim`).
 //
 // A CLICK ON A TRACK, A PAD, A VIA OR A ZONE LIGHTS ITS WHOLE NET. In
 // `source-mode="host"` the viewer reports the click (`ecad-viewer:selection`,
@@ -33,11 +36,6 @@
 // (`outline_fp`), and the one way to have it drawn after, `requestCrossProbe`,
 // paints the cyan fill and frame of a part shown from another view and hides
 // the zone fills — the highlight a click on the bare board then has to clear.
-//
-// A LAYER PRESET PUTS THE ACTIVE LAYER OUT FIRST. The viewer clears the
-// layers' flags for a preset but keeps the active layer's name apart, and
-// `clearSelection` (KicadView's, on a selection made elsewhere) lights that
-// layer again: hidden, it dims every layer drawn and takes the clicks.
 
 import React from 'react';
 
@@ -93,6 +91,8 @@ export function readBoard(element) {
 }
 
 const PANEL = `${LAYER_PANEL};visibility:`;
+// The comparison's card takes 300px at the left (`SIDE_CARDS`, comparecard.jsx).
+const AT_RIGHT = ';left:auto;right:12px;max-width:calc(100% - 324px)';
 /** The header's net, its word and its name, shared with the 3D view's panel
  *  (BoardView3D.jsx). */
 export const NET_LABEL = 'flex:none;font-weight:400;color:var(--text-muted)';
@@ -112,16 +112,21 @@ export const CHEVRON = (open) => (
 
 /** The panel. Props: `element`, the PCB `<ecad-viewer>`; `active`, whether
  *  the board is on screen (the panel is shown with it); `onNet`, told the lit
- *  net on every read. */
+ *  net on every read; `right`, whether it stands at the right. */
 export default class PcbPanel extends React.Component {
   constructor(props) {
     super(props);
     this.state = { open: !isNarrow(NARROW), layers: [], zones: ZONE_OPACITY, net: null };
     this.element = null;
+    // How strongly the zones were last asked to be drawn.
+    this.zones = ZONE_OPACITY;
     this.read = () => this.readBack();
     this.onSelect = (event) => this.light(selectedNet(event.detail));
     this.toggle = () => this.setState({ open: !this.state.open });
-    this.onZones = (event) => this.change((element) => element.setPcbObjectOpacity('zones', Number(event.target.value)), false);
+    this.onZones = (event) => {
+      this.zones = Number(event.target.value);
+      this.dim();
+    };
   }
 
   componentDidMount() {
@@ -146,8 +151,14 @@ export default class PcbPanel extends React.Component {
     }
     this.element = element || null;
     if (!element) return;
-    element.setPcbObjectOpacity('zones', ZONE_OPACITY);
-    this.readBack();
+    this.zones = ZONE_OPACITY;
+    this.dim();
+  }
+
+  /** The zones on the board now, drawn as strongly as they were last asked to
+   *  be. */
+  dim() {
+    this.change((element) => element.setPcbObjectOpacity('zones', this.zones), false);
   }
 
   readBack() {
@@ -184,7 +195,7 @@ export default class PcbPanel extends React.Component {
   render() {
     const { open, layers, zones, net } = this.state;
     return (
-      <div data-panel="pcb" style={css(PANEL + (this.props.active ? 'visible' : 'hidden'))}>
+      <div data-panel="pcb" style={css(PANEL + (this.props.active ? 'visible' : 'hidden') + (this.props.right ? AT_RIGHT : ''))}>
         <div onClick={this.toggle} title={open ? 'Hide the layers' : 'Show the layers'} style={css(LAYER_PANEL_HEAD)}>
           {CHEVRON(open)}
           <span style={css(FILL)}>Layers</span>
@@ -196,10 +207,7 @@ export default class PcbPanel extends React.Component {
             <div style={css(LAYER_PILLS)}>
               {PRESETS.map(([preset, label]) => (
                 <div key={preset} data-preset={preset} style={css(LAYER_PILL)}
-                     onClick={() => this.change((element) => {
-                       element.setPcbLayerHighlight(null);
-                       element.applyPcbLayerPreset(preset);
-                     })}>{label}</div>
+                     onClick={() => this.change((element) => element.applyPcbLayerPreset(preset))}>{label}</div>
               ))}
             </div>
             <label title="How strongly the copper zone fills are drawn" style={css(ZONES)}>

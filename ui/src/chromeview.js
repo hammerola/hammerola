@@ -20,6 +20,7 @@
 import { format, fresh, viewParam } from './address.js';
 import { armable, armHint, commentingHere, drawingHere, firstPen, modeOff, railView } from './comments.jsx';
 import { COMMENTABLE, docUrl } from './DocumentView.jsx';
+import { comparable } from './KicadCompare.jsx';
 import { PAGE, buildPath, mb, shortId, viewBytes } from './hub.js';
 import { primitivesOn } from './features.js';
 import { GUEST_OFF_HINT, READ_ONLY } from './access.js';
@@ -89,6 +90,11 @@ export function chromeView(s, props, deps) {
   // A document over the model that takes a comment (`COMMENTABLE`): a place
   // taken on it is the comment's place, which arming the tool says how to take.
   const docCommentable = !!docOpen && COMMENTABLE.has(docOpen.type);
+  // The document over the model is drawn as it differs between two revisions
+  // (KicadCompare.jsx), which takes no comment: a place on it is no place in
+  // one build. Asked of `s.compare`, not `toolsOff()`, since it waits for no
+  // job of the hub's.
+  const docCompared = !!docOpen && s.compare && comparable(docOpen);
   // Whether that document's view can be brought back to the frame it opened in.
   const docFit = !!(docOpen && s.docTools && s.docTools.fit);
   // The insets of a KiCad schematic or board over the model, as its view told
@@ -145,7 +151,7 @@ export function chromeView(s, props, deps) {
   // The draft's drawing is on screen, a still over the view: what would act on
   // the view under it is out of service, as under the picture. Over a
   // comparison's scene there is no drawing.
-  const drawn = !toolsOff() && !!drawingHere(s.composer, docOpen, s.view);
+  const drawn = !toolsOff() && !docCompared && !!drawingHere(s.composer, docOpen, s.view);
   // Why a model view on screen cannot be rendered, for the button's title. The
   // tracer draws with WebGPU and cuts nothing, so a section would be gone from
   // the picture.
@@ -331,7 +337,7 @@ export function chromeView(s, props, deps) {
     // the list stays in reach. The bottom padding is the toolbar's strip: the
     // last lines of a page and the end of a PDF's frame stop above the
     // buttons rather than under them.
-    docOpen,
+    docOpen, docCompared,
     // Its file, which Download takes and Copy link copies (`DocFile` in
     // viewlist.jsx, on the strip left of the bar), from the address
     // DocumentView draws it from; null over the model and over a BOM, which
@@ -402,7 +408,7 @@ export function chromeView(s, props, deps) {
     tInsets: docInsets ? docInsets.toggle : undefined,
     insetsBtnStyle: btn(!!docInsets && docInsets.on, false, !docInsets || drawn),
     tComment: readOnly ? undefined : setTool('comment'),
-    commentBtnStyle: btn(commentingHere(s, docOpen), viewer, !readOnly && (toolsOff() || s.picture || (!!docOpen && !armable(docOpen, narrow))), readOnly),
+    commentBtnStyle: btn(commentingHere(s, docOpen), viewer, !readOnly && (toolsOff() || docCompared || s.picture || (!!docOpen && !armable(docOpen, narrow))), readOnly),
     commentTitle: readOnly ? READ_ONLY : 'Comment',
     // Not one of `s.tool`: the two buttons above arm a canvas gesture, this
     // one drops a menu of primitives and arms nothing. The bodies it adds can be

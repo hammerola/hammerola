@@ -10,7 +10,7 @@ import BuildPage from '../src/BuildPage.jsx'
 import HammerolaViewer from '../src/HammerolaViewer.jsx'
 import { Pencil, RenameWindow } from '../src/rename.jsx'
 import { VariantSwitch, variantChoices } from '../src/variants.jsx'
-import { headerOn, makeComponent } from './component.js'
+import { headerOn, makeComponent, watchNavigation } from './component.js'
 import { collect, links } from './eltree.js'
 import { guardPage } from './pageguard.js'
 
@@ -67,24 +67,6 @@ function clickOverlay(w, pressedOn, releasedOn = 'overlay') {
   overlay.props.onPointerDown({ target: at[pressedOn], currentTarget: overlay })
   overlay.props.onPointerUp({ target: at[releasedOn], currentTarget: overlay })
   overlay.props.onClick({ target: overlay, currentTarget: overlay })
-}
-
-/** Writes to `location.href`, which jsdom neither performs nor reports; the
- *  rest of the address read through to the real one. */
-function watchNavigation() {
-  const real = Object.getOwnPropertyDescriptor(window, 'location')
-  const at = () => real.get.call(window)
-  const went = []
-  const view = {
-    get href() { return at().href },
-    set href(value) { went.push(value) },
-    get pathname() { return at().pathname },
-    get search() { return at().search },
-    get hash() { return at().hash },
-  }
-  Object.defineProperty(window, 'location', { configurable: true, get: () => view })
-  onTestFinished(() => Object.defineProperty(window, 'location', real))
-  return went
 }
 
 /** One canned reply of the hub to every fetch. -> the fetch, to read its calls. */
