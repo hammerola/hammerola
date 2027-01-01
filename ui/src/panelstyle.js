@@ -265,6 +265,12 @@ export const menuRow = (on) => `display:flex;align-items:center;gap:10px;padding
 export const GROUP_HEAD = `padding:${GROUP_PAD[0]}px 14px ${GROUP_PAD[1]}px;font:600 10px/${GROUP_LINE}px ${MONO};`
   + 'color:var(--text-muted);letter-spacing:.08em';
 
+/* Where the cards over the left of the stage stand: the model's parts tree, and
+   in its place the intersections or a comparison (HammerolaViewer.jsx,
+   KicadCompare.jsx). */
+export const SIDE_CARDS = 'position:absolute;left:12px;top:10px;max-height:calc(100% - 20px);'
+  + 'display:flex;flex-direction:column;align-items:flex-start;overflow:auto;z-index:10';
+
 /* -- the layer panel over a board ------------------------------------------ *
  *
  * The card in the top left corner of a board's canvas with a row per layer:

@@ -5,8 +5,10 @@
 */
 
 import { Color } from "../../base/color";
+import { BBox } from "../../base/math";
 import { is_string } from "../../base/types";
 import { KicadPCB, type BoardTheme } from "../../kicad";
+import { Footprint } from "../../kicad/board";
 import {
     ViewLayerNames as BaseLayerNames,
     ViewLayerSet as BaseLayerSet,
@@ -165,6 +167,12 @@ export enum CopperVirtualLayerNames {
     netnames = "NetNames",
 }
 
+/**
+ * The contours of changed zones, a layer of their own beside each physical one:
+ * within a layer a fill draws over every line.
+ */
+export const ZONE_OUTLINES = "ZoneOutlines";
+
 export const ObjLayerNames = [
     LayerNames.f_fab,
     LayerNames.b_fab,
@@ -212,6 +220,13 @@ export function virtual_layer_for(
     virtual_name: string,
 ) {
     return `:${physical_layer}:${virtual_name}`;
+}
+
+/** The layer the fill of a zone on `physical_layer` is drawn on. */
+export function zone_fill_layer_for(physical_layer: string) {
+    return is_copper(physical_layer)
+        ? virtual_layer_for(physical_layer, CopperVirtualLayerNames.zones)
+        : physical_layer;
 }
 
 function is_virtual(name: string) {
@@ -331,6 +346,23 @@ export class LayerSet extends BaseLayerSet {
             //     visible = () => true;
             //     interactive = true;
             // }
+
+            // At full strength whatever opacity the zones are given, but gone
+            // where that hides them.
+            if (!is_virtual(layer_name)) {
+                this.add(
+                    new ViewLayer(
+                        this,
+                        virtual_layer_for(layer_name, ZONE_OUTLINES),
+                        () =>
+                            this.by_name(layer_name)!.visible &&
+                            this.by_name(zone_fill_layer_for(layer_name))!
+                                .opacity !== 0,
+                        false,
+                        this.color_for(layer_name),
+                    ),
+                );
+            }
 
             // Copper layers require additional virual layers for zones and
             // blind/buried vias. Those are generated here.
@@ -498,6 +530,21 @@ export class LayerSet extends BaseLayerSet {
         type KeyType = keyof Omit<BoardTheme, "copper">;
 
         return this.theme[name as KeyType] ?? Color.white;
+    }
+
+    /**
+     * The boxes a changed item was painted in; of an item of a footprint that
+     * paints nothing, a hidden text, those of the footprint, and where that is
+     * the older revision's, which an overlay does not paint, its nominal one.
+     */
+    changed_item_bboxes(item: object): BBox[] {
+        const boxes = [...this.query_item_bboxes(item)].filter(
+            (box) => box.valid,
+        );
+        const owner = "parent" in item ? item.parent : undefined;
+        if (boxes.length || !(owner instanceof Footprint)) return boxes;
+        const around = this.changed_item_bboxes(owner);
+        return around.length ? around : [owner.bbox];
     }
 
     /**

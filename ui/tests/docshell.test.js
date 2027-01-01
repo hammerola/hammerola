@@ -21,6 +21,7 @@ import DocShell, { docBar, DocPage, pickDocument } from '../src/DocShell.jsx'
 import DocumentView, {
   docBase, docHint, DocumentLayers, documentBody, docUrl, FILE_TYPE, TEXT_TYPE,
 } from '../src/DocumentView.jsx'
+import KicadCompare from '../src/KicadCompare.jsx'
 import { DRAFT_MARK } from '../src/KicadView.jsx'
 import { FIRST_PEN } from '../src/sketch.js'
 import {
@@ -29,7 +30,7 @@ import {
 import { rereadPage } from '../src/hub.js'
 import { revisionHead } from '../src/revisions.jsx'
 import { clearToken } from '../src/store.js'
-import { DOORS, headerOn, makeComponent } from './component.js'
+import { DOORS, headerOn, makeComponent, watchNavigation } from './component.js'
 import { collect, texts, titles } from './eltree.js'
 import { css } from '../src/style.jsx'
 import { barStyle, DocFile, FILE_SPACER, viewMenuStyle } from '../src/viewlist.jsx'
@@ -687,7 +688,7 @@ describe('the page of a build with no model', () => {
 // The comments' fields of a shell nobody has commented on.
 const AT_REST = {
   feed: [], activePin: null, composer: null, sending: false, rail: false, tool: null,
-  docFocus: null, docLost: {}, toast: null, shownDrawing: null, pen: FIRST_PEN,
+  docFocus: null, docLost: {}, toast: null, shownDrawing: null, pen: FIRST_PEN, cmp: [],
 }
 
 describe('the shell', () => {
@@ -1159,6 +1160,62 @@ describe('comments on the page of a build with no model', () => {
     expect([current.type, current.props.href, current.props.onClick]).toEqual(['span', undefined, undefined])
     h.onClick()
     expect(h.state.revOpen).toBe(false)
+  })
+
+  it('compares two ticked revisions of a build with a schematic or a board, a page load, and shares none', () => {
+    const OTHER = 'beef4567890'
+    const builds = { has_dev: false, latest: OTHER, builds: [{ commit: OTHER, built: STAMP }, { commit: 'abc123', built: STAMP }] }
+    const NOTE = META.documents[0]
+    const went = watchNavigation()
+    /** Compare of the header over `shell`, its two revisions ticked, the one on screen first. */
+    const compare = (shell) => {
+      shell.props = { ...shell.props, builds }
+      const h = headerOn(shell, { props: { builds }, state: { revOpen: true } })
+      const row = (id) => h.view().revRows.find((one) => one.id === id)
+      expect(h.view().revRows.every((one) => one.onShare === undefined)).toBe(true)
+      row('abc123').onCmp(CLICK)
+      // the pointer's tick is its commit's
+      row('latest').onCmp(CLICK)
+      expect(shell.state.cmp).toEqual(['abc123', OTHER])
+      h.view().startCompare(CLICK)
+    }
+    // on the document on screen, and over one that cannot be compared on the first that can
+    for (const on of [BOARD, NOTE]) compare(opened({ search: `?d=${on.id}` }))
+    const there = `/project/docs0001/abc123/compare/${OTHER}/`
+    expect(went).toEqual([`${there}?d=${BOARD.id}`, `${there}?d=${SCHEMATIC.id}`])
+    // a build of notes has nothing to lay over another
+    const notes = headerOn(opened({ meta: { ...BUILD, documents: META.documents } }), { props: { builds } }).view()
+    expect([notes.startCompare, ...notes.revRows.map((row) => row.onCmp)].filter(Boolean)).toEqual([])
+  })
+
+  it('stands on a comparison its address names: the schematic and the board compared, a note as ever, the exit a page load', () => {
+    const at = `/project/docs0001/abc123/compare/beef456/`
+    const standing = (doc, latest = null) => {
+      const shell = opened()
+      window.history.replaceState(null, '', `${at}?d=${doc.id}`)
+      rereadPage(at)
+      const there = new DocShell({ ...shell.props, builds: { has_dev: false, latest, builds: [] } })
+      there.setState = (patch) => Object.assign(there.state, patch)
+      return there
+    }
+    const comparison = (shell) => layers(drawn(shell)).map((layer) => layer.props.children)
+      .filter((el) => el.type === KicadCompare)
+    for (const doc of [SCHEMATIC, BOARD]) {
+      const shell = standing(doc)
+      const [one] = comparison(shell)
+      expect([one.props.doc, one.props.pair]).toEqual([doc, ['abc123', 'beef456']])
+      // a place on a comparison is a place in no one build
+      expect(commentTool(shell).props.style.pointerEvents).toBe('none')
+      // the two compared are the two ticked
+      expect(shell.state.cmp).toEqual(['abc123', 'beef456'])
+    }
+    const note = standing(META.documents[0])
+    expect(comparison(note)).toEqual([])
+    expect(commentTool(note).props.style.pointerEvents).not.toBe('none')
+    // out onto the newer of the two, onto `latest` where it is one of them
+    const went = watchNavigation()
+    for (const latest of [null, 'other99', 'beef456', 'abc123']) comparison(standing(BOARD, latest))[0].props.exit(CLICK)
+    expect(went).toEqual(['beef456', 'beef456', 'latest', 'latest'].map((rev) => `/project/docs0001/${rev}/?d=${BOARD.id}`))
   })
 
   it('gives a reader without the token the revision as a label: no list asked for, no card', () => {

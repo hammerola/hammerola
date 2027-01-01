@@ -15,7 +15,8 @@
 // and `onSplit`) divides the area under the header in two: `pane` is the `src`
 // of a frame beside the page, which holds the same build page without the
 // header (`inPane`), so each half has its own view, and the frame's address
-// goes into this page's `split=` (address.js). The bar between the halves is
+// goes into this page's `split=` (address.js). The frame follows this page onto
+// another build, and into a comparison and out of it (`movePane`). The bar between the halves is
 // dragged to share the width otherwise (`onDividerDown`). The frame's own Split
 // asks this page to shut it (`hmrUnsplit`).
 
@@ -70,6 +71,8 @@ export default class BuildPage extends React.Component {
     // query the frame is on, which it reports as it moves, and which the frame's
     // `src` does not follow (the frame would reload).
     this.paneQuery = at.split;
+    // The path of the build, or of the comparison, the frame was last put on.
+    this.panePath = at.path;
     // `set` is the Files window's change set, null for none; `commit` how its
     // Commit is going or how it ended (`commit` in files.jsx).
     // `share` is the page's share of the width beside the frame.
@@ -126,6 +129,9 @@ export default class BuildPage extends React.Component {
     this.committing = false;
     this.parts = () => (this.page.current ? this.page.current.headerParts() : {});
     this.onBuild = (meta) => this.takeBuild(meta);
+    // The model's page went into a comparison or out of it, in place, or stays
+    // in the one its address already named.
+    this.onCompare = () => { if (parse().path !== this.panePath) this.movePane(); };
     this.onHeader = () => { if (this.header.current) this.header.current.forceUpdate(); };
     this.shutHeader = () => { if (this.header.current) this.header.current.shut(); };
     this.shutPage = () => this.page.current.closeMenus();
@@ -146,7 +152,7 @@ export default class BuildPage extends React.Component {
         return;
       }
       this.paneQuery = window.location.search || '?';
-      this.setState({ pane: parse().path + this.paneQuery });
+      this.openPane(parse().path);
       navigate(respell(parse(), { split: this.paneQuery }));
     };
     // Back and Forward opening or shutting the second view: only whether it is
@@ -154,7 +160,7 @@ export default class BuildPage extends React.Component {
     this.onPop = (at) => {
       if (at.split !== null && this.state.pane === null) {
         this.paneQuery = at.split;
-        this.setState({ pane: at.path + at.split });
+        this.openPane(at.path);
       } else if (at.split === null && this.state.pane !== null) {
         this.setState({ pane: null });
       }
@@ -269,11 +275,22 @@ export default class BuildPage extends React.Component {
     this.setState({ meta }, () => {
       if (moved) this.loadBuilds();
     });
-    // The second view follows this one onto the build. The frame is sent there
-    // with `location.replace`: another `src` would add a history entry.
-    if (moved && this.state.pane !== null) {
-      this.paneFrame.current.contentWindow.location.replace(parse().path + this.paneQuery);
-    }
+    if (moved) this.movePane();
+  }
+
+  /** The second view opened on `path`, with the query it is on. */
+  openPane(path) {
+    this.panePath = path;
+    this.setState({ pane: path + this.paneQuery });
+  }
+
+  /** The second view follows this one onto the address it is on now: another
+   *  build, a comparison, or out of one. The frame is sent there with
+   *  `location.replace`: another `src` would add a history entry. */
+  movePane() {
+    if (this.state.pane === null) return;
+    this.panePath = parse().path;
+    this.paneFrame.current.contentWindow.location.replace(this.panePath + this.paneQuery);
   }
 
   /** builds.json of the variant on screen, with the token, which it is behind
@@ -320,7 +337,7 @@ export default class BuildPage extends React.Component {
             <div ref={this.pageHalf} style={{ ...css(PAGE_HALF), flex: flexOf(pane !== null ? share : 1) }}>
               <Page ref={this.page} meta={meta} token={token} readOnly={readOnly} theme={theme} builds={builds}
                     split={this.inPane || pane !== null} onSplit={this.inPane ? this.onUnsplit : this.onSplit}
-                    onBuild={this.onBuild} onHeader={this.onHeader} shutHeader={this.shutHeader}
+                    onBuild={this.onBuild} onCompare={this.onCompare} onHeader={this.onHeader} shutHeader={this.shutHeader}
                     onRename={this.onRename} windowOpen={!!rename || files || accessOpen} />
             </div>
             {pane !== null && (

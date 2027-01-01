@@ -83,7 +83,9 @@
 // of the same KiCad design, which keeps the instance and its viewers. A KiCad
 // design, once opened, stays mounted for the build, hidden while another
 // document or the model is on screen (`shown`), so coming back to it fetches
-// and parses nothing again. `documentBody` is the drawing and takes everything
+// and parses nothing again. While the page compares two revisions (`compare`), a
+// schematic or a board on screen is drawn by KicadCompare.jsx instead, as it
+// differs between them; every other document as ever. `documentBody` is the drawing and takes everything
 // as arguments, so a test reads the tree it returns without mounting anything
 // (ui/tests/docshell.test.js).
 
@@ -100,6 +102,7 @@ import { GERBERS_TYPE } from './gerber.js';
 import GerberView from './GerberView.jsx';
 import { mb } from './hub.js';
 import { BOM_TYPE } from './kicadbom.js';
+import KicadCompare, { comparable } from './KicadCompare.jsx';
 import KicadView, { designKey, DRAFT_MARK, viewOf } from './KicadView.jsx';
 import { fetchBody, loadBar, meter } from './loadbar.jsx';
 import { pinchBox, pinchZoom } from './pinchzoom.js';
@@ -649,10 +652,16 @@ export default class DocumentView extends React.Component {
  * `visibility`, in a layer of the same size, so its canvases keep theirs.
  * Another build drops what was kept: a markdown text is fetched once, when its
  * view mounts, so the same document of another revision is another instance.
+ *
+ * `compare` is the comparison the page is in, `{ pair, exit }` — the two
+ * commits and the way out — or none. A document two revisions of which can be
+ * laid over each other (`comparable`) is then drawn by KicadCompare, which is
+ * not kept; a design kept from before stays hidden under it.
  */
 export class DocumentLayers extends React.Component {
-  static getDerivedStateFromProps({ build, doc }, state) {
-    return { build, kept: keptDesigns(state.build === build ? state.kept : [], doc) };
+  static getDerivedStateFromProps({ build, doc, compare }, state) {
+    const compared = Boolean(compare && doc && comparable(doc));
+    return { build, compared, kept: keptDesigns(state.build === build ? state.kept : [], compared ? null : doc) };
   }
 
   constructor(props) {
@@ -661,11 +670,19 @@ export class DocumentLayers extends React.Component {
   }
 
   render() {
-    const { build, doc, layer, ...view } = this.props;
-    return docLayers(this.state.kept, doc).map((one) => (
-      <div key={`${build}:${docViewKey(one.doc)}`} style={css(one.shown ? layer : `${layer};visibility:hidden`)}>
-        <DocumentView {...view} doc={one.doc} shown={one.shown} />
-      </div>
-    ));
+    const { build, doc, layer, compare, ...view } = this.props;
+    const { kept, compared } = this.state;
+    return [
+      ...docLayers(kept, compared ? null : doc).map((one) => (
+        <div key={`${build}:${docViewKey(one.doc)}`} style={css(one.shown ? layer : `${layer};visibility:hidden`)}>
+          <DocumentView {...view} doc={one.doc} shown={one.shown} />
+        </div>
+      )),
+      ...(compared ? [(
+        <div key={`${compare.pair.join(':')}:${doc.id}`} style={css(layer)}>
+          <KicadCompare doc={doc} {...compare} onTools={view.onTools} onReady={view.onReady} />
+        </div>
+      )] : []),
+    ];
   }
 }

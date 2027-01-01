@@ -28,6 +28,7 @@ import ClipView from '../src/ClipView.jsx'
 import { drawingHere } from '../src/comments.jsx'
 import CopyLink from '../src/copylink.jsx'
 import DocumentView, { COMMENTABLE, DocumentLayers } from '../src/DocumentView.jsx'
+import KicadCompare from '../src/KicadCompare.jsx'
 import HammerolaViewer from '../src/HammerolaViewer.jsx'
 import { loadBuilds, loadMeta, rereadPage } from '../src/hub.js'
 import { ERROR, MODEL, PROGRESS, STATE, VIEWPORT_TAG } from '../src/events.js'
@@ -89,6 +90,19 @@ const drawn = (c) => texts(c.render())
  *  wrapper each, keyed, its `DocumentView` inside; and those views. */
 const layersOf = (c) => collect(c.render(), (el) => (el.type === DocumentLayers ? el : undefined))
   .flatMap((el) => new DocumentLayers(el.props).render())
+/** The page's `DocumentLayers` across its renders, its state kept as React keeps
+ *  it: each call draws them anew. */
+function keptLayers(c) {
+  let held = null
+  return () => {
+    const [el] = collect(c.render(), (one) => (one.type === DocumentLayers ? one : undefined))
+    held = held || new DocumentLayers(el.props)
+    held.props = el.props
+    held.state = DocumentLayers.getDerivedStateFromProps(held.props, held.state)
+    return held.render()
+  }
+}
+const visibility = (layers) => layers.map((layer) => [layer.key, layer.props.style.visibility])
 const shownDocs = (c) => layersOf(c).map((layer) => layer.props.children)
 const viewports = (c) => collect(c.render(), (el) => (el.type === VIEWPORT_TAG ? el : undefined))
 const LIT = 'var(--accent-bg)'
@@ -467,15 +481,8 @@ describe('another revision with a document open', () => {
 
   it('drops the KiCad designs the page kept hidden over the revision left', () => {
     const c = component({ meta: meta([...DOCS, ...KICAD]), doc: KICAD[0].id })
-    // The page's `DocumentLayers` across its renders, its state kept as React keeps it.
-    let held = null
-    const layered = () => {
-      const [el] = collect(c.render(), (one) => (one.type === DocumentLayers ? one : undefined))
-      held = held || new DocumentLayers(el.props)
-      held.props = el.props
-      held.state = DocumentLayers.getDerivedStateFromProps(held.props, held.state)
-      return held.render().map((layer) => [layer.key, layer.props.style.visibility])
-    }
+    const layers = keptLayers(c)
+    const layered = () => visibility(layers())
     const design = 'abc1234:design/hw/main'
     expect(layered()).toEqual([[design, undefined]])
     c.state.doc = DOCS[0].id
@@ -483,9 +490,33 @@ describe('another revision with a document open', () => {
     // over the model, hidden in the document's layer, where nothing is drawn and no click lands
     c.state.doc = null
     expect(layered()).toEqual([[design, 'hidden']])
-    expect(held.render()[0].props.style).toEqual({ ...css(c.computed().docLayerStyle), visibility: 'hidden' })
+    expect(layers()[0].props.style).toEqual({ ...css(c.computed().docLayerStyle), visibility: 'hidden' })
     c.state.meta = { ...meta([...DOCS, ...KICAD]), commit: 'def5678' }
     expect(layered()).toEqual([])
+  })
+
+  it('draws a schematic and a board as they differ while the page compares two, a note as ever', () => {
+    const c = component({ meta: meta([...DOCS, ...KICAD]), doc: KICAD[0].id })
+    const layers = keptLayers(c)
+    const design = 'abc1234:design/hw/main'
+    expect(visibility(layers())).toEqual([[design, undefined]])
+    const pair = ['abc1234', 'def5678']
+    Object.assign(c.state, { compare: true, cmpPair: pair, cmpStage: 'running' })
+    c.leaveCompare = vi.fn()
+    for (const doc of KICAD.slice(0, 2)) {
+      c.state.doc = doc.id
+      // over the design opened before, which stays
+      expect(visibility(layers())).toEqual([[design, 'hidden'], [`abc1234:def5678:${doc.id}`, undefined]])
+      const one = layers()[1].props.children
+      expect([one.type, one.props.doc, one.props.pair]).toEqual([KicadCompare, doc, pair])
+      one.props.exit({ stopPropagation() {} })
+      // a place on a comparison is a place in no one build
+      expect(c.computed().commentBtnStyle).toContain('pointer-events:none')
+    }
+    expect(c.leaveCompare).toHaveBeenCalledTimes(2)
+    c.state.doc = DOCS[0].id
+    expect(visibility(layers())).toEqual([[design, 'hidden'], ['abc1234:docs__cut-list.md', undefined]])
+    expect(c.computed().commentBtnStyle).not.toContain('pointer-events:none')
   })
 
   it('sends the drawing of a draft with it, over no view of that revision', () => {

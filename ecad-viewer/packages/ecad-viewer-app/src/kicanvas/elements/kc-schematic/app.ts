@@ -27,6 +27,9 @@ import type {
     PlaneSource,
 } from "../../../viewers/schematic/plane-viewer";
 import { first_slot, slot_by_link } from "../../../viewers/schematic/plane";
+import type { PlaneComparison } from "../../../viewers/schematic/plane-comparison";
+import type { EcadComparisonPresentation } from "../../../ecad-viewer/document-comparison";
+import type { SchematicInsetHost } from "../../../ecad-viewer/insets/schematic-provider";
 
 /**
  * Internal "parent" element for KiCanvas's schematic viewer. Handles
@@ -153,6 +156,18 @@ export class KCSchematicAppElement extends KCViewerAppElement<KCSchematicViewerE
         await this.viewerReady;
         this.revealLoadedContent();
         await this.plane.load(source);
+        this.plane.draw_now();
+    }
+
+    /** Show the view `mode` of `comparison` on the plane, every scene built. */
+    async show_compared(
+        comparison: PlaneComparison,
+        mode: EcadComparisonPresentation,
+        host: SchematicInsetHost,
+    ) {
+        await this.viewerReady;
+        this.revealLoadedContent();
+        await this.plane.show_compared(comparison, mode, host);
         this.plane.draw_now();
     }
 

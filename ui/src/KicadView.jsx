@@ -413,6 +413,13 @@ function viewFiles(members) {
 /** Every file the design's drawn views read, each once. */
 export const designFiles = (members) => [...new Set(Object.values(viewFiles(members)).flat())];
 
+/** The texts of `files` of the build served from `base`, by path, every byte
+ *  counted on `count` (`meter`). */
+export const fetchFiles = (base, files, count) => Promise.all(files.map((file) => fetchBody(fileUrl(base, file), count, true)
+  .then((text) => [file, text], (error) => {
+    throw new Error(`${file} did not load: ${error.message}`);
+  }))).then(Object.fromEntries);
+
 /** What each element is handed, from the files' texts by path. */
 export function designSources(members, texts) {
   const source = (filename) => ({ filename, content: texts[filename] });
@@ -601,6 +608,18 @@ export function drawingOf(element) {
   return null;
 }
 
+/** The bar's Fit on the drawing in `element`: the viewer's own reset. */
+export const fitDrawing = (element) => drawingOf(element).viewer.zoom_fit_top_item();
+
+/** The bar's Frame on the drawing in `element`: a frame drawn now and the
+ *  canvas read in the same task, before the board's WebGL context, which
+ *  keeps no drawing buffer, has handed it to the screen. */
+export function frameDrawing(element) {
+  const drawing = drawingOf(element);
+  drawing.viewer.draw_now();
+  return new Promise((resolve) => drawing.canvas.toBlob(resolve, 'image/png'));
+}
+
 /** The document the datasheet of part `designator` names (kicadsheets.js), or
  *  null. `datasheets` is designator → `Datasheet` value. */
 export function selectedDatasheet(designator, datasheets, members, documents) {
@@ -608,8 +627,8 @@ export function selectedDatasheet(designator, datasheets, members, documents) {
   return value ? datasheetDocument(value, datasheetBase(Object.values(members)), documents) : null;
 }
 
-const SHELL = `position:relative;height:100%;min-height:${AREA_MIN}px`;
-const VIEWER = 'position:absolute;top:0;left:0;width:100%;height:100%;display:block';
+export const SHELL = `position:relative;height:100%;min-height:${AREA_MIN}px`;
+export const VIEWER = 'position:absolute;top:0;left:0;width:100%;height:100%;display:block';
 const NOTE = `position:absolute;top:0;left:0;padding:24px 28px;font:400 12.5px ${MONO};color:var(--text-muted)`;
 // The menu as the page's menu card (`menuHeight`), in a box of a known size
 // (`menuPlace`), over the datasheet's window: the head ‹, the active row's
@@ -821,20 +840,6 @@ export default class KicadView extends React.Component {
     };
   }
 
-  /** The bar's Fit on the drawn view on screen: the viewer's own reset. */
-  fitDrawn() {
-    drawingOf(this.elements[this.side()]).viewer.zoom_fit_top_item();
-  }
-
-  /** The bar's Frame on the drawn view on screen: a frame drawn now and the
-   *  canvas read in the same task, before the board's WebGL context, which
-   *  keeps no drawing buffer, has handed it to the screen. */
-  frameDrawn() {
-    const drawing = drawingOf(this.elements[this.side()]);
-    drawing.viewer.draw_now();
-    return new Promise((resolve) => drawing.canvas.toBlob(resolve, 'image/png'));
-  }
-
   /** What turns a box on the canvas of the drawn view on screen, CSS pixels,
    *  into the place of a comment on the drawing as it stands now, whatever moves
    *  it afterwards. The viewer is handed the area as its own comment mode hands
@@ -878,8 +883,8 @@ export default class KicadView extends React.Component {
     const key = `${insets}/${measure}`;
     if (!this.toolSets.has(key)) {
       this.toolSets.set(key, {
-        fit: () => this.fitDrawn(),
-        frame: () => this.frameDrawn(),
+        fit: () => fitDrawing(this.elements[this.side()]),
+        frame: () => frameDrawing(this.elements[this.side()]),
         face: () => drawingOf(this.elements[this.side()]).canvas,
         areas: () => this.areasDrawn(),
         ...(insets === null ? {} : { insets: { on: insets, toggle: () => this.toggleInsets() } }),
@@ -1357,10 +1362,7 @@ export default class KicadView extends React.Component {
     const count = meter((received) => {
       if (!this._gone) this.setState({ received });
     });
-    const arrived = Promise.all(files.map((file) => fetchBody(fileUrl(base, file), count, true)
-      .catch((error) => {
-        throw new Error(`${file} did not load: ${error.message}`);
-      })));
+    const arrived = fetchFiles(base, files, count);
     arrived.then(() => {
       if (this._gone) return;
       this.setState({ got: true });
@@ -1370,10 +1372,9 @@ export default class KicadView extends React.Component {
     });
     // The full bar is painted before the files are read and handed over.
     Promise.all([loadEcadViewer(), arrived])
-      .then(([, texts]) => painted().then(() => texts))
-      .then((texts) => {
+      .then(([, byPath]) => painted().then(() => byPath))
+      .then((byPath) => {
         if (this._gone) return undefined;
-        const byPath = Object.fromEntries(files.map((file, i) => [file, texts[i]]));
         const sources = designSources(members, byPath);
         const revisionKey = `${base}${designKey(this.props.doc)}`;
         this.linkInsets();

@@ -470,8 +470,6 @@ class PropertyPainter extends SchematicItemPainter {
             parent instanceof schematic_items.SchematicSymbol;
         if (standalone) {
             this.view_painter.current_symbol = parent;
-            this.view_painter.current_instance_context =
-                this.view_painter.context_for_symbol(parent);
             this.view_painter.current_symbol_transform =
                 get_symbol_transform(parent);
         }
@@ -480,7 +478,6 @@ class PropertyPainter extends SchematicItemPainter {
         } finally {
             if (standalone) {
                 this.view_painter.current_symbol = undefined;
-                this.view_painter.current_instance_context = undefined;
                 this.view_painter.current_symbol_transform = undefined;
             }
         }
@@ -678,8 +675,7 @@ class SchematicSheetPainter extends SchematicItemPainter {
         // Sheet DNP is the effective (folded) flag under the active variant;
         // the base flag is only the fallback without a project context.
         const dnp =
-            this.view_painter.active_instance_context?.sheet_dnp(item) ??
-            item.dnp;
+            this.view_painter.context_for(item)?.sheet_dnp(item) ?? item.dnp;
         if (dnp) {
             layers.push(LayerNames.marks);
         }

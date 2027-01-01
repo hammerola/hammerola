@@ -339,11 +339,13 @@ function combine_bounds(changes: EcadIndexedChange[]): BBox | undefined {
     return bounds.length ? BBox.combine(bounds) : undefined;
 }
 
+/** A board's routing: what a selected net is followed by. */
+export function is_routing_type(type_name: string): boolean {
+    return ["PCB_TRACK", "PCB_ARC", "PCB_VIA"].includes(type_name);
+}
+
 function is_routing_change(change: KiCadItemChange): boolean {
-    return (
-        !!change.refdes &&
-        ["PCB_TRACK", "PCB_ARC", "PCB_VIA"].includes(change.typeName)
-    );
+    return !!change.refdes && is_routing_type(change.typeName);
 }
 
 /**

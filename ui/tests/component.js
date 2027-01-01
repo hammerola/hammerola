@@ -10,7 +10,7 @@
 // empty node, a token in hand and the build picker it read — no other build in
 // it, but the key to the files of the build on screen, as the hub adds to
 // builds.json — nothing selected, nothing open, no section, no comparison, no
-// menu. BuildPage's doors (`onBuild`, `onHeader`, `shutHeader`, `onRename`)
+// menu. BuildPage's doors (`onBuild`, `onCompare`, `onHeader`, `shutHeader`, `onRename`)
 // are props that do nothing; the header over the page is `headerOn`'s.
 //
 // AND HOW TO DIFFER FROM IT: a fixture that needs something else PASSES IT AS
@@ -29,7 +29,7 @@
 // a document and a comparison under every test in the directory. The files that
 // are about them — feed, proposalpanel and compare — pass them.
 
-import { vi } from 'vitest'
+import { onTestFinished, vi } from 'vitest'
 
 import Header from '../src/Header.jsx'
 import { FIRST_PEN } from '../src/sketch.js'
@@ -110,6 +110,35 @@ export const framesAsked = () => nextFrame
 /** The library drew one frame. */
 export const rendered = (viewer) => { viewer.update(true, false) }
 
+// -- a page load ---------------------------------------------------------------
+
+/**
+ * Record what the page hands the browser as a navigation, without letting
+ * jsdom try one.
+ *
+ * `window.location` is a getter here, so the whole object can be replaced, and
+ * must be: jsdom refuses a write to `location.href`, logs it and leaves every
+ * field unchanged, so it cannot be observed otherwise. The reads the code makes
+ * are delegated to the real one; a `replace` is recorded as `replace <address>`.
+ */
+export function watchNavigation() {
+  const real = Object.getOwnPropertyDescriptor(window, 'location')
+  const at = () => real.get.call(window)
+  const went = []
+  const view = {
+    get href() { return at().href },
+    set href(value) { went.push(value) },
+    get pathname() { return at().pathname },
+    get search() { return at().search },
+    get origin() { return at().origin },
+    get hash() { return at().hash },
+    replace(value) { went.push(`replace ${value}`) },
+  }
+  Object.defineProperty(window, 'location', { configurable: true, get: () => view })
+  onTestFinished(() => Object.defineProperty(window, 'location', real))
+  return went
+}
+
 // -- setState, in the two contracts the fixtures here use ----------------------
 // Both are factories over the component, because the body has to close over the
 // instance it is writing to. A call site names the one it means.
@@ -164,7 +193,7 @@ const defaultState = () => ({
 
 /** BuildPage's doors (BuildPage.jsx), as props that do nothing. */
 export const DOORS = () => ({
-  onBuild: () => {}, onHeader: () => {}, shutHeader: () => false, onRename: () => {},
+  onBuild: () => {}, onCompare: () => {}, onHeader: () => {}, shutHeader: () => false, onRename: () => {},
 })
 
 /**

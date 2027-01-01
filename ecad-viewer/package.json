@@ -6,7 +6,6 @@
     "private": true,
     "dependencies": {
         "comlink": "4.4.2",
-        "immutable": "5.1.5",
         "jszip": "3.10.1"
     },
     "devDependencies": {

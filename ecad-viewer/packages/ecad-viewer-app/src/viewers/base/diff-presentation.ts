@@ -1,4 +1,5 @@
 import { Color } from "../../base/color";
+import { Footprint } from "../../kicad/board";
 import type {
     EcadDocumentDiffIndex,
     EcadIndexedChange,
@@ -93,6 +94,8 @@ export function merge_bounds_resolution(
 
 export type EcadDiffPresentation = {
     signature: string;
+    /** The document the changes are of, as the diff names it. */
+    path: string;
     /**
      * Run every painted item through {@link apply_diff_color}: unchanged
      * geometry subdues to translucent monochrome, changed geometry keeps its
@@ -111,6 +114,67 @@ export type EcadDiffPresentation = {
     schematicContexts?: ReadonlyMap<object, SchematicInstanceContext>;
 };
 
+/** The identity counters of several documents' presentations as one. */
+export function sum_identity_resolution(
+    summaries: readonly EcadDiffResolutionSummary[],
+): EcadDiffResolutionSummary {
+    const sum = (
+        key:
+            | "changes"
+            | "sourceResolved"
+            | "ambiguousSourceIds"
+            | "duplicateChangeTargets",
+    ) => summaries.reduce((total, summary) => total + summary[key], 0);
+    return {
+        ...UNPAINTED_RESOLUTION,
+        changes: sum("changes"),
+        sourceResolved: sum("sourceResolved"),
+        ambiguousSourceIds: sum("ambiguousSourceIds"),
+        duplicateChangeTargets: sum("duplicateChangeTargets"),
+    };
+}
+
+/** What a summary counts only once the scene has painted (`merge_bounds_resolution`). */
+const UNPAINTED_RESOLUTION = {
+    targets: 0,
+    targetsWithPaintedBounds: 0,
+    targetsUsingProvidedBounds: 0,
+    targetsNonFocusable: 0,
+    visuals: 0,
+    visualsWithPaintedBounds: 0,
+    visualsUsingProvidedBounds: 0,
+    visualsNonFocusable: 0,
+};
+
+/** A change as a selection names it: its item, the revision that has it, its status. */
+export type EcadDiffMark = {
+    /** The document it is in: two sheet files may hold items of one id. */
+    path: string;
+    sourceId: string;
+    sourceSide: "reference" | "comparison";
+    category: Exclude<EcadDiffPaintStatus, "unchanged">;
+};
+
+/**
+ * The items of a change in one pane's scene, none where that pane's revision
+ * lacks them. A side pane indexes its own revision's objects under its own
+ * side key, so a modified track resolves on both panes even though the change
+ * itself names only one side.
+ */
+export function diff_items(
+    presentation: EcadDiffPresentation,
+    mark: Omit<EcadDiffMark, "category">,
+): readonly object[] {
+    if (mark.path !== presentation.path) return [];
+    return (
+        presentation.itemsBySideAndSourceId.get(
+            `${mark.sourceSide}:${mark.sourceId}`,
+        ) ??
+        presentation.itemsBySourceId.get(mark.sourceId) ??
+        []
+    );
+}
+
 type SourceIndex = Map<string, object[]>;
 
 type PaintItemIndex = {
@@ -118,14 +182,19 @@ type PaintItemIndex = {
     rootByItem: ReadonlyMap<object, object>;
 };
 
-const STATUS_COLORS: Record<
-    Exclude<EcadDiffPaintStatus, "unchanged">,
-    Color
-> = {
-    added: Color.from_css("#2BE481"),
-    removed: Color.from_css("#FF4D67"),
-    modified: Color.from_css("#FFC928"),
-    conflict: Color.from_css("#D76BFF"),
+/** What a changed item is drawn in, and the outline of a selected one. */
+export const DIFF_STATUS_COLORS = {
+    added: "#2a9d5c",
+    removed: "#d1495b",
+    modified: "#e08a00",
+    conflict: "#D76BFF",
+} as const;
+
+const STATUS_COLORS = {
+    added: Color.from_css(DIFF_STATUS_COLORS.added),
+    removed: Color.from_css(DIFF_STATUS_COLORS.removed),
+    modified: Color.from_css(DIFF_STATUS_COLORS.modified),
+    conflict: Color.from_css(DIFF_STATUS_COLORS.conflict),
 };
 
 export function diff_status_color(
@@ -219,7 +288,7 @@ export function removal_leaders(
             anchor: WORLD_ORIGIN,
             sizing: "screen" as const,
             points: [from, bounds_centre(visual.bounds)],
-            stroke: STATUS_COLORS.removed.to_css(),
+            stroke: DIFF_STATUS_COLORS.removed,
             opacity: DIFF_LEADER_STYLE.opacity,
             strokeWidth: DIFF_LEADER_STYLE.strokeWidth,
             dash: [...DIFF_LEADER_STYLE.dash],
@@ -289,9 +358,10 @@ function add_index(map: SourceIndex, id: string, item: object): void {
  * pins for their active unit through items(), but the native file still owns
  * UUID-bearing pin instances for every unit. Those identities remain valid
  * diff targets when a library pin set changes, so walk the complete `pins`
- * collection too. Nested identities resolve to their top-level painted owner:
- * layer bbox maps are keyed by document items, not by children painted inside
- * a footprint or symbol transform.
+ * collection too. `rootByItem` is the top-level owner of each: some dependent
+ * items (notably schematic PinInstance) are yielded by both their owning symbol
+ * and document.items(), and the first visit, the recursive one, records the
+ * owner that can be painted on its own.
  */
 function build_paint_item_index(document: PaintableDocument): PaintItemIndex {
     const index: SourceIndex = new Map();
@@ -339,6 +409,19 @@ export function index_paint_items(document: PaintableDocument): SourceIndex {
 
 function status_for(change: EcadIndexedChange): EcadDiffPaintStatus {
     return change.category;
+}
+
+/**
+ * What a change of `item` colours and marks in its own revision: of a footprint
+ * the one text or line that changed, of a symbol, which paints with its pins and
+ * texts as a whole, the symbol.
+ */
+function presented_item(
+    item: object,
+    { rootByItem }: PaintItemIndex,
+): object {
+    const root = rootByItem.get(item) ?? item;
+    return root instanceof Footprint ? item : root;
 }
 
 function first_item(
@@ -431,31 +514,19 @@ export function build_diff_presentation(
             });
         }
 
-        let presentation_item = paint_item_index.rootByItem.get(item) ?? item;
+        // A removed item of a footprint is retained without the footprint, which
+        // the comparison document paints where it still stands; the board's
+        // painter puts it in its own footprint's frame (`paint_listed`).
+        const presentation_item = presented_item(item, paint_item_index);
         if (
             entry.sourceSide === "reference" &&
             (entry.change.retainReference ||
                 !entry.parentId ||
-                !reference_change_ids.has(entry.parentId))
+                !reference_change_ids.has(entry.parentId)) &&
+            !retained_reference_items.has(presentation_item)
         ) {
-            const root = reference_item_index.rootByItem.get(item);
-            // Some dependent items (notably schematic PinInstance) are
-            // yielded by both their owning symbol and document.items(). The
-            // first recursive visit records the actual independently
-            // paintable owner; do not mistake the later document-level yield
-            // for proof that the child can be painted on its own.
-            const paint_item = root ?? item;
-            // Nested library text, pins, and graphics depend on their owning
-            // symbol's paint transform. Promote them to the top-level owner so
-            // Composite paints a safe, visible whole-symbol halo instead of a
-            // transform-less child that can blank the view.
-            if (paint_item) {
-                presentation_item = paint_item;
-                if (!retained_reference_items.has(paint_item)) {
-                    retained_reference_items.add(paint_item);
-                    reference_items.push(paint_item);
-                }
-            }
+            retained_reference_items.add(presentation_item);
+            reference_items.push(presentation_item);
         }
         status_by_item.set(item, status_for(entry));
         status_by_item.set(presentation_item, status_for(entry));
@@ -478,6 +549,7 @@ export function build_diff_presentation(
 
     return {
         signature,
+        path: diff.document.path,
         colorizeChanges: true,
         statusByItem: status_by_item,
         itemsBySourceId: items_by_source_id,
@@ -489,15 +561,7 @@ export function build_diff_presentation(
             sourceResolved: source_resolved,
             ambiguousSourceIds: ambiguous_source_ids,
             duplicateChangeTargets: duplicate_change_targets,
-            // Filled in by bounds hydration once the scene has painted.
-            targets: 0,
-            targetsWithPaintedBounds: 0,
-            targetsUsingProvidedBounds: 0,
-            targetsNonFocusable: 0,
-            visuals: 0,
-            visualsWithPaintedBounds: 0,
-            visualsUsingProvidedBounds: 0,
-            visualsNonFocusable: 0,
+            ...UNPAINTED_RESOLUTION,
         },
     };
 }
@@ -540,7 +604,7 @@ export function build_diff_side_presentation(
         // to be missing from the base revision.
         if (!item) continue;
         source_resolved += 1;
-        const presentation_item = item_index.rootByItem.get(item) ?? item;
+        const presentation_item = presented_item(item, item_index);
         status_by_item.set(item, status_for(entry));
         status_by_item.set(presentation_item, status_for(entry));
         items_by_source_id.set(entry.sourceId, [presentation_item]);
@@ -559,6 +623,7 @@ export function build_diff_side_presentation(
                 entry.sourceId,
             ]),
         })}:${side}`,
+        path: diff.document.path,
         colorizeChanges: true,
         statusByItem: status_by_item,
         itemsBySourceId: items_by_source_id,
@@ -570,66 +635,73 @@ export function build_diff_side_presentation(
             sourceResolved: source_resolved,
             ambiguousSourceIds: 0,
             duplicateChangeTargets: 0,
-            targets: 0,
-            targetsWithPaintedBounds: 0,
-            targetsUsingProvidedBounds: 0,
-            targetsNonFocusable: 0,
-            visuals: 0,
-            visualsWithPaintedBounds: 0,
-            visualsUsingProvidedBounds: 0,
-            visualsNonFocusable: 0,
+            ...UNPAINTED_RESOLUTION,
         },
     };
 }
 
 /**
- * Alternate retained scene used while one comparison target is selected on a
- * board. Emptying the status map subdues *everything* — changed geometry
- * included — so the one selected footprint or route, replayed into the board
- * selection layer in its status colour, is the only coloured thing on screen.
- *
- * This is a board-density answer, not a general one. A schematic page shows
- * few enough changes that the composite scene's own status colour already
- * distinguishes them, and greying them out would lose more than it gains.
+ * A document only one revision has, a sheet added or removed whole: every item
+ * of it has changed, listed in the diff or not.
  */
-export function build_diff_focus_presentation(
-    presentation: EcadDiffPresentation,
+export function build_one_sided_presentation(
+    diff: EcadDocumentDiffIndex,
+    document: PaintableDocument,
+    side: "reference" | "comparison",
 ): EcadDiffPresentation {
+    const status = side === "reference" ? "removed" : "added";
     return {
-        ...presentation,
-        signature: `${presentation.signature}:focus`,
-        colorizeChanges: true,
-        statusByItem: new Map(),
+        ...build_diff_side_presentation(diff, document, side),
+        statusByItem: new Map(
+            [...document.items()].map((item) => [item as object, status]),
+        ),
     };
 }
 
 /**
- * Comparison paint transform:
- * - unchanged: mute theme/layer hues toward the page so context recedes far
- *   enough that the delta is what the eye lands on;
- * - A/R/M/conflict: tint the original color toward the status palette so
- *   geometry stays readable while status stays vivid.
- *
- * Note on `Color.mix(other, amount)`: `amount` weights the *receiver*, not the
- * argument. `color.mix(status, 0.18)` is therefore 18% original and 82% status.
+ * Alternate scene used while one comparison target is selected. Emptying the
+ * status map subdues *everything*, changed geometry included, so the selected
+ * item is the only coloured thing on screen. A board replays it into its
+ * selection layer over the retained scene; a schematic sheet, which paints
+ * fast enough to be painted again, keeps its `marks` coloured in place.
+ */
+export function build_diff_focus_presentation(
+    presentation: EcadDiffPresentation,
+    marks: readonly EcadDiffMark[] = [],
+): EcadDiffPresentation {
+    const status_by_item = new Map(
+        marks.flatMap((mark) =>
+            diff_items(presentation, mark).map(
+                (item) => [item, mark.category] as const,
+            ),
+        ),
+    );
+    const marked = marks.map((mark) => `${mark.sourceSide}:${mark.sourceId}`);
+    return {
+        ...presentation,
+        signature: `${presentation.signature}:focus:${marked.join()}`,
+        colorizeChanges: true,
+        statusByItem: status_by_item,
+    };
+}
+
+/**
+ * Comparison paint transform: a changed item in its status colour, whatever
+ * its layer is drawn in, everything else a faint grey. `wash` is the alpha of an
+ * area other things are seen through: the text of a changed symbol on its body,
+ * the tracks in a changed plane.
  */
 export function apply_diff_color(
     color: Color,
     status: EcadDiffPaintStatus,
-    background = Color.black,
+    wash?: number,
 ): Color {
-    if (status === "unchanged") {
-        // Context existed to be recognisable, but at 72%/0.76 it still competed
-        // with the delta on a dense board. Pulled most of the way to the page so
-        // unchanged copper reads as a backdrop rather than as content.
-        const muted = color.grayscale.mix(background.grayscale, 0.42);
-        return muted.with_alpha(color.a * 0.55);
-    }
+    // Faint by its alpha alone, so that it fades into any page, a white sheet
+    // or a board's grey one, and what lies over a changed track of an inner
+    // layer, pours and tracks of the layers above, veils it little.
+    if (status === "unchanged")
+        return color.grayscale.with_alpha(color.a * 0.34);
     const status_color = diff_status_color(status);
-    // Bias hard toward status (~82%) while retaining some layer identity, so a
-    // changed object on an already-red schematic still reads as its status.
-    const tinted = color.mix(status_color, 0.18);
-    return tinted.with_alpha(
-        Math.min(1, Math.max(color.a, 0.72) * status_color.a),
-    );
+    if (wash) return status_color.with_alpha(color.a * wash);
+    return status_color.with_alpha(Math.max(color.a, 0.72));
 }

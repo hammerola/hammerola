@@ -6,11 +6,12 @@
  * history to its tags while it has any (`toggleTags()` flips it, Header.jsx
  * holds it). The doors are the page's
  * (`headerParts().revisions`): on the model's page `pick(id)` swaps the build
- * in place, `commitOf(name)` resolves a row to the commit its tick holds,
- * `toggleCmp(commit)` ticks it and `share(id)` opens the Share window. The page
- * of a build with no model (DocShell.jsx) gives `href(id)` — the address of
- * revision `id` — and nothing else: there a row is a link but the row of the
- * build on screen, and no row carries a tick or a Share icon.
+ * in place and `share(id)` opens the Share window. The page of a build with no
+ * model (DocShell.jsx) gives `href(id)` — the address of revision `id` — and no
+ * Share: there a row is a link but the row of the build on screen. A page that
+ * compares two revisions gives the ticks (`compareDoors`): `commitOf(name)`
+ * resolves a row to the commit its tick holds, `toggleCmp(commit)` ticks it;
+ * without them no row has one.
  *
  * `info` is an argument rather than read here because `tests/test_ui_source.py`
  * reads its fallback object out of Header.jsx as text to check it against what
@@ -20,6 +21,44 @@ import { PAGE, shortId, stamp } from './hub.js';
 import { READ_ONLY } from './access.js';
 import { BLANK_BOX, HIDDEN, IDLE, LOCKED, ON_ACCENT_EDGE } from './panelstyle.js';
 import { MONO, SANS } from './style.jsx';
+
+/**
+ * The commit revision `name` stands for, by `info`, the page's builds.json, or
+ * '' where there is none.
+ *
+ * A comparison is always between two commits. The hub refuses a pointer as
+ * an end of a pair (src/app.py; SPEC 3 says why): the comparison cache files
+ * entries under the names asked with, so one under `latest` would go stale.
+ * So the asking side resolves, via the commit id `builds.json` carries for
+ * `latest`.
+ *
+ * `dev` resolves to nothing: `has_dev` is a flag and the slot has no
+ * permanent address. Every caller reads '' as "this revision cannot be
+ * compared".
+ */
+export function revisionCommit(name, info) {
+  if (name === 'latest') return (info && info.latest) || '';
+  if (name === 'dev') return '';
+  return name || '';
+}
+
+/**
+ * The picker's ticks and its Compare, on a page that compares: `cmp` the
+ * commits ticked, `info` its builds.json, `tick(cmp)` what keeps another
+ * choice and `start()` what compares the two.
+ */
+export function compareDoors({ cmp, info, tick, start }) {
+  return {
+    cmp,
+    commitOf: (name) => revisionCommit(name, info),
+    // Two at most: a third tick lets go of the oldest.
+    toggleCmp: (commit) => tick((cmp.includes(commit) ? cmp.filter((x) => x !== commit) : [...cmp, commit]).slice(-2)),
+    startCompare: start,
+    // SHORTENED, like every other place this site prints a revision: a
+    // commit is 64 characters and this label is a button in a 430px card.
+    cmpLabel: cmp.length === 2 ? cmp.map(shortId).join(' → ') : '',
+  };
+}
 
 export function revisionView(s, info, deps) {
   const { stop, commitOf, toggleCmp, pick, share, href, toggleTags, readOnly } = deps;
@@ -101,13 +140,13 @@ export function revisionView(s, info, deps) {
       href: href && !current ? href(r.id) : undefined,
       // The Share window for this row's address: `latest` itself on that row,
       // the full commit on a revision. Not on `dev`, which has no permanent
-      // address to give; the icon keeps its space there so rows line up. With
-      // no `commitOf` no row has one. A `read` account is handed no download
+      // address to give; the icon keeps its space there so rows line up. On a
+      // page with no `share` no row has one. A `read` account is handed no download
       // keys, so the window would have nothing to share: the icon stays, grey,
       // and does not open it.
-      onShare: !commitOf || r.id === 'dev' || readOnly ? undefined : stop(() => share(r.id)),
+      onShare: !share || r.id === 'dev' || readOnly ? undefined : stop(() => share(r.id)),
       shareTitle: readOnly ? READ_ONLY : 'Share',
-      shareIconStyle: !commitOf ? HIDDEN : 'width:22px;height:22px;flex:none;margin-left:4px;border-radius:4px;display:flex;align-items:center;justify-content:center;color:var(--text-muted);cursor:pointer'
+      shareIconStyle: !share ? HIDDEN : 'width:22px;height:22px;flex:none;margin-left:4px;border-radius:4px;display:flex;align-items:center;justify-content:center;color:var(--text-muted);cursor:pointer'
         + (readOnly ? `;${LOCKED}` : '')
         + (r.id === 'dev' ? ';visibility:hidden;cursor:default' : ''),
     };

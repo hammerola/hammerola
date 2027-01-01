@@ -1,6 +1,6 @@
-// The reader of KiCad's s-expressions (ui/src/sexpr.js) that kicadnets.js and
-// kicadsheets.js read a design's texts with: a string is read to its closing
-// quote, whatever it holds, and anything but one balanced list is refused.
+// The reader of KiCad's s-expressions (ui/src/sexpr.js) that a design's texts
+// are read with: a string is read to its closing quote, whatever it holds, and
+// anything but one balanced list is refused.
 
 import { describe, expect, it } from 'vitest'
 
@@ -18,6 +18,10 @@ describe('the s-expression reader', () => {
     // what follows the string is read as it is written
     expect(valueOf(children(property, 'at')[0])).toBe('0')
     expect(valueOf(children(root, 'uuid')[0])).toBe('a1')
+  })
+
+  it('reads a line break in a string, and not the letter after an escaped backslash', () => {
+    expect(valueOf(parseSexpr('(text "one\\ntwo C:\\\\new")'))).toBe('one\ntwo C:\\new')
   })
 
   it('throws on anything but exactly one balanced list', () => {

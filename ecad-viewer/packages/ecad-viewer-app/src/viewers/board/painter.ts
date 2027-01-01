@@ -291,8 +291,7 @@ class FpTextPainter extends BoardItemPainter {
     classes = [board_items.FpText, board_items.Property_Kicad_8];
 
     layers_for(t: board_items.FpText | board_items.Property_Kicad_8) {
-        const layer_name =
-            t instanceof board_items.FpText ? t.layer.name : t.layer;
+        const layer_name = t.layer.name;
 
         switch (t.type) {
             case "reference":
@@ -768,9 +767,9 @@ export class BoardPainter extends DocumentPainter {
     }
 
     /**
-     * Replay selected native board objects into one foreground layer. Passing
-     * the interactive layer to FootprintPainter paints the complete footprint;
-     * tracks, arcs, and vias retain their exact native geometry.
+     * Replay selected native board objects into one foreground layer, each with
+     * its exact native geometry. An item of a footprint that paints nothing, a
+     * hidden text, is shown by the footprint.
      */
     paint_diff_selection(
         entries: ReadonlyArray<{
@@ -780,30 +779,27 @@ export class BoardPainter extends DocumentPainter {
     ) {
         this.clear_interactive();
         const layer = this.layers.selection_fg;
+        // An active layer dims every layer that is not highlighted.
+        layer.highlighted = true;
         this.gfx.start_layer(layer.name);
         for (const { item, status } of entries) {
             const previous_transform = this.gfx.color_transform;
             const status_color = diff_status_color(status);
             this.gfx.color_transform = (color) =>
                 status_color.with_alpha(Math.max(color.a, 0.82));
+            // getChildren deliberately excludes reference/value text
+            // (including KiCad 8 property text), while retaining pads,
+            // footprint graphics, and zones.
+            const paint_footprint = (fp: board_items.Footprint) =>
+                this.#paint_in_place(layer, fp, fp.getChildren());
+            const owner = "parent" in item ? item.parent : undefined;
             try {
                 if (item instanceof board_items.Footprint) {
-                    const matrix = Matrix3.translation(
-                        item.at.position.x,
-                        item.at.position.y,
-                    ).rotate_self(Angle.deg_to_rad(item.at.rotation));
-                    this.gfx.state.push();
-                    this.gfx.state.multiply(matrix);
-                    try {
-                        // getChildren deliberately excludes reference/value
-                        // text (including KiCad 8 property text), while
-                        // retaining pads, footprint graphics, and zones.
-                        for (const child of item.getChildren()) {
-                            this.paint_item(layer, child);
-                        }
-                    } finally {
-                        this.gfx.state.pop();
-                    }
+                    paint_footprint(item);
+                } else if (owner instanceof board_items.Footprint) {
+                    this.gfx.start_bbox();
+                    this.#paint_in_place(layer, owner, [item]);
+                    if (!this.gfx.end_bbox(item).valid) paint_footprint(owner);
                 } else {
                     this.paint_item(layer, item);
                 }
@@ -895,7 +891,7 @@ export class BoardPainter extends DocumentPainter {
                 for (const pad of fp.pads) {
                     if (!pad.net || !nets.has(pad.net.number)) continue;
                     if (!any_copper_visible(pad.layers)) continue;
-                    this.#paint_pad_in_place(layer, fp, pad);
+                    this.#paint_in_place(layer, fp, [pad]);
                     const box = pad.bbox;
                     if (box?.valid) boxes.push(box);
                 }
@@ -912,11 +908,22 @@ export class BoardPainter extends DocumentPainter {
         return true;
     }
 
-    /** Pads are painted in footprint space; apply the footprint transform. */
-    #paint_pad_in_place(
+    /**
+     * A layer lists an item of a footprint by itself where a comparison retains
+     * it from the older revision.
+     */
+    protected override paint_listed(layer: ViewLayer, item: object) {
+        const owner = "parent" in item ? item.parent : undefined;
+        if (owner instanceof board_items.Footprint)
+            this.#paint_in_place(layer, owner, [item]);
+        else this.paint_item(layer, item);
+    }
+
+    /** A footprint's items are painted in its space; apply its transform. */
+    #paint_in_place(
         layer: ViewLayer,
         fp: board_items.Footprint,
-        pad: board_items.Pad,
+        items: readonly object[],
     ) {
         const matrix = Matrix3.translation(
             fp.at.position.x,
@@ -925,7 +932,7 @@ export class BoardPainter extends DocumentPainter {
         this.gfx.state.push();
         this.gfx.state.multiply(matrix);
         try {
-            this.paint_item(layer, pad);
+            for (const item of items) this.paint_item(layer, item);
         } finally {
             this.gfx.state.pop();
         }

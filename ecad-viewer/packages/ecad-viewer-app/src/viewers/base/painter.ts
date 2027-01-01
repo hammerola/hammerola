@@ -24,11 +24,16 @@ const DIFF_COLOR_BYPASS_LAYERS = new Set([
     ":Grid",
     // Keep schematic paper white so muted unchanged geometry stays readable.
     ":DrawingSheet:Background",
-    // Keep board outline authoritative on PCB composite reviews.
-    "Edge.Cuts",
-    "Edge.Cuts.User",
-    "Margin",
 ]);
+
+/** The board's own shape, which reads in its own colour while it is unchanged. */
+const DIFF_OUTLINE_LAYERS = new Set(["Edge.Cuts", "Edge.Cuts.User", "Margin"]);
+
+/**
+ * Layers of fills the rest of an item, its pins and its text, is drawn on, each
+ * with the strength a change colours it at (`ItemPainter.diff_wash`).
+ */
+const DIFF_WASH_LAYERS = new Map([[":Symbol:Background", 0.16]]);
 
 /**
  * Base class for all painters responsible for drawing a view items.
@@ -47,6 +52,14 @@ export abstract class ItemPainter {
     abstract layers_for(item: unknown): string[];
 
     abstract paint(layer: ViewLayer, item: unknown, ...rest: any[]): void;
+
+    /**
+     * The alpha a comparison colours a change at on `layer`, where what is drawn
+     * there is an area other items have to read through.
+     */
+    diff_wash(_layer: ViewLayer): number | undefined {
+        return undefined;
+    }
 
     public get theme(): BaseTheme {
         return this.view_painter.theme;
@@ -154,18 +167,26 @@ export class DocumentPainter {
         log.debug("Painting complete");
     }
 
+    /** The items to paint, `extra_items` so that the document's own cover them. */
     *#items(document: PaintableDocument, extra_items: readonly object[]) {
-        const seen = new Set<unknown>();
-        for (const item of this.items_for(document)) {
-            if (seen.has(item)) continue;
-            seen.add(item);
-            yield item;
-        }
-        for (const item of extra_items) {
-            if (seen.has(item)) continue;
-            seen.add(item);
-            yield item;
-        }
+        const own = [...this.items_for(document)];
+        const extra = extra_items.flatMap((item) => [
+            item,
+            ...this.parts_of(item),
+        ]);
+        yield* new Set<unknown>(
+            this.gfx.later_on_top ? [...extra, ...own] : [...own, ...extra],
+        );
+    }
+
+    /** The items a document lists beside `item` although they are its parts. */
+    protected parts_of(_item: unknown): readonly object[] {
+        return [];
+    }
+
+    /** What `item`, listed by the document on its own, is a part of (`parts_of`). */
+    protected owner_of(_item: unknown): object | undefined {
+        return undefined;
     }
 
     protected items_for(
@@ -179,7 +200,7 @@ export class DocumentPainter {
     }
 
     paint_layer(layer: ViewLayer, time = false) {
-        const bboxes = new Map();
+        layer.bboxes = new Map();
         const t0 = time ? performance.now() : 0;
         let bbox_ms = 0;
 
@@ -190,16 +211,15 @@ export class DocumentPainter {
             this.gfx.start_bbox();
             if (time) bbox_ms += performance.now() - bbox_t0;
 
-            this.paint_item(layer, item);
+            this.paint_listed(layer, item);
 
             const bbox_t1 = time ? performance.now() : 0;
             const bbox = this.gfx.end_bbox(item);
-            bboxes.set(item, bbox);
+            layer.bboxes.set(item, bbox);
             if (time) bbox_ms += performance.now() - bbox_t1;
         }
 
         layer.graphics = this.gfx.end_layer();
-        layer.bboxes = bboxes;
 
         if (!time) return;
         return {
@@ -207,6 +227,16 @@ export class DocumentPainter {
             tessellate_ms: performance.now() - t0,
             bbox_ms,
         };
+    }
+
+    /** Paint an item `layer` lists, in the document's coordinates. */
+    protected paint_listed(layer: ViewLayer, item: unknown) {
+        this.paint_item(layer, item);
+    }
+
+    /** What a comparison says of the item being painted. */
+    get paint_status(): EcadDiffPaintStatus {
+        return this.#paint_status_stack.at(-1) ?? "unchanged";
     }
 
     paint_item(layer: ViewLayer, item: unknown, ...rest: any[]) {
@@ -222,14 +252,21 @@ export class DocumentPainter {
             item && typeof item === "object"
                 ? presentation?.statusByItem.get(item)
                 : undefined;
-        const status = direct_status ?? parent_status ?? "unchanged";
+        const owner = presentation && this.owner_of(item);
+        const owner_status = owner && presentation.statusByItem.get(owner);
+        const status =
+            direct_status ?? parent_status ?? owner_status ?? "unchanged";
         const previous_transform = this.gfx.color_transform;
-        const bypass = DocumentPainter.#bypass_diff_color(layer.name);
+        const bypass =
+            DIFF_COLOR_BYPASS_LAYERS.has(layer.name) ||
+            (status === "unchanged" && DIFF_OUTLINE_LAYERS.has(layer.name));
 
         this.#paint_status_stack.push(status);
         if (presentation?.colorizeChanges && !bypass) {
+            const wash =
+                DIFF_WASH_LAYERS.get(layer.name) ?? painter.diff_wash(layer);
             this.gfx.color_transform = (color) =>
-                apply_diff_color(color, status, this.theme.background);
+                apply_diff_color(color, status, wash);
         }
         try {
             painter.paint(layer, item, ...rest);
@@ -237,10 +274,6 @@ export class DocumentPainter {
             this.#paint_status_stack.pop();
             this.gfx.color_transform = previous_transform;
         }
-    }
-
-    static #bypass_diff_color(layer_name: string): boolean {
-        return DIFF_COLOR_BYPASS_LAYERS.has(layer_name);
     }
 
     painter_for(item: any): ItemPainter | undefined {

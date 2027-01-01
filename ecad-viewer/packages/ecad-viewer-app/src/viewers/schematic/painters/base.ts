@@ -32,11 +32,45 @@ export abstract class BaseSchematicPainter extends DocumentPainter {
         return this.current_instance_context ?? this.instance_context;
     }
 
-    context_for_symbol(symbol: schematic_items.SchematicSymbol) {
+    /**
+     * The sheet instance `item` is read in: in a comparison, its own
+     * revision's, the reference's for a removed item.
+     */
+    context_for(item: { parent?: unknown }) {
         return (
-            this.diff_presentation?.schematicContexts?.get(symbol.parent) ??
-            this.instance_context
+            this.diff_presentation?.schematicContexts?.get(
+                item.parent as object,
+            ) ?? this.instance_context
         );
+    }
+
+    /** A symbol's pins and a sheet symbol's entries, as `KicadSch.items` lists them. */
+    protected override parts_of(item: unknown): readonly object[] {
+        if (item instanceof schematic_items.SchematicSymbol)
+            return this.context_for(item)?.unit_pins(item) ?? item.unit_pins;
+        if (item instanceof schematic_items.SchematicSheet)
+            return item.hierarchicalSheetPins;
+        return [];
+    }
+
+    protected override owner_of(item: unknown): object | undefined {
+        if (item instanceof schematic_items.PinInstance) return item.parent;
+        if (item instanceof schematic_items.HierarchicalSheetPin)
+            return item.sheet;
+        return undefined;
+    }
+
+    /** Paint `item` with its own sheet instance as the active one. */
+    override paint_item(layer: ViewLayer, item: unknown, ...rest: any[]) {
+        const outer = this.current_instance_context;
+        this.current_instance_context ??= this.context_for(
+            (this.owner_of(item) ?? item) as { parent?: unknown },
+        );
+        try {
+            super.paint_item(layer, item, ...rest);
+        } finally {
+            this.current_instance_context = outer;
+        }
     }
 }
 

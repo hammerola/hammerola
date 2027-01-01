@@ -20,6 +20,7 @@ import {
     type SchematicInstanceContext,
     type SchematicSymbol,
 } from "../../kicad/schematic";
+import type { EcadDiffPresentation } from "../../viewers/base/diff-presentation";
 import type { SchematicNetMembers } from "../../viewers/schematic/net-highlight";
 import { render_schematic_into } from "../../viewers/schematic/schematic-view";
 import { SchematicViewer } from "../../viewers/schematic/viewer";
@@ -38,6 +39,8 @@ export interface SchematicInsetPage {
     name: string;
     document: KicadSch;
     context: SchematicInstanceContext | undefined;
+    /** How its items are coloured, on the plane of a comparison. */
+    diff?: EcadDiffPresentation;
 }
 
 export interface SchematicInsetHost {
@@ -84,6 +87,10 @@ export interface SchematicPageView {
     item_bbox(uuid: string): BBox | undefined;
     /** The box `item` is painted in on this page, as picking finds it. */
     item_box(item: unknown): BBox | undefined;
+    /** The boxes `item` is painted in on this page, one per layer it shows on. */
+    item_boxes(item: unknown): BBox[];
+    /** Paint the page coloured by `diff`; false when it already is. */
+    show_diff(diff: EcadDiffPresentation): boolean;
     /** Every item painted on this page with its box, once per layer it is on. */
     painted(): Iterable<[unknown, BBox]>;
     render(canvas: HTMLCanvasElement, camera: InsetCamera): void;
@@ -215,6 +222,13 @@ export class SchematicInsetProvider implements InsetProvider {
                 scene.viewer.layers.query_item_bboxes(item).next().value as
                     | BBox
                     | undefined,
+            item_boxes: (item) =>
+                [...scene.viewer.layers.query_item_bboxes(item)].filter(
+                    (box) => box.valid,
+                ),
+            show_diff: (diff) =>
+                scene.viewer.diff_presentation?.signature !== diff.signature &&
+                scene.viewer.set_diff_presentation(diff),
             painted: function* () {
                 for (const layer of scene.viewer.layers?.in_order() ?? [])
                     yield* layer.bboxes;
@@ -356,6 +370,7 @@ export class SchematicInsetProvider implements InsetProvider {
                 // Before the load, which paints the frame with the sheet.
                 const sheet = this.host.drawing_sheet_for?.(page);
                 if (sheet) viewer.set_drawing_sheet(sheet);
+                if (page.diff) viewer.set_diff_presentation(page.diff);
                 await viewer.load(page.document);
                 if (this.#nets.length) viewer.set_highlighted_nets(this.#nets);
             })();

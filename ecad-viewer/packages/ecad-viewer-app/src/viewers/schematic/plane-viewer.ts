@@ -25,6 +25,11 @@
     cross-probe to a sheet whose scene is not built yet waits for it; any
     camera move, a click the plane takes (`on_click`, `select_at`) and
     `clear_selection` drop the wait.
+
+    A comparison of two revisions (`plane-comparison.ts`) puts one of its
+    views on the plane in place of the project's sheets (`show_compared`).
+    The views seen stay built until the next load, so a switch back to one
+    only swaps the scenes drawn; the camera stays over any switch.
 */
 
 import { glide_camera } from "../../base/camera-glide";
@@ -37,6 +42,7 @@ import {
     SchematicSymbol,
     item_hyperlink,
 } from "../../kicad/schematic";
+import type { EcadComparisonPresentation } from "../../ecad-viewer/document-comparison";
 import {
     SchematicInsetProvider,
     type SchematicInsetHost,
@@ -68,6 +74,12 @@ import {
     select_modifiers,
 } from "../base/events";
 import { isEcadPerfLogEnabled } from "../../kicanvas/perf_log";
+import {
+    build_diff_focus_presentation,
+    diff_items,
+    type EcadDiffMark,
+    type EcadDiffPresentation,
+} from "../base/diff-presentation";
 import { ViewLayerSet } from "../base/view-layers";
 import { Viewer, ViewerType, type ViewerInteraction } from "../base/viewer";
 import { count_frame, type FrameMeter } from "./frame-meter";
@@ -83,10 +95,13 @@ import {
     zoom_floor,
     type PlaneSlot,
 } from "./plane";
+import type { PlaneComparison } from "./plane-comparison";
 import { apply_schematic_render_defaults } from "./render-state";
 
 /** A sheet instance on the plane, and its scene once built. */
 export interface PlaneSheet extends PlaneSlot<NetInstancePage> {
+    /** How its items are coloured, in a comparison. */
+    diff?: EcadDiffPresentation;
     view: SchematicPageView | null;
     /** Why its scene was not built; null while building and once built. */
     error: string | null;
@@ -96,6 +111,17 @@ export interface PlaneSheet extends PlaneSlot<NetInstancePage> {
 export interface PlaneSource {
     pages: readonly NetInstancePage[];
     host: SchematicInsetHost;
+}
+
+/** The sheets of one load, or of one view of a comparison, with their scenes. */
+interface PlaneStage {
+    pages: readonly NetInstancePage[];
+    sheets: PlaneSheet[];
+    provider: SchematicInsetProvider;
+    /** Settles once every scene is built; unset before they are asked for. */
+    built?: Promise<void>;
+    /** Off the plane for good: its scenes are disposed, no more are built. */
+    dropped: boolean;
 }
 
 /** What a point on the plane is on. */
@@ -116,15 +142,22 @@ const ITEM_MARGIN = 20;
 const overlaps = (a: BBox, b: BBox) =>
     a.x < b.x2 && a.x2 > b.x && a.y < b.y2 && a.y2 > b.y;
 
+/** `box` of `sheet`'s own coordinates on the plane. */
+const on_plane = ({ offset }: PlaneSheet, box: BBox) =>
+    new BBox(box.x + offset.x, box.y + offset.y, box.w, box.h);
+
 export class PlaneViewer extends Viewer {
     override type: ViewerType = ViewerType.SCHEMATIC;
 
-    #pages: NetInstancePage[] = [];
-    #sheets: PlaneSheet[] = [];
-    #provider: SchematicInsetProvider | null = null;
-    #unsubscribe: (() => void) | null = null;
-    /** The load the scenes being built belong to. */
+    /** What is on the plane. */
+    #stage: PlaneStage | null = null;
+    /** Every stage held: the one on the plane and a comparison's views seen. */
+    #stages = new Map<"project" | EcadComparisonPresentation, PlaneStage>();
+    /** The comparison whose views the stages are; null on a project's own sheets. */
+    #comparison: PlaneComparison | null = null;
+    /** The latest load or switch of view. */
     #ticket = 0;
+    #paint_count = 0;
     #nets: readonly SchematicNetMembers[] = [];
     #chains = new Chains();
     #tokens: Tokens | null = null;
@@ -164,10 +197,7 @@ export class PlaneViewer extends Viewer {
     override dispose() {
         this.#ticket++;
         this.#pending = null;
-        this.#unsubscribe?.();
-        this.#unsubscribe = null;
-        this.#provider?.dispose();
-        this.#provider = null;
+        this.#drop_stages();
         super.dispose();
     }
 
@@ -181,16 +211,26 @@ export class PlaneViewer extends Viewer {
 
     /** The sheet instances in the plane's order, with their places. */
     get sheets(): readonly PlaneSheet[] {
-        return this.#sheets;
+        return this.#stage?.sheets ?? [];
     }
 
     /** The sheet instances as the element gave them (for nets). */
     get pages(): readonly NetInstancePage[] {
-        return this.#pages;
+        return this.#stage?.pages ?? [];
     }
 
     sheet(key: string): PlaneSheet | undefined {
-        return this.#sheets.find((sheet) => sheet.page.key === key);
+        return this.sheets.find((sheet) => sheet.page.key === key);
+    }
+
+    /** Sheets painted so far; for benchmarks, as a `DocumentViewer`'s. */
+    get paint_count(): number {
+        return this.#paint_count;
+    }
+
+    /** Stages held; for benchmarks, as a `DocumentViewer`'s. */
+    get presentation_cache_size(): number {
+        return this.#stages.size;
     }
 
     /**
@@ -202,13 +242,14 @@ export class PlaneViewer extends Viewer {
         await this.setup_finished;
         if (this.disposables.isDisposed) return;
         const { pages, host } = source;
+        const shown = this.pages;
         const same =
-            this.#provider !== null &&
-            pages.length === this.#pages.length &&
+            this.#stages.has("project") &&
+            pages.length === shown.length &&
             pages.every(
                 (page, i) =>
-                    page.key === this.#pages[i]!.key &&
-                    page.document === this.#pages[i]!.document,
+                    page.key === shown[i]!.key &&
+                    page.document === shown[i]!.document,
             );
         if (same) {
             this.draw();
@@ -216,25 +257,64 @@ export class PlaneViewer extends Viewer {
         }
 
         const ticket = ++this.#ticket;
-        this.#unsubscribe?.();
-        this.#provider?.dispose();
-        this.#chains.clear();
-        this.#selected = null;
-        this.#hover = null;
-        this.#probe = null;
-        this.#pending = null;
-        this.#pages = [...pages];
-        this.#sheets = plane_slots(pages).map((slot) => ({
+        this.#drop_stages();
+        const stage = this.#hold("project", pages, plane_slots(pages), host);
+        this.#enter(stage);
+        if (await this.#settle(ticket)) stage.built = this.#build(stage);
+    }
+
+    /**
+     * Show the view `mode` of `comparison`, built in place of what is on the
+     * plane when it is the comparison's first, else once it is built. The
+     * camera is fitted to the first and stays for the others. Resolves with
+     * every scene built.
+     */
+    async show_compared(
+        comparison: PlaneComparison,
+        mode: EcadComparisonPresentation,
+        host: SchematicInsetHost,
+    ) {
+        await this.setup_finished;
+        if (this.disposables.isDisposed) return;
+        const ticket = ++this.#ticket;
+        const first = this.#comparison !== comparison;
+        if (first) {
+            this.#drop_stages();
+            this.#comparison = comparison;
+        }
+        const slots = comparison.views[mode];
+        const pages = slots.map((slot) => slot.page);
+        const stage =
+            this.#stages.get(mode) ?? this.#hold(mode, pages, slots, host);
+        if (first) {
+            this.#enter(stage);
+            if (!(await this.#settle(ticket))) return;
+        }
+        await (stage.built ??= this.#build(stage));
+        if (!first && ticket === this.#ticket) this.#enter(stage);
+    }
+
+    /** Hold a stage of `slots` under `name`, no scene of it built yet. */
+    #hold(
+        name: "project" | EcadComparisonPresentation,
+        pages: readonly NetInstancePage[],
+        slots: readonly (PlaneSlot<NetInstancePage> & {
+            diff?: EcadDiffPresentation;
+        })[],
+        host: SchematicInsetHost,
+    ): PlaneStage {
+        const sheets: PlaneSheet[] = slots.map((slot) => ({
             ...slot,
             view: null,
             error: null,
         }));
-        const scene_pages: SchematicInsetPage[] = this.#sheets.map(
-            ({ page }) => ({
+        const scene_pages: SchematicInsetPage[] = sheets.map(
+            ({ page, diff }) => ({
                 key: page.key,
                 name: page.name,
                 document: page.document,
                 context: page.context,
+                diff,
             }),
         );
         const provider = new SchematicInsetProvider(
@@ -243,55 +323,127 @@ export class PlaneViewer extends Viewer {
             true,
         );
         provider.set_highlighted_nets(this.#nets);
-        this.#unsubscribe = provider.subscribe(() => this.draw());
-        this.#provider = provider;
-        this.#tokens = read_tokens(this.canvas);
+        provider.subscribe(() => this.draw());
+        const stage: PlaneStage = {
+            pages: [...pages],
+            sheets,
+            provider,
+            dropped: false,
+        };
+        this.#stages.set(name, stage);
+        return stage;
+    }
 
+    #drop_stages() {
+        for (const stage of this.#stages.values()) {
+            stage.dropped = true;
+            stage.provider.dispose();
+        }
+        this.#stages.clear();
+        this.#stage = null;
+        this.#comparison = null;
+    }
+
+    /** Put `stage` on the plane. What was picked or traced was on the sheets before it. */
+    #enter(stage: PlaneStage) {
+        this.#stage = stage;
+        this.#chains.clear();
+        this.#selected = null;
+        this.#hover = null;
+        this.#probe = null;
+        this.#pending = null;
+        this.#tokens = read_tokens(this.canvas);
+        this.mark_diff(null);
+    }
+
+    /**
+     * Take the canvas's size in and fit the camera to what is on the plane.
+     * False when another load or switch came meanwhile.
+     */
+    async #settle(ticket: number) {
         this.renderer.update_canvas_size();
         this.viewport.sync_from_canvas();
         await this.viewport.ready;
-        if (ticket !== this.#ticket || this.disposables.isDisposed) return;
+        if (ticket !== this.#ticket || this.disposables.isDisposed)
+            return false;
         this.renderer.update_canvas_size();
         this.viewport.sync_from_canvas();
         this.zoom_fit_top_item();
         this.resolve_loaded(true);
-        void this.#build(ticket, provider);
+        return true;
     }
 
     /** Build the scenes in the plane's order, a task apart, so each shows as it is ready. */
-    async #build(ticket: number, provider: SchematicInsetProvider) {
-        for (const sheet of this.#sheets) {
+    async #build(stage: PlaneStage) {
+        for (const sheet of stage.sheets) {
             await new Promise((resolve) => window.setTimeout(resolve, 0));
-            if (ticket !== this.#ticket) return;
+            if (stage.dropped) return;
             try {
-                const view = await provider.page_view(sheet.page.key);
-                if (ticket !== this.#ticket) {
+                const view = await stage.provider.page_view(sheet.page.key);
+                if (stage.dropped) {
                     view?.release();
                     return;
                 }
                 if (view) sheet.view = view;
                 else sheet.error = "the sheet has no scene";
             } catch (error) {
-                if (ticket !== this.#ticket) return;
+                if (stage.dropped) return;
                 sheet.error =
                     error instanceof Error ? error.message : String(error);
             }
+            this.#paint_count += 1;
             if (sheet.error)
                 console.warn(
                     `Schematic plane: sheet ${sheet.page.key} failed to draw: ${sheet.error}`,
                 );
+            if (stage !== this.#stage) continue;
             if (this.#pending?.key === sheet.page.key) this.#pending.run();
             this.draw();
         }
     }
 
+    /**
+     * The boxes each item of the change `mark` is painted in, on the first
+     * sheet that has it; none when no sheet does.
+     */
+    diff_boxes(mark: Omit<EcadDiffMark, "category">): BBox[][] {
+        for (const sheet of this.sheets) {
+            const { diff, view } = sheet;
+            const items = diff && view ? diff_items(diff, mark) : [];
+            if (items.length)
+                return items.map((item) =>
+                    view!
+                        .item_boxes(item)
+                        .map((box) => on_plane(sheet, box)),
+                );
+        }
+        return [];
+    }
+
+    /**
+     * Leave only `marks` coloured on the compared sheets, as a board leaves
+     * the change under review; null colours every change again. A sheet with
+     * none is muted either way.
+     */
+    mark_diff(marks: readonly EcadDiffMark[] | null) {
+        for (const { diff, view } of this.sheets) {
+            if (!view || !diff?.statusByItem.size) continue;
+            const painted = view.show_diff(
+                marks ? build_diff_focus_presentation(diff, marks) : diff,
+            );
+            if (painted) this.#paint_count += 1;
+        }
+        this.draw();
+    }
+
     /** Paint every scene again (the project's settings changed). */
     override paint() {
-        this.#provider?.repaint();
+        for (const { provider } of this.#stages.values()) provider.repaint();
     }
 
     set_variant(name: string | null) {
-        this.#provider?.set_variant(name);
+        for (const { provider } of this.#stages.values())
+            provider.set_variant(name);
     }
 
     get highlighted_nets(): readonly SchematicNetMembers[] {
@@ -301,7 +453,8 @@ export class PlaneViewer extends Viewer {
     /** The nets drawn over the schematic: every sheet's scene draws them. */
     set_highlighted_nets(nets: readonly SchematicNetMembers[]) {
         this.#nets = nets;
-        this.#provider?.set_highlighted_nets(nets);
+        for (const { provider } of this.#stages.values())
+            provider.set_highlighted_nets(nets);
     }
 
     // --- Chains ----------------------------------------------------------
@@ -312,8 +465,8 @@ export class PlaneViewer extends Viewer {
      * camera stays. False when nothing changed.
      */
     toggle_chain(page: string, uuid: string): boolean {
-        const from = net_instance_at(this.#pages, page, uuid);
-        if (!from || !this.#chains.toggle(this.#pages, from)) return false;
+        const from = net_instance_at(this.pages, page, uuid);
+        if (!from || !this.#chains.toggle(this.pages, from)) return false;
         this.draw();
         return true;
     }
@@ -340,7 +493,7 @@ export class PlaneViewer extends Viewer {
     /** Fit: the whole plane. */
     override zoom_fit_top_item() {
         this.#pending = null;
-        const box = plane_box(this.#sheets);
+        const box = plane_box(this.sheets);
         if (!box || !this.#fit(box)) return;
         this.#update_floor();
         this.notify_viewport_change();
@@ -348,7 +501,7 @@ export class PlaneViewer extends Viewer {
     }
 
     override get fit_zoom(): number {
-        const box = plane_box(this.#sheets);
+        const box = plane_box(this.sheets);
         const camera = this.viewport?.camera;
         if (!box || !camera) return super.fit_zoom;
         const zoom = fit_zoom(box, camera.fit_viewport_size, TITLE_SPACE);
@@ -453,15 +606,19 @@ export class PlaneViewer extends Viewer {
                 () => this.draw(),
                 () => this.notify_viewport_change(),
             );
-        } else if (camera) {
-            camera.bbox = new BBox(
-                box.x + sheet.offset.x,
-                box.y + sheet.offset.y,
-                box.w,
-                box.h,
-            ).grow(ITEM_MARGIN);
-            this.notify_viewport_change();
+        } else {
+            this.show_box(on_plane(sheet, box));
         }
+        this.draw();
+    }
+
+    /** The camera on `box` of the plane, with room around it as around an item. */
+    show_box(box: BBox) {
+        const camera = this.viewport?.camera;
+        if (!camera) return;
+        this.#pending = null;
+        camera.bbox = box.grow(ITEM_MARGIN);
+        this.notify_viewport_change();
         this.draw();
     }
 
@@ -540,7 +697,7 @@ export class PlaneViewer extends Viewer {
 
     /** The sheet under the plane point `pos`, and what on it is there. */
     #hit(pos: Vec2): PlaneHit | null {
-        const sheet = slot_at(this.#sheets, pos);
+        const sheet = slot_at(this.sheets, pos);
         if (!sheet) return null;
         const local = pos.sub(sheet.offset);
         const found = sheet.view?.item_at(local) ?? {
@@ -711,7 +868,7 @@ export class PlaneViewer extends Viewer {
                 (it) => it.sheetfile && it.bbox.contains_point(hit.local),
             );
             if (symbol) {
-                const child = this.#sheets.find(
+                const child = this.sheets.find(
                     (sheet) =>
                         sheet.page.parent_key === hit.sheet.page.key &&
                         sheet.page.sheet_uuid === symbol.uuid,
@@ -805,7 +962,7 @@ export class PlaneViewer extends Viewer {
         const dpr = window.devicePixelRatio || 1;
         const view = camera.bbox;
         const above = TITLE_SPACE / zoom;
-        const shown = this.#sheets.filter((sheet) => {
+        const shown = this.sheets.filter((sheet) => {
             const paper = slot_rect(sheet);
             const cell = new BBox(
                 paper.x,

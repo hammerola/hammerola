@@ -675,6 +675,19 @@ export const DIFF_COLOURS = Object.freeze({
   removed: '#d1495b',
 });
 
+/**
+ * The same for a schematic or a board, which the KiCad viewer colours: its
+ * `DIFF_STATUS_COLORS`, and ui/tests/kicadcompare.test.js holds the two equal.
+ * What is unchanged it draws in a faint grey of each layer's own, which this
+ * one stands for.
+ */
+export const KICAD_DIFF_COLOURS = Object.freeze({
+  added: '#2a9d5c',
+  removed: '#d1495b',
+  changed: '#e08a00',
+  unchanged: '#a6a6a6',
+});
+
 // The two job states that end a wait, and `building`, from which the Files
 // window counts a commit's build time. Spelled as the hub spells them
 // (`src/jobs.py`); `queued` is not named here because nothing on this side has

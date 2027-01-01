@@ -985,10 +985,9 @@ describe('the affected parts list', () => {
     // There is no industry convention for added and removed, so the legend is
     // mandatory — and it is worthless unless its swatches are the colours
     // actually on the model.
-    const v = comparing().computed()
-    expect(v.legendAddedStyle).toContain(DIFF_COLOURS.added)
-    expect(v.legendRemovedStyle).toContain(DIFF_COLOURS.removed)
-    expect(v.legendNeutralStyle).toContain(DIFF_COLOURS.neutral)
+    const legend = comparing().computed().cmpLegend.map(([colour, words]) => [colour, words.split(' ')[0]])
+    expect(legend).toEqual([
+      [DIFF_COLOURS.added, 'added'], [DIFF_COLOURS.removed, 'removed'], [DIFF_COLOURS.neutral, 'unchanged']])
   })
 })
 

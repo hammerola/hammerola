@@ -100,6 +100,12 @@ export abstract class DocumentViewer<
 
     protected abstract create_painter(): PainterT;
     protected abstract create_layer_set(): ViewLayerSetT;
+
+    /** Put a scene's layers in the place of those on screen. */
+    protected show_layers(layers: ViewLayerSetT): void {
+        this.layers = layers;
+    }
+
     /** Additional immutable identity for document scenes (for example, sheet instance). */
     protected get scene_cache_context(): unknown {
         return null;
@@ -218,7 +224,7 @@ export abstract class DocumentViewer<
         this.document = src;
         this.#diff_presentation = presentation;
         this.#active_scene_context = this.scene_cache_context;
-        this.layers = cached.layers;
+        this.show_layers(cached.layers);
         this.painter = cached.painter;
         this.grid = cached.grid;
         if (this.drawing_sheet) {
@@ -372,17 +378,18 @@ export abstract class DocumentViewer<
             .get(this.document)
             ?.get(this.scene_cache_context)
             ?.get(this.#diff_presentation);
+        const previous = this.layers;
+        this.show_layers(this.disposables.add(this.create_layer_set()));
         if (
             !this.#presentation_cache_enabled ||
-            cached_current?.layers === this.layers
+            cached_current?.layers === previous
         ) {
-            this.disposables.disposeAndRemove(this.layers);
+            this.disposables.disposeAndRemove(previous);
             this.#presentation_scene_cache
                 .get(this.document)
                 ?.get(this.scene_cache_context)
                 ?.delete(this.#diff_presentation);
         }
-        this.layers = this.disposables.add(this.create_layer_set());
 
         // Paint the board
         this.painter = this.create_painter();
@@ -392,17 +399,20 @@ export abstract class DocumentViewer<
             this.#diff_presentation?.referenceItems ?? [],
         );
 
-        // Paint the drawing sheet
+        // Paint the drawing sheet, in a comparison muted as all that is unchanged
         if (
             this.show_drawing_sheet &&
             !this.document.is_converted_from_ad &&
             !is_showing_design_block()
-        )
-            new DrawingSheetPainter(
+        ) {
+            const sheet_painter = new DrawingSheetPainter(
                 this.renderer,
                 this.layers,
                 this.theme,
-            ).paint(this.drawing_sheet);
+            );
+            sheet_painter.diff_presentation = this.#diff_presentation;
+            sheet_painter.paint(this.drawing_sheet);
+        }
 
         // The overlay scenes go into the new layers only now: the document's
         // painter paints every layer the set yields in display order

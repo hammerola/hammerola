@@ -40,6 +40,9 @@ export class WebGL2Renderer extends Renderer {
     ): void {
         throw new Error("Method not implemented.");
     }
+    /** A layer is of one depth: the first item at a pixel keeps it. */
+    override readonly later_on_top = false;
+
     /** Graphics layers */
     #layers: WebGL2RenderLayer[] = [];
 
