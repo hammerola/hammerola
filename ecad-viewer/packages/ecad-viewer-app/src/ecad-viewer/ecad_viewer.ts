@@ -38,6 +38,7 @@ import { KCBoardAppElement } from "../kicanvas/elements/kc-board/app";
 import { KCSchematicAppElement } from "../kicanvas/elements/kc-schematic/app";
 import { BomApp } from "../kicanvas/elements/bom/app";
 import { KicadPCB, KicadSch } from "../kicad";
+import { Footprint } from "../kicad/board";
 import type { ItemsGroupedByFpValueDNP } from "../kicad/ItemsGroupedByFpValueDNP";
 
 import { area_items, type AreaDocument } from "./area-items";
@@ -95,7 +96,8 @@ import {
     EcadDocumentComparisonFrameEvent,
     EcadDocumentComparisonReadyEvent,
     EcadTransitionTraceEvent,
-    prepareComparisonDocument,
+    prepareComparisonDocuments,
+    type EcadComparisonPresentation,
     type EcadDocumentComparisonPreparation,
     type EcadDocumentComparisonRequest,
     type EcadDocumentComparisonSelection,
@@ -104,20 +106,27 @@ import {
     type EcadPreparedDiffTarget,
     type EcadTransitionTraceDetail,
 } from "./document-comparison";
+import type {
+    EcadDocumentDiffIndex,
+    KiCadDocumentDiff,
+} from "./document-diff";
 import {
     build_diff_focus_presentation,
     build_diff_presentation,
     build_diff_side_presentation,
     diff_context_primitives,
+    diff_items,
+    DIFF_STATUS_COLORS,
 } from "../viewers/base/diff-presentation";
 import { merge_bounds_resolution } from "../viewers/base/diff-presentation";
 import type {
     EcadDiffBoundsResolution,
+    EcadDiffMark,
     EcadDiffPresentation,
     EcadDiffResolutionDiagnostic,
+    EcadDiffResolutionSummary,
 } from "../viewers/base/diff-presentation";
 import type { PaintableDocument } from "../viewers/base/painter";
-import type { DocumentViewer } from "../viewers/base/document-viewer";
 import { ecadPerfLog } from "../kicanvas/perf_log";
 
 export type {
@@ -146,6 +155,7 @@ export type {
 } from "./comment-overlay";
 export { EcadCommentOverlayClickEvent } from "./comment-overlay";
 export type {
+    EcadComparisonPresentation,
     EcadDocumentComparisonPreparation,
     EcadDocumentComparisonRequest,
     EcadDocumentComparisonSelection,
@@ -159,7 +169,7 @@ export {
     EcadDocumentComparisonReadyEvent,
     EcadTransitionTraceEvent,
     buildDocumentComparisonTargets,
-    prepareComparisonDocument,
+    prepareComparisonDocuments,
     selectComparisonDocument,
 } from "./document-comparison";
 export type {
@@ -202,13 +212,6 @@ export interface EcadViewportInsets {
     bottom?: number;
 }
 
-const DIFF_STATUS_COLORS = {
-    added: "#2BE481",
-    removed: "#FF4D67",
-    modified: "#FFC928",
-    conflict: "#D76BFF",
-} as const;
-
 /**
  * Object kinds a host can show or hide on the board. The first four are
  * footprint text layers; the label kinds drive the zoom-gated pad-number and
@@ -241,11 +244,6 @@ export interface CameraState {
     zoom: number;
     rotation: number;
 }
-
-export type EcadComparisonPresentation =
-    | "composite"
-    | "reference"
-    | "comparison";
 
 export interface EcadComparisonPresentationResult {
     presentation: EcadComparisonPresentation;
@@ -294,23 +292,51 @@ type EcadDiffScenePair = {
     focus: EcadDiffPresentation;
 };
 
-type EcadComparisonSessionDocument = {
+/** What every switch of view needs of a prepared comparison. */
+type EcadPreparedComparison = {
     preparation: EcadDocumentComparisonPreparation;
+    pendingTargets: ReadonlyMap<string, EcadPendingDiffTarget>;
+    /** How the changes met the parsed items, before anything is painted. */
+    identity: {
+        diagnostics: readonly EcadDiffResolutionDiagnostic[];
+        resolution: EcadDiffResolutionSummary;
+    };
+};
+
+type EcadBoardComparison = EcadPreparedComparison & {
     presentation: EcadDiffPresentation;
     focusPresentation: EcadDiffPresentation;
     /** Single-revision scenes for the Side by Side and Old/New panes. */
     sideScenes: Record<"reference" | "comparison", EcadDiffScenePair>;
     referenceDocument: PaintableDocument & { filename: string };
     comparisonDocument: PaintableDocument & { filename: string };
-    pendingTargets: ReadonlyMap<string, EcadPendingDiffTarget>;
 };
+
+type EcadSchematicComparison = EcadPreparedComparison & {
+    plane: PlaneComparison;
+};
+
+/** A comparison built and on screen, its targets not measured yet. */
+type EcadComparedDocument<T extends EcadPreparedComparison> = {
+    comparison: Omit<T, "preparation" | "pendingTargets">;
+    locate: EcadDiffLocator;
+    missingReference: boolean;
+    missingComparison: boolean;
+};
+
+/** Where a change is in the scene on screen: each item's boxes and its line. */
+type EcadDiffLocator = (
+    mark: Omit<EcadDiffMark, "category">,
+) => Array<{ boxes: BBox[]; line: Array<[number, number]> | null }>;
 
 type EcadComparisonSessionState = {
     owner: ECadViewer;
     request: EcadDocumentComparisonRequest;
     referenceProject: Project;
     comparisonProject: Project;
-    document: EcadComparisonSessionDocument;
+    document: EcadBoardComparison | EcadSchematicComparison;
+    /** The switch of view under way; the next one waits for it. */
+    switching: Promise<unknown>;
     preparations: Map<ECadViewer, EcadDocumentComparisonPreparation>;
     preparedPresentations: Map<
         ECadViewer,
@@ -320,6 +346,17 @@ type EcadComparisonSessionState = {
     disposed: boolean;
     metrics: EcadComparisonSessionMetrics;
 };
+
+/**
+ * What a comparison is cached by: a board's file, and one key for the
+ * schematic, all of which is compared at once.
+ */
+function comparison_cache_key(
+    context: "SCH" | "PCB",
+    documents: readonly KiCadDocumentDiff[],
+): string {
+    return context === "SCH" ? "SCH" : documents[0]!.path;
+}
 
 function comparison_heap_bytes(): number | undefined {
     const memory = (
@@ -388,6 +425,10 @@ import type { LayerSet } from "../viewers/board/layers";
 import { MeasureTool, type MeasureState } from "../viewers/board/measure-tool";
 import type { MeasureUnits } from "../viewers/board/measure";
 import type { PlaneViewer } from "../viewers/schematic/plane-viewer";
+import {
+    compare_planes,
+    type PlaneComparison,
+} from "../viewers/schematic/plane-comparison";
 import {
     area_on_sheet,
     first_slot,
@@ -579,9 +620,10 @@ export class ECadViewer extends KCUIElement implements InputContainer {
         reference: string;
         comparison: string;
     } | null = null;
+    /** By `comparison_cache_key`. */
     #document_comparison_cache = new Map<
         string,
-        EcadComparisonSessionDocument
+        EcadBoardComparison | EcadSchematicComparison
     >();
     #document_comparison_request_id = 0;
     #document_comparison_load_generation = 0;
@@ -606,7 +648,6 @@ export class ECadViewer extends KCUIElement implements InputContainer {
     static readonly #DIFF_EMPHASIS_DASH_SPEED = 36;
     #selected_document_diff: EcadDocumentComparisonSelection | null = null;
     #preview_document_diff: EcadDocumentComparisonSelection | null = null;
-    #base_diff_layer_visibility: Map<string, boolean> | null = null;
     /**
      * Which retained scene pair is installed in *this* viewport. A session
      * spreads one comparison over several viewports, each showing a different
@@ -930,6 +971,7 @@ export class ECadViewer extends KCUIElement implements InputContainer {
      * Parse both immutable revisions concurrently, retain the comparison
      * document as the only normal scene, inject removed native reference
      * objects, and install the fixed KiCad-style A/R/M paint presentation.
+     * A schematic is compared whole: every sheet of its plane is coloured.
      */
     public async loadDocumentComparison(
         request: EcadDocumentComparisonRequest,
@@ -941,9 +983,6 @@ export class ECadViewer extends KCUIElement implements InputContainer {
             requestedPage: request.documentPath ?? null,
             detail: {
                 comparisonKey: request.comparisonKey,
-                activeSheetPath: request.activeSheetPath ?? null,
-                referenceSheetPath: request.referenceSheetPath ?? null,
-                comparisonSheetPath: request.comparisonSheetPath ?? null,
                 referenceRevision: request.reference.revisionKey,
                 comparisonRevision: request.comparison.revisionKey,
             },
@@ -970,7 +1009,7 @@ export class ECadViewer extends KCUIElement implements InputContainer {
                 generation: load_generation,
                 requestedPage: request.documentPath ?? null,
                 detail: {
-                    documentPath: result.document.path,
+                    documentPaths: result.documents.map(({ path }) => path),
                     context: result.context,
                     missingReference: result.missingReference,
                     missingComparison: result.missingComparison,
@@ -987,9 +1026,6 @@ export class ECadViewer extends KCUIElement implements InputContainer {
                 generation: load_generation,
                 requestedPage: request.documentPath ?? null,
                 detail: {
-                    activeSheetPath: request.activeSheetPath ?? null,
-                    referenceSheetPath: request.referenceSheetPath ?? null,
-                    comparisonSheetPath: request.comparisonSheetPath ?? null,
                     error:
                         error instanceof Error
                             ? { name: error.name, message: error.message }
@@ -1012,13 +1048,13 @@ export class ECadViewer extends KCUIElement implements InputContainer {
     ): Promise<EcadComparisonSession> {
         const parser_before = getParserPerfSnapshot().parserInvocations;
         const preparation = await this.loadDocumentComparison(request);
-        const document = this.#document_comparison_cache.get(
-            preparation.document.path,
+        const key = comparison_cache_key(
+            preparation.context,
+            preparation.documents,
         );
+        const document = this.#document_comparison_cache.get(key);
         if (!document) {
-            throw new Error(
-                `Prepared comparison cache is missing ${preparation.document.path}`,
-            );
+            throw new Error(`Prepared comparison cache is missing ${key}`);
         }
         const comparison_project = new Project();
         comparison_project.adopt(this.#project);
@@ -1028,6 +1064,7 @@ export class ECadViewer extends KCUIElement implements InputContainer {
             referenceProject: this.#reference_project,
             comparisonProject: comparison_project,
             document,
+            switching: Promise.resolve(),
             preparations: new Map([[this, preparation]]),
             preparedPresentations: new Map([
                 [this, new Map([["composite", preparation]])],
@@ -1050,10 +1087,10 @@ export class ECadViewer extends KCUIElement implements InputContainer {
             },
         };
         const owner_viewer = this.#safe_board_viewer();
-        owner_viewer?.enable_presentation_cache(
-            new Set([ECadViewer.#DIFF_SELECTION_CHANNEL]),
-        );
-        if (preparation.context === "PCB" && owner_viewer) {
+        if ("presentation" in document && owner_viewer) {
+            owner_viewer.enable_presentation_cache(
+                new Set([ECadViewer.#DIFF_SELECTION_CHANNEL]),
+            );
             // Build the monochrome focus scene once while preparing the
             // comparison. Selection then swaps retained display lists and
             // replays only the chosen native geometry.
@@ -1072,12 +1109,19 @@ export class ECadViewer extends KCUIElement implements InputContainer {
             get preparation() {
                 return state.document.preparation;
             },
-            setPresentation: (presentation, viewport = state.owner) =>
-                state.owner.#set_comparison_session_presentation(
-                    state,
-                    viewport,
-                    presentation,
-                ),
+            // One switch at a time: a view asked for while another is still
+            // being painted is the one left on screen.
+            setPresentation: (presentation, viewport = state.owner) => {
+                const result = state.switching.then(() =>
+                    state.owner.#set_comparison_session_presentation(
+                        state,
+                        viewport,
+                        presentation,
+                    ),
+                );
+                state.switching = result.catch(() => undefined);
+                return result;
+            },
             getPreparation: (viewport = state.owner) =>
                 state.preparations.get(viewport) ?? null,
             getMetrics: () => ({
@@ -1203,50 +1247,26 @@ export class ECadViewer extends KCUIElement implements InputContainer {
             viewport !== state.owner,
         );
 
-        const context = state.document.preparation.context;
-        if (viewport.#active_tab !== TabKind.pcb) {
-            await viewport.#switchToTab(TabKind.pcb);
+        const { context } = state.document.preparation;
+        const tab = context === "SCH" ? TabKind.sch : TabKind.pcb;
+        if (viewport.#active_tab !== tab) {
+            await viewport.#switchToTab(tab);
         }
-        const document =
-            presentation_mode === "reference"
-                ? state.document.referenceDocument
-                : state.document.comparisonDocument;
-        const viewer = viewport.#safe_board_viewer();
+        const viewer = viewport.#viewer_for_context(context);
         if (!viewer) {
             throw new Error(`The ${context} comparison viewport is not ready`);
         }
-        viewer.enable_presentation_cache(
-            new Set([ECadViewer.#DIFF_SELECTION_CHANNEL]),
-        );
         const paint_before = viewer.paint_count;
-        // Every pane paints its revision through a diff scene, not plain.
-        // A base pane showing raw full-colour geometry cannot say which of
-        // its objects the review is about; the side scene subdues everything
-        // untouched and leaves the changed objects in their status colour,
-        // reading exactly like Composite.
-        const scenes =
-            presentation_mode === "composite"
-                ? {
-                      scene: state.document.presentation,
-                      focus: state.document.focusPresentation,
-                  }
-                : state.document.sideScenes[presentation_mode];
-        if (context === "PCB") {
-            // Warm the focus twin first so selection is a display-list swap
-            // rather than a repaint, then land on the scene actually shown.
-            await viewer.load_diff_document(document as never, scenes.focus);
-        }
-        await viewer.load_diff_document(document as never, scenes.scene);
-        // Adopting a revision plain-loads it first. That scene is dead for the
-        // life of the comparison — a whole display list per pane retained for a
-        // presentation the pane will never return to.
-        viewer.release_cached_presentation(null);
-        viewport.#active_diff_scenes = scenes;
-        await viewport.#reveal_comparison_shell(
-            document,
-            viewer,
-            /* alreadyPainted */ true,
-        );
+        const locate =
+            "plane" in state.document
+                ? await viewport.#show_compared_plane(
+                      state.document.plane,
+                      presentation_mode,
+                  )
+                : await viewport.#show_compared_board(
+                      state.document,
+                      presentation_mode,
+                  );
 
         const cached_preparation = state.preparedPresentations
             .get(viewport)
@@ -1262,16 +1282,14 @@ export class ECadViewer extends KCUIElement implements InputContainer {
                   // tight native bounds where the object exists here and falls
                   // back to the diff's supplied bbox where it does not.
                   state.document.pendingTargets,
-                  scenes.scene,
-                  viewer,
+                  locate,
               );
         const targets = cached_preparation?.targets ?? hydrated!.targets;
         const side =
             presentation_mode === "composite" ? null : presentation_mode;
-        const identity_diagnostics =
-            state.document.presentation.diagnostics.filter(
-                (diagnostic) => side === null || diagnostic.side === side,
-            );
+        const identity_diagnostics = state.document.identity.diagnostics.filter(
+            (diagnostic) => side === null || diagnostic.side === side,
+        );
         const preparation: EcadDocumentComparisonPreparation =
             cached_preparation ?? {
                 ...state.document.preparation,
@@ -1281,7 +1299,7 @@ export class ECadViewer extends KCUIElement implements InputContainer {
                     ...hydrated!.resolution.diagnostics,
                 ],
                 resolution: merge_bounds_resolution(
-                    state.document.presentation.resolution,
+                    state.document.identity.resolution,
                     hydrated!.resolution,
                 ),
                 sourceCacheHit: true,
@@ -1321,7 +1339,7 @@ export class ECadViewer extends KCUIElement implements InputContainer {
         state.metrics.retainedScenes = [...state.presentations.keys()].reduce(
             (total, retained_viewport) =>
                 total +
-                (retained_viewport.#safe_board_viewer()
+                (retained_viewport.#viewer_for_context(context)
                     ?.presentation_cache_size ?? 0),
             0,
         );
@@ -1342,6 +1360,79 @@ export class ECadViewer extends KCUIElement implements InputContainer {
         return result;
     }
 
+    /** Show one view of a board's comparison, its focus twin painted too. */
+    async #show_compared_board(
+        document: EcadBoardComparison,
+        presentation_mode: EcadComparisonPresentation,
+    ): Promise<EcadDiffLocator> {
+        const viewer = this.#safe_board_viewer()!;
+        const painted =
+            presentation_mode === "reference"
+                ? document.referenceDocument
+                : document.comparisonDocument;
+        viewer.enable_presentation_cache(
+            new Set([ECadViewer.#DIFF_SELECTION_CHANNEL]),
+        );
+        // Every pane paints its revision through a diff scene, not plain.
+        // A base pane showing raw full-colour geometry cannot say which of
+        // its objects the review is about; the side scene subdues everything
+        // untouched and leaves the changed objects in their status colour,
+        // reading exactly like Composite.
+        const scenes =
+            presentation_mode === "composite"
+                ? {
+                      scene: document.presentation,
+                      focus: document.focusPresentation,
+                  }
+                : document.sideScenes[presentation_mode];
+        // Warm the focus twin first so selection is a display-list swap
+        // rather than a repaint, then land on the scene actually shown.
+        await viewer.load_diff_document(painted as never, scenes.focus);
+        await viewer.load_diff_document(painted as never, scenes.scene);
+        // Adopting a revision plain-loads it first. That scene is dead for the
+        // life of the comparison — a whole display list per pane retained for a
+        // presentation the pane will never return to.
+        viewer.release_cached_presentation(null);
+        this.#active_diff_scenes = scenes;
+        await this.#reveal_comparison_shell(
+            painted,
+            viewer,
+            /* alreadyPainted */ true,
+        );
+        return ECadViewer.#locate_on_board(scenes.scene, viewer);
+    }
+
+    /** Show one view of a schematic's comparison, every sheet of it painted. */
+    async #show_compared_plane(
+        comparison: PlaneComparison,
+        presentation_mode: EcadComparisonPresentation,
+    ): Promise<EcadDiffLocator> {
+        const app = this.#schematic_app;
+        if (!app) throw new Error("The SCH comparison viewer is not ready");
+        await app.show_compared(
+            comparison,
+            presentation_mode,
+            this.#plane_host(),
+        );
+        return (mark) =>
+            app.plane.diff_boxes(mark).map((boxes) => ({ boxes, line: null }));
+    }
+
+    static #locate_on_board(
+        presentation: EcadDiffPresentation,
+        viewer: BoardViewer,
+    ): EcadDiffLocator {
+        return (mark) =>
+            diff_items(presentation, mark).map((item) => ({
+                boxes: viewer.layers.changed_item_bboxes(item),
+                // The coordinates of a footprint's item are not the board's.
+                line:
+                    "parent" in item && item.parent instanceof Footprint
+                        ? null
+                        : ECadViewer.#overlay_line_for_item(item),
+            }));
+    }
+
     async #perform_document_comparison_load(
         request: EcadDocumentComparisonRequest,
         load_generation: number,
@@ -1355,20 +1446,17 @@ export class ECadViewer extends KCUIElement implements InputContainer {
                 );
             }
         };
-        const prepared = prepareComparisonDocument(
+        const prepared = prepareComparisonDocuments(
             request.diff,
             request.documentPath,
             request.diffFormat ?? "native-kicad",
         );
-        // The schematic tab shows every sheet on one plane and compares none.
-        if (prepared.context === "SCH") {
-            throw new Error("Schematic comparison is not supported");
-        }
+        const documents = prepared.indexes.map((index) => index.document);
+        const cache_key = comparison_cache_key(prepared.context, documents);
         this.#document_comparison_request_id += 1;
         this.#cancel_diff_animation();
         this.#selected_document_diff = null;
         this.#preview_document_diff = null;
-        this.#base_diff_layer_visibility = null;
         this.#active_diff_scenes = null;
         this.#document_comparison = null;
         const same_sources =
@@ -1378,9 +1466,9 @@ export class ECadViewer extends KCUIElement implements InputContainer {
             this.#document_comparison_revision_keys?.comparison ===
                 request.comparison.revisionKey;
         const cached = same_sources
-            ? this.#document_comparison_cache.get(prepared.document.path)
+            ? this.#document_comparison_cache.get(cache_key)
             : undefined;
-        if (cached) {
+        if (cached && "presentation" in cached) {
             const viewer = this.#safe_board_viewer();
             if (!viewer) {
                 throw new Error(
@@ -1403,8 +1491,7 @@ export class ECadViewer extends KCUIElement implements InputContainer {
             assert_current();
             const hydrated = this.#hydrate_document_diff_targets(
                 cached.pendingTargets,
-                cached.presentation,
-                viewer,
+                ECadViewer.#locate_on_board(cached.presentation, viewer),
             );
             await this.#reveal_comparison_shell(
                 cached.comparisonDocument,
@@ -1417,11 +1504,11 @@ export class ECadViewer extends KCUIElement implements InputContainer {
                 ...cached.preparation,
                 targets: hydrated.targets,
                 diagnostics: [
-                    ...cached.presentation.diagnostics,
+                    ...cached.identity.diagnostics,
                     ...hydrated.resolution.diagnostics,
                 ],
                 resolution: merge_bounds_resolution(
-                    cached.presentation.resolution,
+                    cached.identity.resolution,
                     hydrated.resolution,
                 ),
                 prepareMs: performance.now() - started,
@@ -1451,7 +1538,65 @@ export class ECadViewer extends KCUIElement implements InputContainer {
             };
         }
 
-        const path = prepared.document.path.replace(/^\.?\//, "");
+        const { comparison, locate, missingReference, missingComparison } =
+            prepared.context === "SCH"
+                ? await this.#compare_schematic(
+                      prepared.indexes,
+                      cached && "plane" in cached ? cached.plane : null,
+                  )
+                : await this.#compare_board(
+                      prepared.indexes[0]!,
+                      assert_current,
+                  );
+        assert_current();
+        const hydrated = this.#hydrate_document_diff_targets(
+            prepared.targets,
+            locate,
+        );
+
+        const result: EcadDocumentComparisonPreparation = {
+            comparisonKey: request.comparisonKey,
+            context: prepared.context,
+            documents,
+            targets: hydrated.targets,
+            diagnostics: [
+                ...comparison.identity.diagnostics,
+                ...hydrated.resolution.diagnostics,
+            ],
+            resolution: merge_bounds_resolution(
+                comparison.identity.resolution,
+                hydrated.resolution,
+            ),
+            prepareMs: performance.now() - started,
+            sourceCacheHit: same_sources,
+            missingReference,
+            missingComparison,
+        };
+        this.#document_comparison_cache.set(cache_key, {
+            ...comparison,
+            preparation: result,
+            pendingTargets: prepared.targets,
+        });
+        this.#document_comparison = result;
+        ecadPerfLog(
+            `document comparison ready context=${result.context} changes=${result.resolution.changes} targets=${result.targets.size} prepare=${result.prepareMs.toFixed(1)}ms diagnostics=${result.diagnostics.length} ` +
+                `sourceResolved=${result.resolution.sourceResolved}/${result.resolution.changes} ` +
+                `paintedBounds=${result.resolution.targetsWithPaintedBounds}/${result.resolution.targets} ` +
+                `providedBounds=${result.resolution.targetsUsingProvidedBounds} ` +
+                `ambiguous=${result.resolution.ambiguousSourceIds} ` +
+                `duplicateTargets=${result.resolution.duplicateChangeTargets}`,
+        );
+        this.dispatchEvent(new EcadDocumentComparisonReadyEvent(result));
+        this.#emit_view_state_change();
+        return result;
+    }
+
+    /** Build a board's comparison from the two parsed revisions and show it. */
+    async #compare_board(
+        index: EcadDocumentDiffIndex,
+        assert_current: () => void,
+    ): Promise<EcadComparedDocument<EcadBoardComparison>> {
+        const path = index.document.path.replace(/^\.?\//, "");
         const resolve_typed = (project: Project) => {
             const candidate =
                 project.file_by_name(path) ??
@@ -1469,7 +1614,7 @@ export class ECadViewer extends KCUIElement implements InputContainer {
                     .map((file) => `${file.filename}:${file.constructor.name}`)
                     .join(", ");
             throw new TypeError(
-                `Neither revision could resolve ${prepared.document.path}. ` +
+                `Neither revision could resolve ${index.document.path}. ` +
                     `Reference files: [${describe(this.#reference_project)}]. ` +
                     `Comparison files: [${describe(this.#project)}].`,
             );
@@ -1478,8 +1623,6 @@ export class ECadViewer extends KCUIElement implements InputContainer {
             reference_resolved ?? empty_diff_document(path);
         const comparison_document =
             comparison_resolved ?? empty_diff_document(path);
-        const missingReference = !reference_resolved;
-        const missingComparison = !comparison_resolved;
 
         // Activate the tab without a pre-load paint. The cold path settles
         // once via load_diff_document + reveal.
@@ -1490,12 +1633,10 @@ export class ECadViewer extends KCUIElement implements InputContainer {
 
         const viewer = this.#safe_board_viewer();
         if (!viewer) {
-            throw new Error(
-                `The ${prepared.context} comparison viewer is not ready`,
-            );
+            throw new Error("The PCB comparison viewer is not ready");
         }
         const presentation = build_diff_presentation(
-            prepared.index,
+            index,
             reference_document,
             comparison_document,
         );
@@ -1505,7 +1646,7 @@ export class ECadViewer extends KCUIElement implements InputContainer {
             side: "reference" | "comparison",
         ): EcadDiffScenePair => {
             const scene = build_diff_side_presentation(
-                prepared.index,
+                index,
                 document,
                 side,
             );
@@ -1529,52 +1670,56 @@ export class ECadViewer extends KCUIElement implements InputContainer {
             viewer,
             /* alreadyPainted */ true,
         );
-        assert_current();
-        const hydrated = this.#hydrate_document_diff_targets(
-            prepared.targets,
-            presentation,
-            viewer,
-        );
-
-        const result: EcadDocumentComparisonPreparation = {
-            comparisonKey: request.comparisonKey,
-            context: prepared.context,
-            document: prepared.document,
-            targets: hydrated.targets,
-            diagnostics: [
-                ...presentation.diagnostics,
-                ...hydrated.resolution.diagnostics,
-            ],
-            resolution: merge_bounds_resolution(
-                presentation.resolution,
-                hydrated.resolution,
-            ),
-            prepareMs: performance.now() - started,
-            sourceCacheHit: same_sources,
-            missingReference,
-            missingComparison,
+        return {
+            comparison: {
+                presentation,
+                focusPresentation: focus_presentation,
+                sideScenes: side_scenes,
+                referenceDocument: reference_document,
+                comparisonDocument: comparison_document,
+                identity: presentation,
+            },
+            locate: ECadViewer.#locate_on_board(presentation, viewer),
+            missingReference: !reference_resolved,
+            missingComparison: !comparison_resolved,
         };
-        this.#document_comparison_cache.set(prepared.document.path, {
-            preparation: result,
-            presentation,
-            focusPresentation: focus_presentation,
-            sideScenes: side_scenes,
-            referenceDocument: reference_document,
-            comparisonDocument: comparison_document,
-            pendingTargets: prepared.targets,
-        });
-        this.#document_comparison = result;
-        ecadPerfLog(
-            `document comparison ready context=${result.context} changes=${prepared.index.changes.length} targets=${result.targets.size} prepare=${result.prepareMs.toFixed(1)}ms diagnostics=${result.diagnostics.length} ` +
-                `sourceResolved=${result.resolution.sourceResolved}/${result.resolution.changes} ` +
-                `paintedBounds=${result.resolution.targetsWithPaintedBounds}/${result.resolution.targets} ` +
-                `providedBounds=${result.resolution.targetsUsingProvidedBounds} ` +
-                `ambiguous=${result.resolution.ambiguousSourceIds} ` +
-                `duplicateTargets=${result.resolution.duplicateChangeTargets}`,
-        );
-        this.dispatchEvent(new EcadDocumentComparisonReadyEvent(result));
-        this.#emit_view_state_change();
-        return result;
+    }
+
+    /**
+     * Build a schematic's comparison, or take the `cached` one, and show it.
+     * `indexes` is what changed, one of each changed sheet file.
+     */
+    async #compare_schematic(
+        indexes: readonly EcadDocumentDiffIndex[],
+        cached: PlaneComparison | null,
+    ): Promise<EcadComparedDocument<EcadSchematicComparison>> {
+        if (this.#active_tab !== TabKind.sch) {
+            await this.#switchToTab(TabKind.sch);
+        }
+        const filename = (path: string) =>
+            (
+                this.#project.file_by_name(path) ??
+                this.#reference_project.file_by_name(path)
+            )?.filename ?? path;
+        const plane =
+            cached ??
+            compare_planes(
+                this.#net_instance_pages(this.#reference_project),
+                this.#net_instance_pages(),
+                new Map(
+                    indexes.map((index) => [
+                        filename(index.document.path.replace(/^\.?\//, "")),
+                        index,
+                    ]),
+                ),
+            );
+        const locate = await this.#show_compared_plane(plane, "composite");
+        return {
+            comparison: { plane, identity: plane },
+            locate,
+            missingReference: !plane.views.reference.length,
+            missingComparison: !plane.views.comparison.length,
+        };
     }
 
     /**
@@ -1718,6 +1863,10 @@ export class ECadViewer extends KCUIElement implements InputContainer {
 
     #paint_diff_emphasis(offset = 0): EcadPreparedDiffTarget | null {
         const active = this.#active_diff_target();
+        if (this.#document_comparison?.context === "SCH") {
+            this.#safe_plane()?.mark_diff(active?.target.visuals ?? null);
+            return active?.target ?? null;
+        }
         const viewer = active ? this.#safe_board_viewer() : null;
         if (!active || !viewer) {
             const scenes = this.#active_diff_scenes;
@@ -1728,8 +1877,8 @@ export class ECadViewer extends KCUIElement implements InputContainer {
                 board_viewer.diff_presentation === scenes.focus
             ) {
                 board_viewer.activate_cached_diff_presentation(scenes.scene);
+                this.#emit_view_state_change();
             }
-            this.#base_diff_layer_visibility = null;
             for (const channel of [
                 ECadViewer.#DIFF_SELECTION_CHANNEL,
                 ECadViewer.#DIFF_CONTEXT_CHANNEL,
@@ -1748,10 +1897,6 @@ export class ECadViewer extends KCUIElement implements InputContainer {
             (board_viewer.diff_presentation === scenes.scene ||
                 board_viewer.diff_presentation === scenes.focus)
         ) {
-            if (board_viewer.diff_presentation === scenes.scene) {
-                this.#base_diff_layer_visibility =
-                    board_viewer.capture_diff_layer_visibility();
-            }
             if (board_viewer.activate_cached_diff_presentation(scenes.focus)) {
                 const entries = new Map<
                     object,
@@ -1759,24 +1904,17 @@ export class ECadViewer extends KCUIElement implements InputContainer {
                         item: object;
                         status: EcadPreparedDiffTarget["category"];
                         routing: boolean;
+                        bounds: BBox;
                     }
                 >();
                 for (const visual of target.visuals) {
-                    // Resolve against *this pane's* scene. A side pane indexes
-                    // its own revision's objects under its own side key, so a
-                    // modified track resolves on both panes even though the
-                    // change itself names only one side.
-                    const items =
-                        scenes.scene.itemsBySideAndSourceId.get(
-                            `${visual.sourceSide}:${visual.sourceId}`,
-                        ) ??
-                        scenes.scene.itemsBySourceId.get(visual.sourceId) ??
-                        [];
+                    const items = diff_items(scenes.scene, visual);
                     for (const item of items) {
                         entries.set(item, {
                             item,
                             status: visual.category,
                             routing: visual.routing,
+                            bounds: new BBox(...visual.bounds),
                         });
                     }
                 }
@@ -1798,18 +1936,14 @@ export class ECadViewer extends KCUIElement implements InputContainer {
                           ),
                       )
                     : native_entries;
-                const selected_bounds = paint_entries.flatMap((entry) => [
-                    ...board_viewer.layers.query_item_bboxes(entry.item),
-                ]);
                 board_viewer.clear_overlay_scene(
                     ECadViewer.#DIFF_SELECTION_CHANNEL,
                 );
-                board_viewer.paint_diff_selection(
-                    paint_entries,
-                    this.#base_diff_layer_visibility ?? new Map(),
-                );
-                if (selected_bounds.length) {
-                    const combined = BBox.combine(selected_bounds);
+                board_viewer.paint_diff_selection(paint_entries);
+                if (paint_entries.length) {
+                    const combined = BBox.combine(
+                        paint_entries.map((entry) => entry.bounds),
+                    );
                     target = {
                         ...target,
                         bounds: [
@@ -1853,9 +1987,7 @@ export class ECadViewer extends KCUIElement implements InputContainer {
             } else {
                 // Every target dashes, not just routing. The marching outline
                 // is what says "this is the change under review" as opposed to
-                // any other coloured geometry in the composite scene, and that
-                // reading is needed most on the schematic, where nothing is
-                // routing.
+                // any other coloured geometry in the composite scene.
                 primitives.push({
                     id: `emphasis:${target.id}:${visualIndex}`,
                     kind: "bbox",
@@ -1949,12 +2081,17 @@ export class ECadViewer extends KCUIElement implements InputContainer {
         return target;
     }
 
-    /** Preview a change without moving the camera; null restores selection. */
+    /**
+     * Preview a change without moving the camera; null restores selection.
+     * Returns the box of it in the scene on screen, the one
+     * `selectDocumentDiff` frames, or null where the scene has none of it.
+     */
     public previewDocumentDiff(
         selection: EcadDocumentComparisonSelection | null,
-    ): void {
+    ): EcadPreparedDiffTarget["bounds"] | null {
         this.#preview_document_diff = selection;
-        this.#restart_diff_animation();
+        const target = this.#restart_diff_animation();
+        return selection && target ? target.bounds : null;
     }
 
     public clearDocumentDiffSelection(): void {
@@ -1978,9 +2115,12 @@ export class ECadViewer extends KCUIElement implements InputContainer {
         this.#selected_document_diff = selection;
         this.#preview_document_diff = null;
         let target = this.#active_diff_target()?.target;
-        const viewer = comparison ? this.#safe_board_viewer() : null;
+        const viewer = comparison
+            ? this.#viewer_for_context(comparison.context)
+            : null;
         if (!comparison || !target || !viewer) {
             this.#selected_document_diff = null;
+            this.#restart_diff_animation();
             this.#trace_transition("selection.composite.missing", {
                 status: "missing",
                 generation: requestId,
@@ -2003,15 +2143,15 @@ export class ECadViewer extends KCUIElement implements InputContainer {
 
         const paintBefore = viewer.paint_count;
         target = this.#restart_diff_animation() ?? target;
-        const [x, y, w, h] = target.bounds;
-        const padding = Math.max(Math.max(w, h) * 0.35, 2);
-        viewer.viewport.camera.bbox = new BBox(
-            x - padding,
-            y - padding,
-            w + padding * 2,
-            h + padding * 2,
-        );
-        viewer.draw();
+        const bounds = new BBox(...target.bounds);
+        if (comparison.context === "SCH") {
+            this.#safe_plane()?.show_box(bounds);
+        } else {
+            viewer.viewport.camera.bbox = bounds.grow(
+                Math.max(Math.max(bounds.w, bounds.h) * 0.35, 2),
+            );
+            viewer.draw();
+        }
 
         await new Promise<void>((resolve) =>
             requestAnimationFrame(() => resolve()),
@@ -2095,8 +2235,7 @@ export class ECadViewer extends KCUIElement implements InputContainer {
      */
     #hydrate_document_diff_targets(
         pending_targets: ReadonlyMap<string, EcadPendingDiffTarget>,
-        presentation: EcadDiffPresentation,
-        viewer: DocumentViewer<any, any, any, any>,
+        locate: EcadDiffLocator,
     ): {
         targets: ReadonlyMap<string, EcadPreparedDiffTarget>;
         resolution: EcadDiffBoundsResolution;
@@ -2129,28 +2268,14 @@ export class ECadViewer extends KCUIElement implements InputContainer {
                 const visual_bounds: BBox[] = [];
                 const visual_lines: Array<Array<[number, number]>> = [];
                 const source_id = visual.sourceId;
-                const visual_items =
-                    presentation.itemsBySideAndSourceId.get(
-                        `${visual.sourceSide}:${source_id}`,
-                    ) ??
-                    presentation.itemsBySourceId.get(source_id) ??
-                    [];
-                for (const item of visual_items) {
-                    const line = ECadViewer.#overlay_line_for_item(item);
+                const visual_items = locate(visual);
+                for (const { boxes, line } of visual_items) {
                     if (line) {
                         overlay_lines.push(line);
                         visual_lines.push(line);
                     }
-                    // query_item_bboxes is a generator. Spreading it twice
-                    // fed the second consumer an exhausted iterator, so
-                    // visual.bounds silently kept whatever the caller
-                    // supplied while target.bounds got the real painted
-                    // extent. Materialize once and share.
-                    const item_bounds = [
-                        ...viewer.layers.query_item_bboxes(item),
-                    ];
-                    native_bounds.push(...item_bounds);
-                    visual_bounds.push(...item_bounds);
+                    native_bounds.push(...boxes);
+                    visual_bounds.push(...boxes);
                 }
                 if (visual_bounds.length) {
                     visuals_with_painted_bounds += 1;
@@ -2262,7 +2387,6 @@ export class ECadViewer extends KCUIElement implements InputContainer {
         this.#cancel_diff_animation();
         this.#selected_document_diff = null;
         this.#preview_document_diff = null;
-        this.#base_diff_layer_visibility = null;
         this.#active_diff_scenes = null;
         this.#document_comparison = null;
         this.#document_comparison_key = null;
@@ -3826,9 +3950,9 @@ export class ECadViewer extends KCUIElement implements InputContainer {
 
     #inset_host_escape = false;
 
-    /** Every schematic page instance with its place in the hierarchy. */
-    #net_instance_pages(): NetInstancePage[] {
-        return this.#project.pages.flatMap((page) => {
+    /** Every schematic page instance of `project` with its place in the hierarchy. */
+    #net_instance_pages(project = this.#project): NetInstancePage[] {
+        return project.pages.flatMap((page) => {
             const document = page.document;
             return document instanceof KicadSch
                 ? [
@@ -3849,19 +3973,22 @@ export class ECadViewer extends KCUIElement implements InputContainer {
 
     /**
      * What the plane's scenes read: as the insets' scenes, and each framed by
-     * the project's drawing sheet with its own instance's number and path.
+     * its own project's drawing sheet (a comparison shows sheets of two) with
+     * its own instance's number and path.
      */
     #plane_host(): SchematicInsetHost {
         return {
             ...this.#schematic_provider_host(),
-            drawing_sheet_for: (page) =>
-                this.#project.drawing_sheet_for(
+            drawing_sheet_for: (page) => {
+                const project = page.document.project as Project;
+                return project.drawing_sheet_for(
                     AssertType.SCH,
                     page.document,
-                    this.#project.pages.find(
+                    project.pages.find(
                         (candidate) => candidate.project_path === page.key,
                     ),
-                ),
+                );
+            },
         };
     }
 

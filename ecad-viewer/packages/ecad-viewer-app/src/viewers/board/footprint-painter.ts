@@ -57,15 +57,22 @@ export class FootprintPainter extends BoardItemPainter {
         this.gfx.state.multiply(matrix);
 
         const its = fp.items();
+        const changed = this.view_painter.diff_presentation?.statusByItem;
 
         for (const item of its) {
             const item_layers = this.view_painter.layers_for(item);
             if (
-                BoardItemPainter.is_interactive_layer(layer.name) ||
-                item_layers.includes(layer.name)
+                !BoardItemPainter.is_interactive_layer(layer.name) &&
+                !item_layers.includes(layer.name)
             ) {
-                this.view_painter.paint_item(layer, item);
+                continue;
             }
+            // Where a change of this one item is on the board: its own
+            // coordinates are the footprint's.
+            const boxed = changed?.has(item);
+            if (boxed) this.gfx.start_bbox();
+            this.view_painter.paint_item(layer, item);
+            if (boxed) layer.bboxes.set(item, this.gfx.end_bbox(item));
         }
 
         this.gfx.state.pop();

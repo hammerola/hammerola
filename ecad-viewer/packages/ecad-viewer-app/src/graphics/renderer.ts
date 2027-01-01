@@ -27,7 +27,8 @@ import { Arc, Circle, Polygon, Polyline, Image } from "./shapes";
  *
  */
 export abstract class Renderer implements IDisposable {
-    #current_bbox: BBox | null;
+    /** The boxes being tracked, an item's within that of the item it is part of. */
+    #bboxes: BBox[] = [];
 
     canvas: HTMLCanvasElement;
     canvas_size: Vec2 = new Vec2(0, 0);
@@ -38,6 +39,9 @@ export abstract class Renderer implements IDisposable {
      * native item is painted; overlays and camera frames never touch it.
      */
     color_transform?: (color: Color) => Color;
+
+    /** Does what a layer is given later cover what it was given before? */
+    readonly later_on_top: boolean = true;
 
     constructor(canvas: HTMLCanvasElement) {
         this.canvas = canvas;
@@ -129,9 +133,10 @@ export abstract class Renderer implements IDisposable {
 
     /**
      * Start a new bbox for automatically tracking bounding boxes of drawn objects.
+     * One started within another counts towards it as well.
      */
     start_bbox(): void {
-        this.#current_bbox = new BBox(0, 0, 0, 0);
+        this.#bboxes.push(new BBox(0, 0, 0, 0));
     }
 
     /**
@@ -139,32 +144,32 @@ export abstract class Renderer implements IDisposable {
      * skip per-primitive bbox work they would throw away.
      */
     protected get tracking_bbox(): boolean {
-        return this.#current_bbox != null;
+        return this.#bboxes.length > 0;
     }
 
     /**
      * Adds a bbox to the current bbox.
      */
     add_bbox(bb: BBox) {
-        if (!this.#current_bbox) {
+        const current = this.#bboxes.pop();
+        if (!current) {
             return;
         }
 
-        this.#current_bbox = BBox.combine([this.#current_bbox, bb], bb.context);
+        this.#bboxes.push(BBox.combine([current, bb], bb.context));
     }
 
     /**
      * Stop adding drawing to the current bbox and return it.
      */
     end_bbox(context: any): BBox {
-        const bb = this.#current_bbox;
+        const bb = this.#bboxes.pop();
         if (bb == null) {
             throw new Error("No current bbox");
         }
 
         bb.context = context;
-
-        this.#current_bbox = null;
+        this.add_bbox(bb);
         return bb;
     }
 
@@ -231,7 +236,7 @@ export abstract class Renderer implements IDisposable {
 
         circle.center = this.state.matrix.transform(circle.center);
 
-        if (this.#current_bbox) {
+        if (this.tracking_bbox) {
             const radial = new Vec2(circle.radius, circle.radius);
             this.add_bbox(
                 BBox.from_points([
@@ -353,7 +358,7 @@ export abstract class Renderer implements IDisposable {
         // Bounds are only tracked while a painter asked for them. The label
         // layers stroke thousands of lines per repaint and never do, so do
         // not build a bbox per stroke for nobody.
-        if (this.#current_bbox) {
+        if (this.tracking_bbox) {
             let bbox = BBox.from_points(line.points);
             bbox = bbox.grow(line.width);
             this.add_bbox(bbox);
@@ -414,7 +419,7 @@ export abstract class Renderer implements IDisposable {
                 polygon.vertices = out;
                 polygon.bbox = BBox.from_corners(min_x, min_y, max_x, max_y);
             }
-            if (this.#current_bbox) {
+            if (this.tracking_bbox) {
                 this.add_bbox(polygon.bbox);
             }
             return polygon;
@@ -428,7 +433,7 @@ export abstract class Renderer implements IDisposable {
             polygon.vertices = undefined;
         }
 
-        if (this.#current_bbox) {
+        if (this.tracking_bbox) {
             this.add_bbox(BBox.from_points(polygon.points));
         }
 

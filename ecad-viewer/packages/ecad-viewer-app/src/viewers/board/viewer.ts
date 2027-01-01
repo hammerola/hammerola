@@ -47,7 +47,6 @@ import {
     diff_selection_copper_layers,
     type BoardDiffSelectionEntry,
 } from "./diff-layers";
-import { OrderedMap } from "immutable";
 const log = new Logger("pcb:viewer");
 
 export const ZONE_DEFAULT_OPACITY = 0.6;
@@ -473,23 +472,54 @@ export class BoardViewer extends DocumentViewer<
         this.#layer_visibility_ctrl?.update_item_states();
     }
 
-    public capture_diff_layer_visibility(): Map<string, boolean> {
-        return new Map(
-            Array.from(this.layers.in_ui_order(), (layer) => [
-                layer.name,
-                layer.visible,
-            ]),
+    /**
+     * The visibility the reader gave each layer while a selected route hides
+     * the layers it is not on, null while the layers themselves say it.
+     */
+    #visibility_off_route: Map<string, boolean> | null = null;
+
+    #reader_visibility(): Map<string, boolean> {
+        return (
+            this.#visibility_off_route ??
+            new Map(
+                Array.from(this.layers?.in_ui_order() ?? [], (layer) => [
+                    layer.name,
+                    layer.visible,
+                ]),
+            )
         );
+    }
+
+    /**
+     * What the reader had on and off in the scenes shown before, by layer: the
+     * boards compared need not have the same layers, and the one on screen says
+     * nothing of a layer it has not.
+     */
+    #visibility_of_scenes = new Map<string, boolean>();
+
+    /**
+     * Every scene has layers of its own; which of them are drawn and which one
+     * is active is the reader's, and goes with them from scene to scene.
+     */
+    protected override show_layers(layers: LayerSet): void {
+        for (const [name, visible] of this.#reader_visibility())
+            this.#visibility_of_scenes.set(name, visible);
+        this.#visibility_off_route = null;
+        super.show_layers(layers);
+        for (const layer of layers.in_ui_order())
+            layer.visible =
+                this.#visibility_of_scenes.get(layer.name) ?? layer.visible;
+        layers.highlight(this.#isolated_layer);
     }
 
     /**
      * Render the selected native footprint or routing geometry over the
      * retained monochrome comparison scene. Routing focus exposes only the
-     * copper layers actually used by the selected segments/vias.
+     * copper layers actually used by the selected segments/vias, of those the
+     * reader has on.
      */
     public paint_diff_selection(
         entries: ReadonlyArray<BoardDiffSelectionEntry>,
-        base_visibility: ReadonlyMap<string, boolean>,
     ): void {
         const routing_type_ids = new Set(["LineSegment", "ArcSegment", "Via"]);
         const routing = entries.some(
@@ -499,17 +529,23 @@ export class BoardViewer extends DocumentViewer<
                     (entry.item as { typeId?: string }).typeId ?? "",
                 ),
         );
-        const selected_layers = routing
-            ? diff_selection_copper_layers(entries)
-            : new Set<string>();
-
+        const visibility = this.#reader_visibility();
+        const route = new Set(
+            [
+                ...(routing ? diff_selection_copper_layers(entries) : []),
+            ].filter((name) => visibility.get(name)),
+        );
+        this.#visibility_off_route = route.size ? visibility : null;
         for (const layer of this.layers.in_ui_order()) {
-            layer.visible =
-                routing && selected_layers.size
-                    ? selected_layers.has(layer.name)
-                    : (base_visibility.get(layer.name) ?? layer.visible);
+            layer.visible = route.size
+                ? route.has(layer.name)
+                : visibility.get(layer.name)!;
         }
-        this.#layer_visibility_ctrl?.clear_highlight();
+        // An active layer the route is not on would only dim the route's own.
+        const active = this.#isolated_layer;
+        this.layers.highlight(
+            active && route.size && !route.has(active) ? null : active,
+        );
         this.#layer_visibility_ctrl?.update_item_states();
         this.painter.paint_diff_selection(entries);
         this.draw();
@@ -768,7 +804,8 @@ export class BoardViewer extends DocumentViewer<
     }
     override type: ViewerType = ViewerType.PCB;
 
-    #interactive: OrderedMap<Depth, BoardInteractiveItem[]> = OrderedMap();
+    /** In the order of depth, which the insertion keeps. */
+    #interactive = new Map<Depth, BoardInteractiveItem[]>();
     #interactive_by_item = new WeakMap<object, BoardInteractiveItem>();
 
     #net_info: Map<number, NetProperty>;
@@ -829,10 +866,10 @@ export class BoardViewer extends DocumentViewer<
         if (!layer || !Array.from(this.layers.in_ui_order()).includes(layer))
             return false;
         layer.visible = visible;
-        if (!visible && layer.highlighted) {
-            this.layers.highlight(null);
-            if (this.#isolated_layer === name) this.#isolated_layer = null;
-        }
+        this.#visibility_off_route?.set(name, visible);
+        if (!visible && layer.highlighted) this.layers.highlight(null);
+        if (!visible && this.#isolated_layer === name)
+            this.#isolated_layer = null;
         this.#layer_visibility_ctrl?.update_item_states();
         this.draw();
         return true;
@@ -852,7 +889,10 @@ export class BoardViewer extends DocumentViewer<
         const next = layer.highlighted ? null : layer;
         this.layers.highlight(next);
         this.#isolated_layer = next ? name : null;
-        if (next) next.visible = true;
+        if (next) {
+            next.visible = true;
+            this.#visibility_off_route?.set(name, true);
+        }
         this.#layer_visibility_ctrl?.update_item_states();
         this.draw();
         return true;
@@ -914,6 +954,8 @@ export class BoardViewer extends DocumentViewer<
                     break;
             }
         }
+        this.#visibility_off_route = null;
+        this.#isolated_layer = null;
         this.layers.highlight(null);
         this.#layer_visibility_ctrl?.update_item_states();
         this.draw();
@@ -994,7 +1036,7 @@ export class BoardViewer extends DocumentViewer<
             this.#overlay_item_bounds.clear();
 
             for (let k = Depth.START; k < Depth.END; k++)
-                this.#interactive = this.#interactive.set(k, []);
+                this.#interactive.set(k, []);
 
             this.#interactive_by_item = new WeakMap();
             for (const e of visitor.interactive_items) {

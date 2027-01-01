@@ -86,11 +86,11 @@ export class SchematicSymbolPainter extends SchematicItemPainter {
 
         // Resolve DNP through this symbol's instance context so a variant
         // record (and the ancestor sheet fold) decides the marker, not the
-        // base attribute (packet 2.2). `context_for_symbol` is used rather
+        // base attribute (packet 2.2). `context_for` is used rather
         // than the painter's current context because layer assignment runs
         // for every item before painting starts.
         const dnp =
-            this.view_painter.context_for_symbol(item)?.dnp(item) ?? item.dnp;
+            this.view_painter.context_for(item)?.dnp(item) ?? item.dnp;
         if (dnp) {
             layers.push(LayerNames.marks);
         }
@@ -102,8 +102,6 @@ export class SchematicSymbolPainter extends SchematicItemPainter {
         const transform = get_symbol_transform(si);
 
         this.view_painter.current_symbol = si;
-        this.view_painter.current_instance_context =
-            this.view_painter.context_for_symbol(si);
         this.view_painter.current_symbol_transform = transform;
 
         this.gfx.state.push();
@@ -155,7 +153,6 @@ export class SchematicSymbolPainter extends SchematicItemPainter {
         }
 
         this.view_painter.current_symbol = undefined;
-        this.view_painter.current_instance_context = undefined;
         this.view_painter.current_symbol_transform = undefined;
     }
 }

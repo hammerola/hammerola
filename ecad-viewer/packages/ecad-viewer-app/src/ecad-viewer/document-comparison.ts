@@ -6,10 +6,12 @@ import type {
 import { BBox } from "../base/math";
 import {
     buildDocumentDiffIndex,
+    document_units,
     parseKiCadDocumentDiff,
     parseKiCadProjectDiff,
     parsePrismDocumentDiffInput,
     parsePrismProjectDiffInput,
+    is_routing_type,
     type EcadDiffCategory,
     type EcadDiffGroup,
     type EcadDocumentDiffIndex,
@@ -24,22 +26,28 @@ export type EcadDocumentComparisonRequest = {
     /**
      * Native KiCad DOCUMENT_DIFF / PROJECT_DIFF JSON. The value is validated
      * at the custom-element boundary even when TypeScript callers pre-type it.
+     * The last segment of a change's id is the item's UUID. An id is unique in
+     * the whole diff: one UUID in two sheet files needs the file before it.
      */
     diff: unknown;
     /** Native KiCad requires bbox; Prism deliberately resolves it after paint. */
     diffFormat?: "native-kicad" | "prism";
-    /** Required when a PROJECT_DIFF contains more than one matching document. */
-    documentPath?: string;
-    /** Exact hierarchical schematic project path for the reference revision. */
-    referenceSheetPath?: string;
-    /** Exact hierarchical schematic project path for the comparison revision. */
-    comparisonSheetPath?: string;
     /**
-     * Compatibility alias used for either side when its revision-specific path
-     * is absent. New hosts should send referenceSheetPath/comparisonSheetPath.
+     * The document to compare, required when a PROJECT_DIFF names several. Not
+     * for a PROJECT_DIFF of schematic sheets, one document per changed file:
+     * the whole schematic is compared, as its tab shows it.
      */
-    activeSheetPath?: string;
+    documentPath?: string;
 };
+
+/**
+ * What a comparison shows: the newer revision with what the older one had and
+ * it lacks, or either revision alone.
+ */
+export type EcadComparisonPresentation =
+    | "composite"
+    | "reference"
+    | "comparison";
 
 export type EcadDocumentComparisonSelection =
     | { kind: "change"; id: string }
@@ -58,6 +66,8 @@ export type EcadPendingDiffTarget = {
     routing: boolean;
     overlayLines: Array<Array<[number, number]>>;
     visuals: Array<{
+        /** The document the item is in, as the diff names it. */
+        path: string;
         sourceId: string;
         typeName?: string;
         category: EcadDiffCategory;
@@ -84,7 +94,8 @@ export type EcadPreparedDiffTarget = Omit<
 export type EcadDocumentComparisonPreparation = {
     comparisonKey: string;
     context: "SCH" | "PCB";
-    document: KiCadDocumentDiff;
+    /** The board's diff, or those of the schematic's changed sheet files. */
+    documents: readonly KiCadDocumentDiff[];
     targets: ReadonlyMap<string, EcadPreparedDiffTarget>;
     diagnostics: readonly EcadDiffResolutionDiagnostic[];
     /**
@@ -183,7 +194,13 @@ export function selectComparisonDocument(
     requestedPath?: string,
     format: "native-kicad" | "prism" = "native-kicad",
 ): KiCadDocumentDiff {
-    const documents = parse_documents(value, format);
+    return select_document(parse_documents(value, format), requestedPath);
+}
+
+function select_document(
+    documents: KiCadDocumentDiff[],
+    requestedPath?: string,
+): KiCadDocumentDiff {
     if (!documents.length) {
         throw new TypeError("PROJECT_DIFF.documents must not be empty");
     }
@@ -221,26 +238,26 @@ function bounds_tuple(
     return bounds ? [bounds.x, bounds.y, bounds.w, bounds.h] : undefined;
 }
 
-function visual_target(change: EcadIndexedChange) {
+function visual_target(path: string, change: EcadIndexedChange) {
     return {
+        path,
         sourceId: change.sourceId ?? "",
         typeName: change.change.typeName,
         category: change.category,
         sourceSide: change.sourceSide,
-        routing: ["SCH_LINE", "PCB_TRACK", "PCB_ARC", "PCB_VIA"].includes(
-            change.change.typeName,
-        ),
+        routing: is_routing_type(change.change.typeName),
         bounds: bounds_tuple(change.worldBounds),
         overlayLines: [] as Array<Array<[number, number]>>,
     };
 }
 
 function change_target(
+    path: string,
     change: EcadIndexedChange,
-    members: EcadIndexedChange[] = [change],
+    members: EcadIndexedChange[],
 ): EcadPendingDiffTarget {
     const visuals = members
-        .map(visual_target)
+        .map((entry) => visual_target(path, entry))
         .filter((entry) => entry.sourceId);
     const member_bounds = members.flatMap((entry) =>
         entry.worldBounds ? [entry.worldBounds] : [],
@@ -265,9 +282,12 @@ function change_target(
     };
 }
 
-function group_target(group: EcadDiffGroup): EcadPendingDiffTarget {
+function group_target(
+    path: string,
+    group: EcadDiffGroup,
+): EcadPendingDiffTarget {
     const visuals = group.members
-        .map(visual_target)
+        .map((entry) => visual_target(path, entry))
         .filter((entry) => entry.sourceId);
     return {
         id: group.id,
@@ -281,9 +301,7 @@ function group_target(group: EcadDiffGroup): EcadPendingDiffTarget {
         bounds: bounds_tuple(group.worldBounds),
         sourceSide: group.members[0]?.sourceSide ?? "comparison",
         routing: group.members.some((member) =>
-            ["SCH_LINE", "PCB_TRACK", "PCB_ARC", "PCB_VIA"].includes(
-                member.change.typeName,
-            ),
+            is_routing_type(member.change.typeName),
         ),
         overlayLines: [],
         visuals,
@@ -298,34 +316,47 @@ export function buildDocumentComparisonTargets(
     index: EcadDocumentDiffIndex,
 ): ReadonlyMap<string, EcadPendingDiffTarget> {
     const targets = new Map<string, EcadPendingDiffTarget>();
+    const { path } = index.document;
     for (const change of index.changes.filter((entry) => !entry.parentId)) {
         const members = index.changes.filter(
             (entry) => entry === change || entry.rootId === change.id,
         );
-        targets.set(`change:${change.id}`, change_target(change, members));
+        targets.set(`change:${change.id}`, change_target(path, change, members));
     }
     for (const group of index.groups) {
-        targets.set(`group:${group.id}`, group_target(group));
+        targets.set(`group:${group.id}`, group_target(path, group));
     }
     return targets;
 }
 
-export function prepareComparisonDocument(
+/**
+ * The documents `value` compares, a board or the sheet files of a schematic,
+ * each with its index, and the targets of them all.
+ */
+export function prepareComparisonDocuments(
     value: unknown,
     requestedPath?: string,
     format: "native-kicad" | "prism" = "native-kicad",
 ): {
-    document: KiCadDocumentDiff;
-    index: EcadDocumentDiffIndex;
+    indexes: EcadDocumentDiffIndex[];
     targets: ReadonlyMap<string, EcadPendingDiffTarget>;
     context: "SCH" | "PCB";
 } {
-    const document = selectComparisonDocument(value, requestedPath, format);
-    const index = buildDocumentDiffIndex(document);
+    const is_sheet = (document: KiCadDocumentDiff) =>
+        document_units(document.docType) === "schematic-iu";
+    const all = parse_documents(value, format);
+    const documents =
+        !requestedPath && all.length && all.every(is_sheet)
+            ? all
+            : [select_document(all, requestedPath)];
+    const indexes = documents.map(buildDocumentDiffIndex);
     return {
-        document,
-        index,
-        targets: buildDocumentComparisonTargets(index),
-        context: index.units === "pcb-iu" ? "PCB" : "SCH",
+        indexes,
+        targets: new Map(
+            indexes.flatMap((index) => [
+                ...buildDocumentComparisonTargets(index),
+            ]),
+        ),
+        context: is_sheet(documents[0]!) ? "SCH" : "PCB",
     };
 }

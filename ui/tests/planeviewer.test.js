@@ -1,7 +1,8 @@
 // The schematic plane of the KiCad viewer as the reader drives it
 // (ecad-viewer/packages/ecad-viewer-app/src/viewers/schematic/plane-viewer.ts):
 // where the camera goes on a cross-probe to a sheet whose scene is still being
-// built, and on a double-click. The plane runs in jsdom on an 800×600 canvas
+// built, on a double-click, and between the views of a comparison of two
+// revisions. The plane runs in jsdom on an 800×600 canvas
 // whose 2D context draws nothing; each sheet's scene is a stub the test builds
 // when it chooses. The sheets are synthetic s-expressions read by the viewer's
 // own parser. What the plane draws is checked in a browser, not here.
@@ -10,9 +11,12 @@ import { SchematicParser } from 'kicad-parser'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BBox } from '../../ecad-viewer/packages/ecad-viewer-app/src/base/math/index.ts'
+import { buildDocumentDiffIndex } from '../../ecad-viewer/packages/ecad-viewer-app/src/ecad-viewer/document-diff.ts'
 import { Chains } from '../../ecad-viewer/packages/ecad-viewer-app/src/ecad-viewer/net-tracking/chains.ts'
 import { KicadSch } from '../../ecad-viewer/packages/ecad-viewer-app/src/kicad/index.ts'
 import themes from '../../ecad-viewer/packages/ecad-viewer-app/src/kicanvas/themes/index.ts'
+import { build_diff_side_presentation } from '../../ecad-viewer/packages/ecad-viewer-app/src/viewers/base/diff-presentation.ts'
+import { plane_slots } from '../../ecad-viewer/packages/ecad-viewer-app/src/viewers/schematic/plane.ts'
 import { PlaneViewer } from '../../ecad-viewer/packages/ecad-viewer-app/src/viewers/schematic/plane-viewer.ts'
 
 // The real scenes import the whole viewer, down to the project's parser workers
@@ -51,6 +55,7 @@ const ITEMS = {
   top: [[new BBox(40, 60, 10, 4), symbol(TOP)], [new BBox(10, 98, 50, 4), TOP.wires[0]], [new BBox(150, 100, 40, 30), TOP.sheets[0]]],
   guard: [[new BBox(100, 80, 10, 4), symbol(GUARD)]],
 }
+ITEMS.again = ITEMS.guard
 
 /** A built scene of the sheet `key`. */
 const scene = (key) => ({
@@ -65,6 +70,8 @@ const scene = (key) => ({
   item_frames: () => undefined,
   item_bbox: (uuid) => ITEMS[key].find(([, item]) => item.uuid === uuid)?.[0],
   item_box: () => undefined,
+  item_boxes: (item) => ITEMS[key].filter(([, one]) => one === item).map(([box]) => box),
+  show_diff: vi.fn(() => true),
   render_into() {},
   release() {},
 })
@@ -73,6 +80,7 @@ const scene = (key) => ({
 async function build(key) {
   await vi.waitUntil(() => requested.has(key))
   requested.get(key)(scene(key))
+  requested.delete(key)
   await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
@@ -207,5 +215,62 @@ describe('a double-click on the schematic plane', () => {
       mouse('dblclick', at)
       expect([chains.list.length, camera()], name).toEqual([0, before])
     }
+  })
+})
+
+describe('the views of a comparison on the schematic plane', () => {
+  // `guard` placed twice, its part R2 changed, nothing else
+  const slots = plane_slots([...PAGES, { key: 'again', name: 'again', document: GUARD, parent_key: 'top', number: '3' }])
+  const sheets = slots.map((slot) => {
+    const { filename: path } = slot.page.document
+    const changes = path === 'guard.kicad_sch' ? [{ id: 'r2', typeName: 'SCH_SYMBOL', kind: 'modified', properties: [], children: [] }] : []
+    return { ...slot, diff: build_diff_side_presentation(buildDocumentDiffIndex({ path, docType: 'sch', changes }), slot.page.document, 'comparison') }
+  })
+  const COMPARISON = { views: { composite: sheets, reference: sheets.slice(0, 2), comparison: sheets } }
+  const keys = () => plane.sheets.map((sheet) => sheet.page.key)
+  /** The view `mode` on screen, its scenes handed over as they are asked for. */
+  async function show(mode) {
+    const shown = plane.show_compared(COMPARISON, mode, {})
+    for (const { page } of COMPARISON.views[mode]) await build(page.key)
+    await shown
+  }
+  const R2 = { path: 'guard.kicad_sch', sourceId: 'r2', sourceSide: 'comparison', category: 'modified' }
+
+  it('change place once the new one is built, under the camera as it stands, and one seen is not built again', async () => {
+    await open()
+    await show('composite')
+    plane.viewport.camera.center.set(321, 123)
+    plane.viewport.camera.zoom = 5
+    const turned = plane.show_compared(COMPARISON, 'reference', {})
+    await build('top')
+    expect(keys()).toEqual(['top', 'guard', 'again'])
+    await build('guard')
+    await turned
+    expect([keys(), camera()]).toEqual([['top', 'guard'], [321, 123, 5]])
+    await plane.show_compared(COMPARISON, 'composite', {})
+    expect([keys(), camera(), requested.size]).toEqual([['top', 'guard', 'again'], [321, 123, 5], 0])
+  })
+
+  it('leave a marked change alone in colour on every sheet of its file, and all of them again once unmarked', async () => {
+    await open()
+    await show('composite')
+    const painted = () => plane.sheets.map(({ view }) => view.show_diff.mock.calls.splice(0).map(([diff]) => [...diff.statusByItem.values()]))
+    plane.mark_diff([])
+    expect(painted()).toEqual([[], [[]], [[]]])
+    plane.mark_diff([R2])
+    expect(painted()).toEqual([[], [['modified']], [['modified']]])
+    plane.mark_diff(null)
+    expect(painted()).toEqual([[], [['modified']], [['modified']]])
+  })
+
+  it('find a change on the first sheet of its own file and frame it there', async () => {
+    await open()
+    await show('composite')
+    const { x, y } = plane.sheet('guard').offset
+    const [[box]] = plane.diff_boxes(R2)
+    expect([box.x, box.y, box.w, box.h]).toEqual([x + 100, y + 80, 10, 4])
+    expect(plane.diff_boxes({ ...R2, path: 'top.kicad_sch' })).toEqual([])
+    plane.show_box(box)
+    expect(camera()).toEqual([x + 105, y + 82, Math.round(600 / 44 * 1000) / 1000])
   })
 })

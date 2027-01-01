@@ -265,10 +265,12 @@ into this directory by name.
 Three files of the build are ours:
 
 * `ecad-viewer/package.json` — one package where the fork has a workspace of
-  three: what the bundle takes in (`comlink`, `immutable`, `jszip`) and
-  `esbuild`, each pinned to the version the fork's lockfile resolves, and `build`
-  as its one script. Easy to miss on a rebase because it carries no comment:
-  restore the fork's three and `npm ci` pulls their lint and test toolchain again;
+  three: what the bundle takes in (`comlink`, `jszip`) and `esbuild`, each pinned
+  to the version the fork's lockfile resolves, and `build` as its one script. The
+  fork's bundle takes in `immutable` 5.1.5 too, which edit 25 does without: a
+  build without our edits needs it back. Easy to miss on a rebase because it
+  carries no comment: restore the fork's three and `npm ci` pulls their lint and
+  test toolchain again;
 * `ecad-viewer/package-lock.json` — resolved from the `package.json` above; the
   fork's lockfile is its workspace's;
 * `packages/ecad-viewer-app/scripts/build.js` — the fork's third entry point,
@@ -281,7 +283,7 @@ the edits the only difference between Prism's viewer and ours:
 | File | sha256 |
 | --- | --- |
 | `ecad-viewer.js` built without our edits, and Prism's | `679cf37da9a742ea36449f53c644a4e9e1aa0dd50a90f94ac00dfd3e1e8b44da` |
-| `ecad-viewer.js` as committed | `34c63488d53bfc65ecf37e06a9180b2a7a85c1ca0a98a65d3ac1407726ed0583` |
+| `ecad-viewer.js` as committed | `a494ff3fabfc39d861e5a6fc3b5c0d2d39f7ef1662eb5d2dfa648ab503ae22c3` |
 | `parser.worker.js` built without our edits, and Prism's | `4db7d8e5ef8d705bc9d2fe19fd6619d8e0fc27a833027dd08b1bdc76e22a7f1f` |
 | `parser.worker.js` as committed (edit 16 reaches it) | `594b1b7afb55d7ec1a173ef0168e846c6c22d337a68a1a970380e1360d3bd8c3` |
 | `ecad-viewer-LICENSE.md` | `8a8fc30b7593ddc63132baa9e58c1d09464aa434f3c5ed5166a52800de6208b3` |
@@ -307,8 +309,8 @@ builds into a `blob:` URL.
 
 ### Our edits
 
-Twenty-one, numbered 1 to 24 without 9, 11 and 13, in the TypeScript of
-`packages/ecad-viewer-app/src/` and, for edit 16, of
+Twenty-three, numbered 1 to 26 without 9, 11 and 13, in the TypeScript of
+`packages/ecad-viewer-app/src/` and, for edits 16 and 26, of
 `packages/kicad-parser/src/`, each with its reason in a comment at the spot.
 Edit 6 is checked by `ui/tests/schematicpins.test.js`, which reads sheets
 through the fork's own parser (`kicad-parser`, aliased in
@@ -324,6 +326,10 @@ double-click by `ui/tests/planeviewer.test.js`, its frame counter's arithmetic
 by `ui/tests/framemeter.test.js`, the glide of edit 22 by
 `ui/tests/cameraglide.test.js` and, on the plane, `ui/tests/planeviewer.test.js`,
 the frames of edit 23 and what they pick by `ui/tests/schematicpick.test.js`,
+the sheets of edit 25, their places and what each item is painted as by
+`ui/tests/planecompare.test.js` and the plane's switch between its views by
+`ui/tests/planeviewer.test.js`, what its comparison of two boards colours, finds
+and lights, and edit 26, by `ui/tests/boardcompare.test.js`,
 the text of edit 10 by
 `ui/tests/intersheetrefs.test.js`, the arithmetic of edit 2 by
 `ui/tests/wheelgesture.test.js` and its touch pinch by
@@ -331,7 +337,7 @@ the text of edit 10 by
 code and what its element hands the page, checked in a browser; what keeps them
 is that they live in the source the files are built from. Built without
 minifying, the bundles of this tree and the fork's at `acce697` differ in these
-twenty-one places and the comments beside them.
+twenty-three places and the comments beside them.
 
 **1. A selected footprint is outlined, not filled over.** `paint_footprint` in
 `viewers/board/painter.ts` painted the whole footprint into the selection mask
@@ -664,9 +670,9 @@ sheet on screen is gone from the element: `switchPage`, `showPage`,
 `focusBBox`, `focusItem`, `findLabelInstances`, `focusLabelInstance`,
 `crossProbe`, `showWorldView` and `hideWorldView`, the schematic in
 `exportImage`, the viewer's list of a label's namesakes
-(`kc-schematic/selection-pop-menu.ts`), and the schematic half of a comparison
-of revisions, the session's `getSchematicPages` with it, whose load now fails
-with `Schematic comparison is not supported`. Gone with them: the viewer's ERC
+(`kc-schematic/selection-pop-menu.ts`), and the one sheet at a time a comparison
+of revisions showed, the session's `getSchematicPages` with it: edit 25 compares
+on the plane. Gone with them: the viewer's ERC
 marks (`show_erc`, `show_erc_multi`), which only the schematic app's ERC
 handlers asked for; `SheetLoadEvent`, which put the name of the sheet on screen
 on the tab header, and `SheetChangeEvent`, a double-click on a sheet symbol in
@@ -731,6 +737,104 @@ comment is being dragged over (`#facc1533`) hid the parts under it, and the
 measuring tool's rings around a via (`99`, `55`) hid the via. It now multiplies,
 as `#paint_comment_glyph` in the same file does.
 
+**25. Two revisions of a schematic are compared on the plane, in colours that
+read on the hub's pages, a board's too.** The fork compared one sheet with one sheet in the
+viewer edit 21 replaced. `prepareComparison` now takes a schematic whole: a
+`diff` with one document per changed sheet file and no `documentPath`
+(`prepareComparisonDocuments` in `ecad-viewer/document-comparison.ts`; the
+request's `referenceSheetPath`, `comparisonSheetPath` and `activeSheetPath` are
+gone, and the preparation's `document` is `documents`). `compare_planes`
+(`viewers/schematic/plane-comparison.ts`) makes its three views. It pairs the
+sheet instances of the two revisions by file and place in the hierarchy below
+the root, then by file alone, and lays them out once for all three, in the newer
+revision's order, each cell as large as both papers, the sheets only the older
+one has after the rest. `composite` is the newer revision's sheets with the
+removed items drawn in place and then those left-over sheets; `reference` and
+`comparison` are each revision's own. A file placed several times is coloured on
+every sheet of it, each with its own designators, the removed items' read from
+the older revision (`context_for` in `viewers/schematic/painters/base.ts`); a
+sheet only one revision has is coloured whole, and one with no change is muted.
+A symbol's pins and a sheet symbol's entries, which a file lists apart, go with
+their owner (`parts_of` and `owner_of`, same file). `PlaneViewer.show_compared`
+builds a view the first time it is asked for, off the screen once the first is
+on it, keeps it until the next load and leaves the camera where it is; a
+`setPresentation` waits for the one before it, on a board too.
+`selectDocumentDiff` frames the change on the first sheet of its file
+(`diff_boxes`, `show_box`) and leaves it alone in colour (`mark_diff`, which
+paints the changed sheets again), as a board does. `previewDocumentDiff` does
+the same without the camera and returns the box `selectDocumentDiff` would
+frame, `[x, y, w, h]` in the view on screen, or `null` where that view has none
+of the change or nothing is previewed; the fork's returns nothing. The last
+segment of a change's `id` is the item's UUID and the rest is the host's: one
+UUID in two files, which a sheet split or merged by copying leaves, needs ids
+that name the file, or the later change takes the earlier one's place. As on a
+board, a change the view on screen does not have is `missing` and puts out the
+one selected before it, which the fork left lit, and a comparison whose newer
+revision lacks the document fails to load. Nothing is restored after a
+schematic's comparison: the host removes the element once it has disposed the
+session.
+
+The colours are the same on both: `DIFF_STATUS_COLORS` in
+`viewers/base/diff-presentation.ts`, the hub's own green and red and an amber. A
+changed item is drawn in its colour alone, where the fork mixed in 18% of its
+layer's, which turned a removed track of an inner layer mauve; everything else
+is its own grey at 34% opacity (`apply_diff_color`), where the fork mixed it with
+the theme's navy, which is not the page a board is drawn on, and darkened the
+thin tracks under it. A board's outline keeps its layer's colour while it is
+unchanged (`DIFF_OUTLINE_LAYERS` in `viewers/base/painter.ts`), where the fork
+kept it whatever became of the outline. The body of a changed symbol is a wash
+its text reads on (`DIFF_WASH_LAYERS`, same file). A removed item is under one
+now in its place, on a canvas, where the later one covers, as on a WebGL layer,
+where the first one does (`later_on_top` of `graphics/renderer.ts`). The drawing
+sheet's frame is muted with the rest (`viewers/base/document-viewer.ts`).
+
+On a board a changed zone is the contour of its outline polygon at full strength
+over a wash of its fill (`viewers/board/zone-painter.ts`), where the fork filled
+it, so that four changed planes hid every track between them. Each physical
+layer has one of its own for those contours (`ZONE_OUTLINES` in
+`viewers/board/layers.ts`), since within a layer a fill covers any line; the
+opacity the host gives the zones dims the fill alone, and at none the contour
+goes too. A rule area, which has no fill, is drawn and selected by its contour.
+A change whose id is that of an item inside a footprint, a text or a line,
+colours that item alone (`presented_item` in `viewers/base/diff-presentation.ts`),
+where the fork coloured the footprint with it. It is found by the box the item
+was painted in, which the footprint's painter keeps for it (`FootprintPainter`;
+`start_bbox` of `graphics/renderer.ts` nests for that), and lit by itself when it
+is selected (`paint_diff_selection` in `viewers/board/painter.ts`); a hidden
+text, which paints nothing, is found and lit by its footprint
+(`changed_item_bboxes` in `viewers/board/layers.ts`). An item the newer revision
+lacks is drawn in `composite` by itself too, where the older one had it
+(`BoardPainter.paint_listed`), where the fork took the whole of the older
+footprint for it, so that selecting a hidden designator showed the part as
+removed.
+
+Every view of a compared board, and its twin with a change lit, has layers of
+its own, which the fork showed at their defaults. Which layers are drawn and
+which one is active now go with the reader from one to the next (`show_layers`
+in `viewers/base/document-viewer.ts` and `viewers/board/viewer.ts`), past a view
+of the revision that has not the layer. A lit route
+still hides the layers it is not on, but shows no layer the reader has off, and
+what the reader hides or shows meanwhile is what returns after it
+(`#visibility_off_route`, same file), where the fork put back what it found when
+the first change was lit; the page is told of the return by a view state event
+(`#paint_diff_emphasis` in `ecad-viewer/ecad_viewer.ts`). A preset leaves no
+layer active (`apply_host_layer_preset`), where the fork put the light out and
+lit the layer again at the next cleared selection. `BoardViewer` keeps its items
+by depth in a `Map`, where the fork had an `OrderedMap` of `immutable`, so that
+the JS suite, which installs nothing of the viewer's, can run it.
+
+Checked by `ui/tests/planecompare.test.js`, `ui/tests/planeviewer.test.js`,
+`ui/tests/boardcompare.test.js` and `ui/tests/comparepreview.test.js`; how it
+reads, in a browser.
+
+**26. The designators and values of a board's parts are drawn.** KiCad 8 and
+later write them as properties of the footprint, whose layer the parser reads as
+`{ name, knockout }`, while `FpTextPainter` (`viewers/board/painter.ts`) took it
+for the layer's name and put the text on a layer there is none of, so no board
+of theirs showed a designator, in any view. It reads the name, and the type of
+the property in `packages/kicad-parser/src/proto/board.ts` and `kicad/board.ts`
+says what the parser gives. Checked by `ui/tests/boardcompare.test.js`.
+
 ### Upgrading it
 
 Take the new commit of the fork into `ecad-viewer/` by the list above, build it
@@ -741,12 +845,13 @@ the three build files), run `make ecad` and the JS suite — `schematicpins.test
 `areaitems.test.js`, `intersheetrefs.test.js`, `boardoutline.test.js`,
 `kicad5board.test.js`, `boardcopper.test.js`, `boardpicture.test.js`,
 `worldview.test.js`, `plane.test.js`, `planeviewer.test.js`,
-`framemeter.test.js`, `cameraglide.test.js` and `schematicpick.test.js` fail if
-edit 6, 7, 10, 14 and 15, 16, 18, 19, 20, 21, 22 or 23 was lost (`wheelgesture.test.js` checks the
-arithmetic of edit 2, not that `MoveAndZoom` and the inset panel still call it;
-`kicadpinch.test.js` checks its touch pinch) —
-update this section and the hashes, and commit the
-source and the built files together.
+`framemeter.test.js`, `cameraglide.test.js`, `schematicpick.test.js`,
+`planecompare.test.js`, `boardcompare.test.js` and `comparepreview.test.js` fail
+if edit 6, 7, 10, 14 and 15, 16, 18, 19, 20, 21, 22, 23, 25 or 26 was lost
+(`wheelgesture.test.js` checks the arithmetic of edit 2, not that `MoveAndZoom`
+and the inset panel still call it; `kicadpinch.test.js` checks its touch pinch)
+— update this section and the hashes, and commit the source and the built files
+together.
 
 ## The Gerber renderer: `wasm_gerber_processor.js` and `wasm_gerber_processor_bg.wasm`
 
